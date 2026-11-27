@@ -46,7 +46,7 @@ clk_sys:
 | Part | At 150 MHz | At 200 MHz |
 |---|---|---|
 | `cvfserve.S`, the two-sample loop (frame plugins) | waits counted in cycles: the two samples of a read 11 apart (73 ns), a select confirmed by 3 samples 8 apart (53 ns) from 14 after the byte, the header by 5 samples 4 apart from 11 after | the same waits padded with nops (`PAD`) to last at least as long: 15, 11 and 19, 6 and 15 cycles. A turn is 30 cycles (150 ns) instead of 26 (173 ns) |
-| `cvframes.c`, the older one-sample loop | a select settles in 3 samples (32 at most), the header in 3, the handoff's trace in 2 | 4 (43), 4, 3 (`CVCLOCK_SCALE`), with nops before the first sample of a select's and the header's check (`CVCLOCK_PAD`) |
+| `cvframes.c`, the older one-sample loop | a select settles in 3 samples (32 at most), the header in 3, the handoff's trace in 2 | 4 (43), 4, 3 (`CVCLOCK_SCALE`), with nops before the header check's first sample (`CVCLOCK_PAD`) |
 | `cvkernel.c`, the screen kernel's loop | the header in 3 samples, a report in 3, the trace in 2 | 4, 4, 3, with nops before the header's check |
 | the power check (both kernels) | 256 samples of nCART low | 342 |
 | PSRAM (`cvpsram.c`) | clk_sys / 2 = 75 MHz, from `clock_get_hz()` | 100 MHz. The APS6404L allows 109 MHz at 3.3 V while a burst stays in a 1K page, which PAGEBREAK_1024 makes sure of. Above 84 MHz it wants the falling-edge sample, which RXDELAY 2 is at clk_sys / 2. The Game Boy benchmark checked the PSRAM's contents at 200 MHz with these settings |
@@ -71,6 +71,11 @@ MHz instead of 180, and the simulators' slow bus gets a false RESET out of
 it (below). The c in each is counted from the code the compiler makes at
 150 MHz, so a change to one of those loops wants a look at its
 disassembly and a run of `test/clock.sh`.
+
+The select's check in `cvframes.c` has no pad. It has to end inside the
+select's read, and padded, it ran past the end of one in the simulator and
+lost a frame's select. Unpadded it takes 410 ns at 200 MHz, against 453 at
+150, for address lines that settle in tens of ns.
 
 Not covered, because they aren't SDK plugins: the menu and the plugins
 in the cart's flash have their own loops. They stay at 150 MHz.
@@ -118,10 +123,10 @@ after a change (`--bounce --hit 0.05`).
 | | early | ok 355 / 201 | ok 395 / 240 | ok 416 / 262 |
 | | slow | ok 214 / 54 | ok 248 / 94 | ok 270 / 116 |
 | | disturbed | ok 141 / 1 | ok 189 / 50 | ok 222 / 60 |
-| `cvframes.c` | nominal | ok 304 / 208 | ok 409 / 284 | ok 485 / 330 |
-| | early | ok 144 / 124 | ok 339 / 177 | ok 377 / 235 |
-| | slow, 3 runs | ok 194 / 2 | ok 242 / 56 | ok 268 / 108 |
-| | disturbed | 136 wrong bytes | 11 wrong bytes | 1 wrong byte |
+| `cvframes.c` | nominal, 4 runs | ok 292 / 208 | ok 414 / 284 | ok 484 / 330 |
+| | early | ok 144 / 124 | ok 299 / 175 | ok 373 / 219 |
+| | slow, 3 runs | ok 194 / 2 | ok 242 / 88 | ok 294 / 118 |
+| | disturbed | 136 wrong bytes | 9 wrong bytes | 3 wrong bytes |
 | `cvkernel.c` | nominal | ok 462 / 307 | ok 513 / 359 | ok 544 / 390 |
 | | early | ok 424 / 249 | ok 455 / 293 | ok 460 / 288 |
 | | slow, 4 runs | ok 267 / 149 | ok 330 / 187 | ok 375 / 225 |

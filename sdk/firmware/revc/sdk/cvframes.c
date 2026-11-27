@@ -2,9 +2,9 @@
 // sdplayer.c's Game Boy mode (serve_mega, on_select, settle_select), whose
 // comments have the measurements behind them; the power watch and the way
 // back to the menu are cvkernel.c's. Its sample counts are for 150 MHz and
-// scaled to the plugin's clock (cvclock.h's CVCLOCK_SCALE and CVCLOCK_PAD),
-// so that each check lasts at least as long in ns at 200 MHz: at 150 MHz
-// they are as they were.
+// scaled to the plugin's clock (cvclock.h's CVCLOCK_SCALE, and CVCLOCK_PAD
+// for the header), so that each check lasts about as long in ns at 200 MHz:
+// at 150 MHz they are as they were.
 #include "cvframes.h"
 
 #include <stddef.h>
@@ -77,7 +77,8 @@ static ht_unperm_t ht_u;
 // the settled pins of a select, or 0 if it settles on something else
 static inline __attribute__((always_inline)) uint32_t settle_select(uint32_t in) {
     uint32_t held = 0;
-    CVCLOCK_PAD(40);                        // (serve()'s sample to the first here: 40 cycles at 150 MHz)
+    // (no CVCLOCK_PAD: the check has to end inside the select's read, and it
+    // is long enough as it is, 410 ns at 200 MHz against 453 at 150)
     for (uint32_t i = 0; i < CVCLOCK_SCALE(32) && held < CONFIRM; i++) {
         uint32_t s = sio_hw->gpio_in;
         if ((s & PINS) == (in & PINS)) { held++; continue; }

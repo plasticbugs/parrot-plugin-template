@@ -42,5 +42,5 @@ also, from elsewhere:
   cvkernel.c, cvpsram.c, cvxip.c/.h, cvplugin.cmake, README.md,
   test/cvframes_sim.py and sdplayer/test/cvserve_sim.py
       CLOCK 200 (cvcart_plugin): the clock set before main() and the bus
-      loops timed for it, from the cart's clock200 branch (35fb766), not
+      loops timed for it, from the cart's clock200 branch (78e802f), not
       yet on main
