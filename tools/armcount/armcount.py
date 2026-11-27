@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """armcount.py BENCH.elf [--lists N] [--from N] [--load SYMBOL=FILE ...]
-                [--load ADDRESS=FILE ...] [--psram-miss CYCLES]
+                [--load ADDRESS=FILE ...] [--psram-miss CYCLES] [--mhz 150,200]
                 [--each] [--profile] [--hot FUNCTION]
 
 How long the cart's Cortex-M33 takes over each list of a plugin's work.
@@ -22,7 +22,14 @@ and a changed line written back when it leaves. Each line read or
 written back costs --psram-miss cycles (default 70: a QPI transfer of a
 line at 75 MHz is about 30 of the PSRAM's clocks, 60 of the M33's, and
 the QMI adds a few); an access through the uncached alias costs the
-same, every time. The cache starts empty at the first counted list. The
+same, every time.
+
+--mhz gives the times at other clocks too, from the same run: a plugin
+built with CLOCK 200 (the SDK's CLOCK.md). Its instructions take as many
+cycles at any clock; a PSRAM line still takes 30 of the PSRAM's clocks,
+which are clk_sys / 2 up to 200 MHz (60 of the M33's), and the QMI's
+few are taken as a fixed time (the 10 at 150 MHz are 13 at 200). So a
+miss is 73 cycles at 200 MHz, and a list 3.35 million. The cache starts empty at the first counted list. The
 PSRAM Example's times on the cart (docs/testing.md) are the real speed.
 
 A list is 16.77 ms of the console's time, 2.52 million cycles. The
@@ -36,7 +43,8 @@ so far took more than their time plus one list's. "late" counts those.
   --load SYM=FILE  write FILE into the global SYM before the start (a ROM set)
   --load ADDR=FILE write FILE at an address before the start: 0x11000000
                    for a ROM the plugin reads from the PSRAM
-  --psram-miss N   the cycles a PSRAM line costs (default 70)
+  --psram-miss N   the cycles a PSRAM line costs at 150 MHz (default 70)
+  --mhz LIST       the clocks to give the times at (default 150), as 150,200
   --each           print every list's count
   --profile        the cycles by function
   --hot FUNCTION   that function's costliest blocks, disassembled
@@ -67,13 +75,24 @@ except ImportError as e:
 
 LIST_CYCLES = 2_516_000         # 16.77 ms at 150 MHz
 MHZ = 150
+
+
+def list_cycles(mhz):
+    return LIST_CYCLES * mhz // MHZ
+
+
+def miss_cycles(miss, mhz):
+    """--psram-miss (at 150 MHz) at another clock: the transfer's 60 in
+    the PSRAM's clocks (clk_sys / 2, or / 3 above 200 MHz), the rest a time"""
+    return 30 * (2 if mhz <= 200 else 3) + round((miss - 60) * mhz / MHZ)
 SRAM, SRAM_SIZE = 0x20000000, 0x80000
 PSRAM, PSRAM_UNCACHED, PSRAM_SIZE = 0x11000000, 0x15000000, 0x800000   # cvpsram.h's CVPSRAM_CACHED, _UNCACHED
 CACHE_SETS = 1024               # the XIP cache: 1024 sets of two 8-byte lines, 16 KB
 
 
 def options(argv):
-    o = {"lists": 600, "from": 1, "load": [], "each": False, "profile": False, "hot": None, "psram_miss": 70}
+    o = {"lists": 600, "from": 1, "load": [], "each": False, "profile": False, "hot": None, "psram_miss": 70,
+         "mhz": [MHZ]}
     args = argv[1:]
     if not args or args[0] in ("-h", "--help"):
         sys.exit(__doc__)
@@ -84,6 +103,10 @@ def options(argv):
             o[a[2:]] = int(args.pop(0))
         elif a == "--psram-miss":
             o["psram_miss"] = int(args.pop(0))
+        elif a == "--mhz":
+            o["mhz"] = [int(x) for x in args.pop(0).split(",")]
+            if any(m < 50 or m > 300 for m in o["mhz"]):
+                sys.exit("armcount.py: --mhz: 50 to 300")
         elif a == "--load":
             sym, _, path = args.pop(0).partition("=")
             o["load"].append((sym, path))
@@ -101,7 +124,7 @@ class Psram:
     """the XIP cache's lines for the PSRAM: tags[set] = [way 0, way 1] (line
     numbers, -1 empty), the way to replace next, and the changed lines"""
     def __init__(self, miss, state):
-        self.miss, self.state = miss, state
+        self.miss, self.state = miss, state        # (state["psram"]: lines moved and uncached words, this list)
         self.tags = [[-1, -1] for _ in range(CACHE_SETS)]
         self.next = [0] * CACHE_SETS
         self.dirty = set()
@@ -119,10 +142,10 @@ class Psram:
             if old in self.dirty:                       # the changed line goes back first
                 self.dirty.discard(old)
                 self.writebacks += 1
-                self.state["cycles"] += self.miss
+                self.state["psram"] += 1
             t[w] = line
             self.misses += 1
-            self.state["cycles"] += self.miss
+            self.state["psram"] += 1
         self.next[st] = 1 - w                           # the other way next: least recently used
         if write:
             self.dirty.add(line)
@@ -130,15 +153,17 @@ class Psram:
     def hook(self, uc, access, addr, size, value, _):
         if addr >= PSRAM_UNCACHED:
             self.uncached += 1
-            self.state["cycles"] += self.miss
+            self.state["psram"] += 1
             return
         for a in range(addr & ~7, addr + size, 8):
             self.line((a - PSRAM) >> 3, access == UC_MEM_WRITE)
 
-    def report(self):
+    def report(self, clocks):
         if self.reads or self.uncached:
+            each = (f"{self.miss} cycles each" if clocks == [MHZ] else
+                    "cycles each: " + ", ".join(f"{miss_cycles(self.miss, m)} at {m} MHz" for m in clocks))
             return (f"PSRAM: {self.reads} cached accesses, {self.misses} lines read and {self.writebacks} written "
-                    f"back ({self.miss} cycles each), {self.uncached} uncached")
+                    f"back ({each}), {self.uncached} uncached")
         return None
 
 
@@ -247,7 +272,7 @@ def main():
         return funcs[i][2] if i >= 0 else "?"
 
     per_func, per_block = {}, {}
-    state = {"cycles": 0, "fall": None, "cond": False}
+    state = {"cycles": 0, "psram": 0, "fall": None, "cond": False}
 
     def on_block(uc, addr, size, _):
         t, end, cond = block_cost(addr, size)
@@ -273,33 +298,39 @@ def main():
             for base in (PSRAM, PSRAM_UNCACHED):
                 uc.hook_add(UC_HOOK_MEM_READ | UC_HOOK_MEM_WRITE, psram.hook, begin=base, end=base + PSRAM_SIZE - 1)
             uc.ctl_flush_tb()                   # (code translated before the hooks wouldn't call them)
-        state.update(cycles=0, fall=None, cond=False)
+        state.update(cycles=0, psram=0, fall=None, cond=False)
         uc.emu_start(pc, mark)
         pc = uc.reg_read(UC_ARM_REG_LR) | 1     # where bench_mark() returns to
         if counted:
-            res.append((n, state["cycles"]))
+            res.append((n, state["cycles"], state["psram"]))
             if o["each"]:
-                c = state["cycles"]
-                print(f"list {n:5d}  {c:9d} cycles  {c / MHZ / 1000:5.2f} ms  {100 * c / LIST_CYCLES:3.0f}%", flush=True)
+                m0 = o["mhz"][0]
+                c = state["cycles"] + state["psram"] * miss_cycles(o["psram_miss"], m0)
+                print(f"list {n:5d}  {c:9d} cycles  {c / m0 / 1000:5.2f} ms  {100 * c / list_cycles(m0):3.0f}%", flush=True)
     if not res:
         sys.exit("armcount.py: no list counted (--from past --lists?)")
-    cyc = sorted(c for _, c in res)
-    worst_n, worst = max(res, key=lambda r: r[1])
-    # late: the lists so far over their time plus one list's (the SDK holds one more)
-    late = 0
-    owed = 0
-    for _, c in res:
-        owed = max(0, owed + c - LIST_CYCLES)
-        if owed > LIST_CYCLES:
-            late += 1
-            owed -= LIST_CYCLES
-    ms = lambda c: c / MHZ / 1000
-    print(f"{len(res)} lists: average {ms(sum(cyc) / len(cyc)):.2f} ms ({100 * sum(cyc) / len(cyc) / LIST_CYCLES:.0f}%), "
-          f"99th percentile {ms(cyc[min(len(cyc) - 1, len(cyc) * 99 // 100)]):.2f} ms, worst {ms(worst):.2f} ms "
-          f"(list {worst_n}), {late} late; a list has 16.77 ms")
-    if psram.report():
-        print(psram.report())
-    if o["profile"]:
+    for mhz in o["mhz"]:
+        miss, per_list = miss_cycles(o["psram_miss"], mhz), list_cycles(mhz)
+        at = [(n, c + p * miss) for n, c, p in res]
+        cyc = sorted(c for _, c in at)
+        worst_n, worst = max(at, key=lambda r: r[1])
+        # late: the lists so far over their time plus one list's (the SDK holds one more)
+        late = 0
+        owed = 0
+        for _, c in at:
+            owed = max(0, owed + c - per_list)
+            if owed > per_list:
+                late += 1
+                owed -= per_list
+        ms = lambda c: c / mhz / 1000
+        print(f"{'' if o['mhz'] == [MHZ] else f'at {mhz} MHz: '}"
+              f"{len(at)} lists: average {ms(sum(cyc) / len(cyc)):.2f} ms ({100 * sum(cyc) / len(cyc) / per_list:.0f}%), "
+              f"99th percentile {ms(cyc[min(len(cyc) - 1, len(cyc) * 99 // 100)]):.2f} ms, worst {ms(worst):.2f} ms "
+              f"(list {worst_n}), {late} late; a list has 16.77 ms")
+    ms = lambda c: c / o["mhz"][0] / 1000
+    if psram.report(o["mhz"]):
+        print(psram.report(o["mhz"]))
+    if o["profile"]:                             # (at the first clock, the PSRAM's cycles left out)
         tot = sum(per_func.values()) or 1
         for fn, c in sorted(per_func.items(), key=lambda x: -x[1])[:25]:
             print(f"{fn:32} {100 * c / tot:5.1f}%  {ms(c / len(res)):6.2f} ms a list")

@@ -32,7 +32,7 @@ cvcart_features(myplugin PADS KEYBOARD MOUSE MIDI_IN MIDI_OUT PSRAM CARD)   # on
 cvfont_use(myplugin)                     # optional: the 6x8 font
 cvcart_plugin(myplugin ID you.myplugin NAME "My Plugin" VERSION 0.1.0 BY "You"
               HOME /MYPLUGIN OPENS .ext ICON src/icon.txt FILE_ICON src/file_icon.txt
-              README README.md [USES standalone] [HEAP] [XIP] [FILE OTHER.CVP])
+              README README.md [USES standalone] [HEAP] [XIP] [FILE OTHER.CVP] [CLOCK 200])
 ```
 
 `cmake/parrotcart.cmake` explains `parrotcart_*`, and

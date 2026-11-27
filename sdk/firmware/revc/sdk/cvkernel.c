@@ -10,6 +10,7 @@
 #include "hardware/sync.h"
 #include "hardware/watchdog.h"
 
+#include "cvclock.h"
 #include "cvhome.h"
 #include "cvlaunch.h"
 #include "../sdplayer/htrace.h"
@@ -26,7 +27,7 @@
 #define PARK_US     60000           // RESET: not parked this long after, the BIOS took the title path
 #define PARK_GIVE_UP_US 20000000    // ...and reboot into the menu anyway after this
 #define REPORT_GAP_US 5000          // the kernel reads each report twice: one a frame counts
-#define SETTLED 3
+#define SETTLED CVCLOCK_SCALE(3)      // samples (at 150 MHz: cvclock.h scales them to the plugin's clock)
 
 static uint8_t rom_ram[0x8000] __attribute__((aligned(4)));
 static uint8_t handoff_ram[0x8000] __attribute__((aligned(4)));   // handoff.asm, RST 0 past it
@@ -40,6 +41,7 @@ static uint8_t line_gpio[15];
 // $8000 (GP0-15 all low), settled: the BIOS reading the header. Within a
 // second of starting, that is the kernel booting; later, RESET.
 static bool __scratch_x("serve") __attribute__((noinline)) on_header(void) {
+    CVCLOCK_PAD(19);                        // (serve()'s sample to the first here: 19 cycles at 150 MHz)
     for (uint i = 0; i < SETTLED; i++)
         if (sio_hw->gpio_in & 0xffffu) return false;
     return timer_hw->timerawl - t_serve > BOOT_US;
@@ -58,7 +60,7 @@ static void __attribute__((noinline)) __not_in_flash_func(serve_traced)(const ui
         if (pins & NCART_BIT) { done = false; prev = ~0u; continue; }
         if (done) continue;
         if (pins != prev) { prev = pins; same = 0; continue; }
-        if (++same < 2) continue;
+        if (++same < CVCLOCK_SCALE(2)) continue;
         done = true;
         uint32_t off = ht_off(&ht_u, pins), t = timer_hw->timerawl;
         if (off == 0) {
@@ -212,7 +214,7 @@ void cvk_note(const char *s) {
 
 static inline void watch(uint32_t in, uint32_t t) {
     if (!(in & NCART_BIT) && driving && t - last_high > OFF_US)
-        for (int i = 0; i < 256 && !(in & NCART_BIT); i++) in = sio_hw->gpio_in;
+        for (int i = 0; i < CVCLOCK_SCALE(256) && !(in & NCART_BIT); i++) in = sio_hw->gpio_in;
     if (in & NCART_BIT) {
         last_high = t;
         if (!driving) {

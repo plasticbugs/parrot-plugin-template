@@ -41,7 +41,9 @@ python3 .claude/skills/parrot-cart-plugin/scripts/check-release.py         # bef
 ## Don't
 
 - Don't edit `sdk/`, and don't touch core 1 or the cart's flash from the
-  plugin. Leave the clock at 150 MHz, which core 1's bus loop is timed for.
+  plugin. Don't set the clock in the plugin's code. A plugin that can't
+  keep up at 150 MHz can ask for 200 with `CLOCK 200` in `cvcart_plugin()`
+  (`sdk/firmware/revc/sdk/CLOCK.md`).
 - Never commit games, ROMs, BIOS images, saves or built `.CVP` files.
 - Don't tag, push, make releases or open issues for the user unless they
   ask. Get everything ready and give them the commands.

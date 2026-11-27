@@ -7,7 +7,7 @@ to follow, and most of them come down to one line of CMake:
 cvcart_plugin(target ID developer.pluginname NAME "As The Menu Shows It" VERSION 1.2.3
               [BY "Developer"] [HOME /FOLDER] [OPENS .ext ...] [USES usb-host ...]
               [ICON icon.txt] [FILE_ICON icon.txt] [README README.md]
-              [FILE NAME.CVP] [HEAP] [XIP])
+              [FILE NAME.CVP] [HEAP] [XIP] [CLOCK 200])
 ```
 
 ## The ID: `developer.pluginname`
@@ -168,6 +168,10 @@ console to itself.
   working.
 - Using both of the SDK's kernels, or calling TinyUSB's host functions
   from the loop while `cvpad` is running (`cvpad.h`).
+- Setting the system clock in your code. Core 1's bus loop is timed for
+  the clock the plugin was built for. If 150 MHz isn't enough, add
+  `CLOCK 200` to `cvcart_plugin()` (`sdk/firmware/revc/sdk/CLOCK.md`).
+  It's an overclock, so try the plugin on a console before you share it.
 
 ## Sharing a plugin
 

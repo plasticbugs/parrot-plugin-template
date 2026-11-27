@@ -25,6 +25,7 @@ example to copy.
 | `mkpins.py` | Makes `pins.h` (the address and data pin order) from `hw3/pins.py`, for `cvframes.c`. It's the same table the menu uses. |
 | `cvplugin.cmake` | The CMake functions `cvkernel_use()` or `cvframes_use()`, `cvcart_features()` (or by hand, `cvsd_use()`, `cvpsram_use()` and `cvpad_use()`), `cvfont_use()` and `cvedit_use()`, and `cvcart_plugin()`, which makes the no_flash binary, packages it and writes the `.CVP`. |
 | `cvfserve.S` | The two-sample bus loop. With `cvframes_serve2(target)` after `cvframes_use()`, core 1 serves the frame lists with the games' loop (`cvplay/cvserve.S`, `cvplay/CVSERVE.md`). It never acts on one sample of the pins, and an address that looks like a select doesn't stop the serving. `test/cvframes.sh NEW.elf [OLD.elf]` runs either loop against the kernel's bus cycles. Use it in a new frame plugin: on the console (2026-11-18) it cured The Empire Strikes Back's glitches, and every frame plugin here is built with it. The old loop in `cvframes.c` is still the default, so a plugin that doesn't ask for this one builds as before. |
+| `cvclock.c/.h` | The clock. A plugin runs at 150 MHz, or at 200 with `cvcart_plugin(... CLOCK 200)`, which links `cvclock.c` to set the clock before `main()`. `cvclock.h` times the bus loops for the plugin's clock. `CLOCK.md` has what changes at 200 MHz, why it's safe, and how it was checked (`test/clock.sh`, with `test/busloop` and `test/cvkernel_sim.py`). |
 | `cvreadme.py` | Converts a plugin's `README.md` into what the cart shows, plain ASCII at 30 columns (`docs/plugins.md`, "The README"). `cvcart_plugin(... README README.md)` runs it through `mkcvp.py --readme`. Run by itself, it prints the text. `test/test_cvreadme.py` checks each rule. |
 | `reserve.ld` | Added to a plugin's link to make sure its `.bss` stops below the launch block, because crt0 zeroes `.bss` before `main`. |
 
@@ -194,7 +195,8 @@ cvframes_serve2(myplugin)    # core 1's bus loop is cvfserve.S
 older loop, which acts on one sample of the pins and can hand the console a
 wrong byte or take a stray address for RESET. The plugin's code is the same
 either way. `cvf_bus_counts()` says what the new loop refused, for the note.
-The loop is timed for the SDK's 150 MHz clock.
+Both loops are timed for the plugin's clock, 150 MHz or 200 with `CLOCK 200`
+(`CLOCK.md`).
 
 For a plugin that reads the console's controller 2 (a twin-stick game, say),
 add `cvframes_controller2(myplugin)` after `cvframes_serve2()`. The kernel is

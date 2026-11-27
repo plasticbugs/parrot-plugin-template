@@ -20,7 +20,7 @@ Keep this picture in mind, because most mistakes come from forgetting it.
 - The console's Z80 still runs the show on the TV side, but the program it
   runs is a small kernel that the cart serves. The kernel writes the
   pictures and sounds the plugin asks for and reports the controllers.
-- The RP2350 has two Cortex-M33 cores at 150 MHz. **Core 1 belongs to the
+- The RP2350 has two Cortex-M33 cores at 150 MHz (200 with `CLOCK 200`). **Core 1 belongs to the
   SDK.** It answers every bus read the console makes, and a late answer
   crashes the console. The plugin runs on core 0, in one loop that never
   waits for long.
@@ -228,8 +228,14 @@ won't forgive. Each one has a reason.
   RAM writes, registers and sound bytes are. If you keep a copy of the
   console's video RAM, never drop a list. Offer it to `cvf_publish()`
   until it's taken (`references/porting.md`, "Timing").
-- **Leave the clock at 150 MHz.** The bus loop on core 1 is timed for it,
-  and a 200 MHz build crashed the console.
+- **Don't set the clock yourself.** Core 1's bus loop is timed for the
+  clock the plugin was built for, and a PC Engine build that set 200 MHz
+  in its own code crashed the console. If the plugin can't keep up at 150,
+  add `CLOCK 200` to its `cvcart_plugin()`. The SDK then sets the clock
+  before `main()` and times the loop for it (`sdk/firmware/revc/sdk/CLOCK.md`).
+  It's an overclock, so use it only when 150 isn't enough. Measure both
+  with `armcount.py --mhz 150,200`, and have the user try it on the console
+  next to a 150 MHz build.
 - **One kernel per plugin**, and with `cvcart_features()` don't call
   TinyUSB's `tuh_*` functions yourself.
 - **USB pads only need reading.** The SDK finds a pad that is already on

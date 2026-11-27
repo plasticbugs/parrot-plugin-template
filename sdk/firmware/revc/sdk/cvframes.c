@@ -1,7 +1,10 @@
 // cvframes.c -- see cvframes.h. The bus loop and the select handling are
 // sdplayer.c's Game Boy mode (serve_mega, on_select, settle_select), whose
 // comments have the measurements behind them; the power watch and the way
-// back to the menu are cvkernel.c's.
+// back to the menu are cvkernel.c's. Its sample counts are for 150 MHz and
+// scaled to the plugin's clock (cvclock.h's CVCLOCK_SCALE and CVCLOCK_PAD),
+// so that each check lasts at least as long in ns at 200 MHz: at 150 MHz
+// they are as they were.
 #include "cvframes.h"
 
 #include <stddef.h>
@@ -13,6 +16,7 @@
 #include "hardware/sync.h"
 #include "hardware/watchdog.h"
 
+#include "cvclock.h"
 #include "cvhome.h"
 #include "../sdplayer/perm.h"
 #include "../sdplayer/htrace.h"
@@ -24,7 +28,7 @@
 #define BOOT_US     1000000         // a header read this long after core 1 starts is RESET
 #define PARK_US     60000           // RESET: not parked this long after, the BIOS took the title path
 #define PARK_GIVE_UP_US 20000000    // ...and reboot into the menu anyway after this
-#define CONFIRM     3
+#define CONFIRM     CVCLOCK_SCALE(3)
 
 #define BANK 0x4000
 static uint8_t fixed_ram[BANK] __attribute__((aligned(4)));     // the kernel
@@ -73,7 +77,8 @@ static ht_unperm_t ht_u;
 // the settled pins of a select, or 0 if it settles on something else
 static inline __attribute__((always_inline)) uint32_t settle_select(uint32_t in) {
     uint32_t held = 0;
-    for (uint32_t i = 0; i < 32 && held < CONFIRM; i++) {
+    CVCLOCK_PAD(40);                        // (serve()'s sample to the first here: 40 cycles at 150 MHz)
+    for (uint32_t i = 0; i < CVCLOCK_SCALE(32) && held < CONFIRM; i++) {
         uint32_t s = sio_hw->gpio_in;
         if ((s & PINS) == (in & PINS)) { held++; continue; }
         if ((s & NCART_BIT) && held && (s & ADDR_MASK) == (in & ADDR_MASK)) return in;   // the read ended
@@ -126,6 +131,7 @@ static const uint8_t *__scratch_x("serve") __attribute__((noinline)) on_select(u
 // $8000, settled: the BIOS reading the header. Within a second of starting,
 // that is the kernel booting; later, RESET.
 static bool __scratch_x("serve") __attribute__((noinline)) on_header(uint32_t in) {
+    CVCLOCK_PAD(27);                        // (serve()'s sample to the first in settled(): 27 cycles at 150 MHz)
     if (!settled(in)) return false;
     return timer_hw->timerawl - t_serve > BOOT_US;
 }
@@ -147,7 +153,7 @@ static void __attribute__((noinline, noreturn)) __not_in_flash_func(serve_handof
         if (pins & NCART_BIT) { done = false; prev = ~0u; continue; }
         if (done) continue;
         if (pins != prev) { prev = pins; same = 0; continue; }
-        if (++same < 2) continue;
+        if (++same < CVCLOCK_SCALE(2)) continue;
         done = true;
         uint32_t off = ht_off(&ht_u, pins), t = timer_hw->timerawl;
         if (off == 0) {
@@ -247,7 +253,7 @@ void cvf_note(const char *s) {
 
 static inline void watch(uint32_t in, uint32_t t) {
     if (!(in & NCART_BIT) && driving && t - last_high > OFF_US)
-        for (int i = 0; i < 256 && !(in & NCART_BIT); i++) in = sio_hw->gpio_in;
+        for (int i = 0; i < CVCLOCK_SCALE(256) && !(in & NCART_BIT); i++) in = sio_hw->gpio_in;
     if (in & NCART_BIT) {
         last_high = t;
         if (!driving) {
