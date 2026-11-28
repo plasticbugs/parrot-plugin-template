@@ -25,8 +25,10 @@
 // CMakeLists.txt builds them (-O3 -fno-data-sections), and a ROM set
 // after --load:
 //
-//   tools/armcount/build.sh /tmp/bench.elf test/bench.c src/roms.c lib/arcade/arc*.c \
+//   tools/armcount/build.sh /tmp/bench.elf test/bench.c src/roms.c lib/arcade/arc*.c
 //       sdk/firmware/revc/sdk/swzip.c --hot src/board.c -- -Isrc
+//
+// (one command, on two lines here)
 //   $ARM_PY tools/armcount/armcount.py /tmp/bench.elf --load bench_data=$HOME/roms/game.zip
 //
 // The same bench builds for the computer too, with tools/armcount/host.sh
