@@ -10,9 +10,14 @@
 #    a palette, and an image rebuilt from a tap's writes; dump.lua on a MAME
 #    without register_frame_done; and a check that the fake MAME, as MAME
 #    does, drops the taps and notifiers a script doesn't keep.
-# 4. pix2png.py turns the pictures into PNGs.
+# 4. pix2png.py turns the pictures into PNGs, and png256.py reads them:
+#    turned by mame.rot (dump.lua's, from the screen's orientation) or a
+#    model's .rot, or by --rot, and not at all for a .pix without one.
 # 5. mame-dump.sh, with a stand-in `mame` that writes down how it was run,
 #    passes every headless flag and a time limit, and copies the zip in.
+# 6. mame-trace.sh, with a stand-in `mame` that runs the fake MAME with a
+#    fake debugger (as MAME 0.288's: tracelog writes for the CPU it shows),
+#    writes each CPU's trace with its registers, a run each, and the dasm.
 #
 # Everything goes in a temporary folder. Exit status 1 on the first failure.
 set -e
@@ -163,6 +168,44 @@ import sys; sys.path.insert(0, '$kit/tools'); import png256
 w, h, rows = png256.read('$work/z.png')
 sys.exit(0 if (w, h) == (3, 3) and {px for r in rows for px in r} == {(9, 0, 4)} else 1)"; then ok "png256.py zoom: frame 4's 5,0, 3 times the size"; else fail "png256.py zoom"; fi
 
+# ---- the orientation: mame.rot, a model's .rot, --rot, and none
+[ "$(cat "$work/a/mame.rot")" = "rot 0" ] && ok "dump.lua wrote the screen's orientation: rot 0" || fail "mame.rot: $(cat "$work/a/mame.rot")"
+pngat() {   # pngat FILE.png W H X Y: is it W by H with the fake's (9, 0, 4) at X,Y
+    python3 -I -c "
+import sys; sys.path.insert(0, '$kit/tools'); import png256
+w, h, rows = png256.read('$1')
+sys.exit(0 if (w, h) == ($2, $3) and rows[$5][$4] == (9, 0, 4) else 1)"
+}
+FAKE_ROT=90 run_mame "$work/r" "$desc" || fail "dump.lua with a ROT90 screen"
+[ "$(cat "$work/r/mame.rot")" = "rot 90" ] || fail "mame.rot for ROT90: $(cat "$work/r/mame.rot")"
+python3 -I "$here/pix2png.py" "$work/r/mame.pix" "$work/pr" --prefix m > "$work/pr.txt"
+grep -q "(turned as mame.rot says)" "$work/pr.txt" && pngat "$work/pr/m00004.png" 4 6 3 5 &&
+    ok "pix2png.py turns a ROT90 game's pictures as mame.rot says, with no --rot" || fail "pix2png.py and mame.rot"
+python3 -I "$here/pix2png.py" "$work/r/mame.pix" "$work/p0" --rot 0 --prefix m > /dev/null
+pngat "$work/p0/m00004.png" 6 4 5 0 && ok "pix2png.py --rot 0: the bitmap as it is" || fail "pix2png.py --rot 0"
+python3 -I "$here/pix2png.py" "$work/a/model.pix" "$work/pn" --prefix m > /dev/null
+pngat "$work/pn/m00004.png" 6 4 5 0 && ok "pix2png.py: a .pix with no .rot isn't turned (as before)" || fail "pix2png.py without a .rot"
+FAKE_ROT="90 flipx" run_mame "$work/rf" "$desc" || fail "dump.lua with a mirrored screen"
+python3 -I "$here/pix2png.py" "$work/rf/mame.pix" "$work/pf" --prefix m > /dev/null
+[ "$(cat "$work/rf/mame.rot")" = "rot 90 flipx" ] && pngat "$work/pf/m00004.png" 4 6 0 5 &&
+    ok "rot 90 flipx: the axes swapped, nothing else" || fail "pix2png.py with rot 90 flipx"
+rm -rf "$work/b"; mkdir "$work/b"
+"$work/model" "$work/b" -script "$work/script.txt" -rot 90 -pixel 8
+[ "$(cat "$work/b/model.rot")" = "rot 90" ] || fail "mc_pix_rot wrote $(cat "$work/b/model.rot")"
+python3 -I "$here/pix2png.py" "$work/b/model.pix" "$work/pm" --prefix m > /dev/null
+pngat "$work/pm/m00004.png" 4 6 3 5 && ok "a model's mc_pix_rot: pix2png.py turns its pictures too" || fail "pix2png.py and model.rot"
+png side "$work/side.png" "$work/r/mame.pix:4" "$work/a/model.pix:4" > "$work/side.txt" &&
+    grep -q "3 side by side (the third: where they differ)" "$work/side.txt" &&
+    ok "png256.py side: a .pix with no .rot is turned as the other's mame.rot" || fail "png256.py side with one .rot: $(cat "$work/side.txt")"
+set +e; png diff "$work/r/mame.pix" "$work/b/model.pix" > "$work/rd.txt"; got=$?; set -e
+[ $got = 1 ] && grep -q "^frame 8: 1 pixel differs, x 3-3, y 5-5" "$work/rd.txt" &&
+    ok "png256.py diff: the raw 5,0 is 3,5 turned" || { fail "png256.py diff, turned: exit $got"; cat "$work/rd.txt"; }
+set +e; png diff "$work/r/mame.pix" "$work/b/model.pix" --rot 0 > "$work/rd.txt"; got=$?; set -e
+[ $got = 1 ] && grep -q "^frame 8: 1 pixel differs, x 5-5, y 0-0" "$work/rd.txt" &&
+    ok "png256.py diff --rot 0: in the bitmap's own x and y" || { fail "png256.py diff --rot 0: exit $got"; cat "$work/rd.txt"; }
+png zoom "$work/r/mame.pix:4" "$work/rz.png" 3 5 1 1 2 > /dev/null && pngat "$work/rz.png" 2 2 1 1 &&
+    ok "png256.py zoom: x and y in the turned picture" || fail "png256.py zoom, turned"
+
 # ---- mame-dump.sh with a stand-in mame
 mkdir -p "$work/bin" "$work/w"
 cat > "$work/bin/mame" <<'EOF'
@@ -193,6 +236,69 @@ FAKE_MAME_FAIL=1 PATH="$work/bin:$PATH" "$here/mame-dump.sh" "$desc" "$work/w/ou
 got=$?
 set -e
 [ $got = 1 ] && ok "mame-dump.sh fails when MAME stops early" || fail "mame-dump.sh exit $got when MAME stopped early"
+
+# ---- mame-trace.sh with a stand-in mame that runs the fake, with its debugger
+mkdir -p "$work/bin2"
+cat > "$work/bin2/mame" <<'STANDIN'
+#!/bin/sh
+{ echo "run"; echo "SDL_VIDEODRIVER=$SDL_VIDEODRIVER"; for a in "$@"; do echo "$a"; done; } >> "$FAKE_ARGS_LOG"
+debug=; for a in "$@"; do [ "$a" = -debug ] && debug=1; done
+FAKE_DEBUG=$debug exec "$FAKE_LUA_HOST" "$FAKE_MAME" "$FAKE_DUMP_LUA"
+STANDIN
+chmod +x "$work/bin2/mame"
+trace() {   # trace OUTDIR [mame-trace.sh's options]: FAKE_* from the environment
+    o=$1; shift
+    rm -f "$work/args.log"
+    PATH="$work/bin2:$PATH" FAKE_ARGS_LOG="$work/args.log" FAKE_LUA_HOST="$work/lua_host" FAKE_MAME="$st/fake_mame.lua" \
+        FAKE_DUMP_LUA="$here/dump.lua" "$here/mame-trace.sh" "$desc" "$o" -roms "$work/w/some-set.zip" "$@"
+}
+trace "$work/tr" -from 3 -frames 6 -dasm :audiocpu 0 0x3f -script "$work/script.txt" > "$work/tr.txt" 2>&1 || { fail "mame-trace.sh"; cat "$work/tr.txt"; }
+printf -- '-- frame 3\nA=03 CC=53 1009: nop\n-- frame 4\nA=04 CC=54 100C: nop\n-- frame 5\nA=05 CC=55 100F: nop\n-- frame 6\n' > "$work/want-main.txt"
+printf -- '-- frame 3\nSP=83FC 2003: nop\n-- frame 4\nSP=83FB 2004: nop\n-- frame 5\nSP=83FA 2005: nop\n-- frame 6\n' > "$work/want-snd.txt"
+cmp -s "$work/tr/trace-maincpu.txt" "$work/want-main.txt" && cmp -s "$work/tr/trace-audiocpu.txt" "$work/want-snd.txt" &&
+    ok "mame-trace.sh: frames 4 to 6, each CPU with its own registers (the regs lines' but PC), a frame mark at each end" ||
+    { fail "mame-trace.sh's traces"; cat "$work/tr/trace-maincpu.txt" "$work/tr/trace-audiocpu.txt"; }
+[ "$(cat "$work/tr/dasm-audiocpu-0000-003F.txt")" = "dasm of :audiocpu from 0x0, 0x40 bytes" ] &&
+    ok "mame-trace.sh -dasm: the dasm names its CPU, in hex with 0x" || fail "the dasm: $(cat "$work/tr/dasm-audiocpu-0000-003F.txt")"
+runs=$(grep -c '^run$' "$work/args.log")
+missing=
+for flag in -debug -debugger none SDL_VIDEODRIVER=dummy -video -videodriver dummy -window -nomaximize -sound -nothrottle \
+    -skip_gameinfo -seconds_to_run -noreadconfig; do
+    [ "$(grep -cxF -- "$flag" "$work/args.log")" -ge 2 ] || missing="$missing $flag"
+done
+[ "$runs" = 2 ] && [ -z "$missing" ] && ! grep -qx -- -fullscreen "$work/args.log" &&
+    ok "mame-trace.sh: a run for each CPU with registers, each headless with -debug -debugger none" ||
+    fail "mame-trace.sh's runs: $runs, missing:$missing"
+mkdir -p "$work/t6"
+MC_DESC="$desc" MC_OUT="$work/t6" MC_SCRIPT="$work/script.txt" MC_FRAMES=6 MC_PIXEVERY=0 \
+    "$work/lua_host" "$st/fake_mame.lua" "$here/dump.lua" > /dev/null
+cmp -s "$work/tr/mame.dump" "$work/t6/mame.dump" && ok "mame-trace.sh's dump is mame-dump.sh's of the same frames and script" ||
+    fail "mame-trace.sh's dump"
+trace "$work/tr0" -frames 2 -cpu :audiocpu=SP:2 -cpu :maincpu > /dev/null 2>&1 || fail "mame-trace.sh from power on"
+[ "$(sed -n 2p "$work/tr0/trace-audiocpu.txt")" = "SP=0000 0000: nop" ] && [ "$(sed -n 2p "$work/tr0/trace-maincpu.txt")" = "0000: nop" ] &&
+    ok "from power on, the registers are the sound CPU's from its first instruction (the debugger's first stop doesn't take them)" ||
+    { fail "a trace from power on"; head -3 "$work/tr0"/trace-*.txt; }
+set +e
+FAKE_UNSTEADY=1 trace "$work/tru" -frames 2 > "$work/tru.txt" 2>&1; got=$?
+set -e
+[ $got = 1 ] && grep -q "dumped other bytes than the first" "$work/tru.txt" &&
+    ok "mame-trace.sh fails when its runs don't dump the same (exit 1)" || { fail "unsteady runs: exit $got"; cat "$work/tru.txt"; }
+trace "$work/trd" -cpu none -dasm :maincpu 0x8000 0x800f > /dev/null 2>&1 && [ ! -e "$work/trd/trace-maincpu.txt" ] &&
+    [ -s "$work/trd/dasm-maincpu-8000-800F.txt" ] && ok "mame-trace.sh -cpu none: the dasm only" || fail "mame-trace.sh -cpu none"
+mkdir -p "$work/te"
+set +e
+FAKE_DEBUG=1 MC_TRACE="$here/trace.lua" MC_TRACE_CPUS=":maincpu=A:1 :audiocpu=SP:2" MC_DESC="$desc" MC_OUT="$work/te" MC_FRAMES=2 \
+    "$work/lua_host" "$st/fake_mame.lua" "$here/dump.lua" > "$work/te.txt" 2>&1
+MC_TRACE="$here/trace.lua" MC_TRACE_CPUS=":maincpu" MC_DESC="$desc" MC_OUT="$work/te" MC_FRAMES=2 \
+    "$work/lua_host" "$st/fake_mame.lua" "$here/dump.lua" >> "$work/te.txt" 2>&1
+set -e
+grep -q "one CPU a run" "$work/te.txt" && grep -q "no debugger: MAME needs -debug -debugger none" "$work/te.txt" &&
+    ok "trace.lua stops on registers for two CPUs in a run, and on a MAME without -debug" || { fail "trace.lua's checks"; cat "$work/te.txt"; }
+
+# ---- mc_script_load: 0 when it has the script, -1 when it can't read it
+set +e; "$work/model" "$work/b" -script "$work/no-such-script.txt" 2> "$work/ns.txt"; got=$?; set -e
+[ $got = 1 ] && grep -q "can't read" "$work/ns.txt" && ok "mc_script_load: a missing script is an error, not an empty one" ||
+    fail "mc_script_load with no file: exit $got"
 
 if [ $fails -gt 0 ]; then
     echo "mame-compare self-test: $fails failed"

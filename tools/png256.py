@@ -37,7 +37,15 @@ For looking at pictures while you work (not for the registry):
 Every IN, A and B can be a frame of a .pix file (tools/mame-compare's:
 MAME's screen:pixels() from dump.lua, or a model's mc_pix()) as
 FILE.pix:FRAME, or FILE.pix for its first. tools/mame-compare/pix2png.py
-turns a whole .pix into PNGs, turned as MAME shows the game.
+turns a whole .pix into PNGs.
+
+A .pix holds the screen's bitmap as the board draws it, and a frame of one
+is turned as MAME shows the game: by FILE.rot beside it ("rot 180", which
+dump.lua writes as mame.rot, and mc_pix_rot() for a model), else by the
+first .rot of the command's other .pix files (so a model's pictures beside
+MAME's are turned the same), else not at all. --rot N (0, 90, 180 or 270,
+clockwise) anywhere in a command turns them all by N instead; --rot 0 for
+the bitmaps as they are. A diff's x and y are in the turned pictures.
 
 The console's colours as a C header, for previews a test writes itself:
 `lib/tms9918_rgb.h`, the same values as TMS below.
@@ -73,7 +81,68 @@ def pix_frames(path):
 
 
 def pix_rows(w, h, px):
-    return [[(px[k + 2], px[k + 1], px[k]) for k in range(y * w * 4, (y + 1) * w * 4, 4)] for y in range(h)]
+    rows = [[(px[k + 2], px[k + 1], px[k]) for k in range(y * w * 4, (y + 1) * w * 4, 4)] for y in range(h)]
+    return orient(rows, ORIENT) if ORIENT else rows
+
+
+# MAME's orientation flags (emu/emucore.h): the axes swapped first, then
+# the picture mirrored; ROT90 is a quarter turn clockwise
+FLIP_X, FLIP_Y, SWAP_XY = 1, 2, 4
+ROT = {0: 0, 90: SWAP_XY | FLIP_X, 180: FLIP_X | FLIP_Y, 270: SWAP_XY | FLIP_Y}
+ORIENT = 0                      # the turn of every .pix frame read (main sets it)
+
+
+def orient(rows, flags):
+    """rows turned and mirrored by MAME's orientation flags"""
+    if flags & SWAP_XY:
+        rows = [list(r) for r in zip(*rows)]
+    if flags & FLIP_X:
+        rows = [r[::-1] for r in rows]
+    if flags & FLIP_Y:
+        rows = rows[::-1]
+    return rows
+
+
+def rot_flags(text):
+    """a .rot file's "rot N [flipx] [flipy]" (MAME Lua's screen:orientation():
+    the angle clockwise, then a mirror of the turned picture) as flags"""
+    w = text.split()
+    if len(w) < 2 or w[0] != "rot" or not w[1].isdigit() or int(w[1]) not in ROT or any(x not in ("flipx", "flipy") for x in w[2:]):
+        return None
+    return ROT[int(w[1])] ^ (FLIP_X if "flipx" in w else 0) ^ (FLIP_Y if "flipy" in w else 0)
+
+
+def pix_rot(path):
+    """the orientation flags in FILE.rot beside FILE.pix, or None when there's none"""
+    rot = (path[:-4] if path.endswith(".pix") else path) + ".rot"
+    try:
+        text = open(rot).read()
+    except OSError:
+        return None
+    flags = rot_flags(text)
+    if flags is None:
+        sys.exit(f"{rot}: not \"rot 0|90|180|270 [flipx] [flipy]\": {text.strip()!r}")
+    return flags
+
+
+def take_rot(args):
+    """args without --rot N, and the turn for their .pix frames: --rot N, else
+    the first .pix among them with a .rot beside it, else none"""
+    rest, flags = [], None
+    while args:
+        if args[0] == "--rot" and len(args) > 1:
+            if not args[1].isdigit() or int(args[1]) not in ROT:
+                sys.exit("--rot is 0, 90, 180 or 270")
+            flags, args = ROT[int(args[1])], args[2:]
+        else:
+            rest, args = rest + [args[0]], args[1:]
+    if flags is None:
+        for a in rest:
+            spec = pix_spec(a)
+            if spec and pix_rot(spec[0]) is not None:
+                flags = pix_rot(spec[0])
+                break
+    return rest, flags or 0
 
 
 def pix_spec(path):
@@ -88,7 +157,8 @@ def read(path):
     if spec:
         for n, w, h, px in pix_frames(spec[0]):
             if spec[1] is None or n == spec[1]:
-                return w, h, pix_rows(w, h, px)
+                rows = pix_rows(w, h, px)
+                return len(rows[0]) if rows else 0, len(rows), rows
         sys.exit(f"{spec[0]}: no frame {spec[1]}" if spec[1] is not None else f"{spec[0]}: no pictures")
     d = open(path, "rb").read()
     if d[:8] != b"\x89PNG\r\n\x1a\n":
@@ -232,12 +302,16 @@ def diff_cmd(args):
         both += 1
         name = f"frame {n}: " if n is not None else ""
         if (w, h) != (wb, hb):
+            if n is not None and ORIENT & SWAP_XY:          # (the sizes as the pictures are shown)
+                w, h, wb, hb = h, w, hb, wb
             line = f"{name}{w}x{h} against {wb}x{hb}"
         else:
             if n is not None and pa == pb:
                 same += 1
                 continue
             ra, rb = (pix_rows(w, h, pa), pix_rows(wb, hb, pb)) if n is not None else (pa, pb)
+            if n is not None:
+                w, h = len(ra[0]) if ra else 0, len(ra)
             k, x0, x1, y0, y1 = box(ra, rb)
             if not k:
                 same += 1
@@ -269,7 +343,9 @@ def nearest(px):
 
 
 def main():
+    global ORIENT
     cmd, args = (sys.argv[1] if len(sys.argv) > 1 else ""), sys.argv[2:]
+    args, ORIENT = take_rot(args)
     if cmd == "crop" and len(args) == 2:
         w, h, rows = read(args[0])
         if w < W or h < H:

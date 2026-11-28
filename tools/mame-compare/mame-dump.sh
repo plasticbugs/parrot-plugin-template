@@ -1,7 +1,7 @@
 #!/bin/sh
 # mame-dump.sh DESC OUTDIR [options] -- MAME's side of a compare: the system
 # the description names, run headless with dump.lua, writing OUTDIR/mame.dump
-# (and mame.pix, mame.taps, mame.log). README.md has the formats.
+# (and mame.pix, mame.rot, mame.taps, mame.log). README.md has the formats.
 #
 #   -roms ZIP      the set's zip, copied into a fresh rompath as SYSTEM.zip.
 #                  Again for a parent or a device's zip, copied under its own
@@ -11,7 +11,8 @@
 #   -pixevery N    every Nth frame's picture (default: the description's)
 #   -wav FILE      MAME's sound to FILE too (-wavwrite works with -sound none)
 #   -debug         MAME's debugger on, headless (-debug -debugger none), for a
-#                  trace; dump.lua skips the frame_done it calls at time 0
+#                  trace (mame-trace.sh); dump.lua skips the frame_done it
+#                  calls at time 0
 #   -seconds N     the time limit (default: frames / fps + 30)
 #
 # MAME always runs headless: SDL's dummy video driver, no video, no window
@@ -58,7 +59,7 @@ mkdir -p "$out"
 out=$(cd "$out" && pwd)
 desc=$(cd "$(dirname "$desc")" && pwd)/$(basename "$desc")
 [ -z "$script" ] || script=$(cd "$(dirname "$script")" && pwd)/$(basename "$script")
-rm -f "$out/mame.dump" "$out/mame.pix" "$out/mame.taps" "$out/mame.done"
+rm -f "$out/mame.dump" "$out/mame.pix" "$out/mame.rot" "$out/mame.taps" "$out/mame.done"
 
 rp=$(mktemp -d "${TMPDIR:-/tmp}/mame-compare.XXXXXX")
 trap 'rm -rf "$rp"' EXIT

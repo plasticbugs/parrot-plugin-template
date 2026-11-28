@@ -12,8 +12,11 @@
 --                     name, the frames done before it, the address, the
 --                     data, and the machine time (seconds, attoseconds)
 --   MC_OUT/mame.done  "frames N" once the last frame is written
+--   MC_OUT/mame.rot   how MAME turns the screen's pictures to show them
+--                     ("rot 180"), for pix2png.py and png256.py
 -- and applies the input script's events for that frame. The environment:
--- MC_DESC (the description), MC_OUT, MC_FRAMES, MC_SCRIPT, MC_PIXEVERY.
+-- MC_DESC (the description), MC_OUT, MC_FRAMES, MC_SCRIPT, MC_PIXEVERY, and
+-- MC_TRACE for traces (trace.lua, through mame-trace.sh).
 --
 -- Script lines are "frame name hex": the description's input of that name
 -- (its fields by mask, 1 for pressed), or a port's tag (every field of the
@@ -267,6 +270,16 @@ if not _G.mc_dump then
   local out = open("mame.dump")
   local pix = pixevery > 0 and open("mame.pix")
   local screen = pixevery > 0 and (machine.screens[desc.screen] or fail("no screen " .. desc.screen))
+  if screen and screen.orientation then
+    -- the screen's bitmap is as the board draws it; MAME turns it by the
+    -- system's ROT (and the screen's own flags) to show it: the angle
+    -- clockwise, then a mirror of the turned picture
+    local rot, flipx, flipy = screen:orientation()
+    local r = open("mame.rot")
+    r:write(string.format("rot %d%s%s\n", rot, flipx and " flipx" or "", flipy and " flipy" or ""))
+    r:close()
+  end
+  local tracer = getenv("MC_TRACE") and dofile(getenv("MC_TRACE"))
   local n = 0                           -- frames written
   local done = false                    -- (MAME runs on a little after exit: nothing more is written)
 
@@ -302,6 +315,7 @@ if not _G.mc_dump then
       taplog:write(string.format("%s %d %04X %02X %d %d\n", tname, n, offset, d, tm.seconds, tm.attoseconds))
     end)
   end
+  if tracer then tracer.frame(0) end    -- (a trace from power on starts here)
 
   -- ---- each frame. With -debug, MAME calls frame_done once at time 0 as
   -- well: a call before 1 ms, or a second one at the same time, is not a frame.
@@ -328,6 +342,7 @@ if not _G.mc_dump then
       pix:write(string.pack("<I4I2I2", n, w or 0, h or 0), px)
     end
     for _, e in ipairs(events[n] or {}) do e[1](e[2]) end
+    if tracer then tracer.frame(n) end
     local t = { desc.magic, string.pack("<I4", n) }
     for i = 1, #readers do t[#t + 1] = readers[i]() end
     out:write(table.concat(t))
@@ -336,6 +351,7 @@ if not _G.mc_dump then
       out:close()
       if pix then pix:close() end
       if taplog then taplog:close() end
+      if tracer then tracer.stop() end
       local d = open("mame.done")
       d:write(string.format("frames %d\n", n))
       d:close()

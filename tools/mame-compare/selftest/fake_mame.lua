@@ -17,6 +17,15 @@
 --             emu.add_machine_frame_notifier (and keep its subscription)
 --   gc        run the script once and 12 frames, then print how many calls
 --             its kept and its dropped taps and notifiers got
+-- FAKE_ROT: the screen's orientation ("90 flipx"; default 0).
+-- FAKE_DEBUG=1: a debugger (manager.machine.debugger, as with -debug) that
+-- does as MAME 0.288's does with the commands trace.lua gives it, and fails
+-- on any other (FAKE_DEBUG_LOG: a file to log them in). It starts stopped,
+-- and stopping at the first instruction shows the main CPU. A trace's
+-- action and tracelog write to the trace of the CPU shown, with that CPU's
+-- registers; dasm needs its CPU. Each traced CPU runs one instruction a
+-- frame, "PC: nop". FAKE_UNSTEADY: a run tracing the sound CPU's registers
+-- dumps another byte, as if MAME had run another way.
 local dumplua = arg[1]
 local mode = os.getenv("FAKE_MODE")
 local frame_fns = {}                    -- register_frame_done's, kept
@@ -63,6 +72,7 @@ end
 
 local main_space, snd_space = space(true), space(false)
 local regs = { main = { PC = 0, A = 0, CC = 0 }, snd = { PC = 0, SP = 0 } }
+local regs_of = { [":maincpu"] = regs.main, [":audiocpu"] = regs.snd }
 local function state(t)
   local st = {}
   for k in pairs(t) do st[k] = setmetatable({}, { __index = function(_, f) if f == "value" then return t[k] end end }) end
@@ -120,8 +130,8 @@ local palette = {
 
 manager = { machine = {
   devices = {
-    [":maincpu"] = { spaces = { program = main_space }, state = state(regs.main), items = {} },
-    [":audiocpu"] = { spaces = { program = snd_space }, state = state(regs.snd), items = {} },
+    [":maincpu"] = { tag = ":maincpu", spaces = { program = main_space }, state = state(regs.main), items = {} },
+    [":audiocpu"] = { tag = ":audiocpu", spaces = { program = snd_space }, state = state(regs.snd), items = {} },
     [":"] = { items = driver_items },
     [":palette"] = { items = { ["0/m_save_pen"] = 99 } },   -- (the device: no pen_color on it)
   },
@@ -136,6 +146,9 @@ manager = { machine = {
       end
     end
     return table.concat(t), W, H
+  end, orientation = function()
+    local rot = os.getenv("FAKE_ROT") or "0"
+    return math.tointeger(tonumber(rot:match("^%d+"))), rot:find("flipx") ~= nil, rot:find("flipy") ~= nil
   end } },
   exit = function() exited = true end,
 } }
@@ -153,6 +166,104 @@ if mode ~= "notifier" then
   emu.register_frame_done = function(cb) frame_fns[#frame_fns + 1] = cb end
 end
 
+-- ---- the debugger (FAKE_DEBUG=1)
+local debugger_step = function() end
+if os.getenv("FAKE_DEBUG") == "1" then
+  local devs = manager.machine.devices
+  local d = { visible = devs[":maincpu"], exec = "stop" }
+  local traces = {}                     -- tag -> { file, action }
+  local logname = os.getenv("FAKE_DEBUG_LOG")
+  local function log(text)
+    if not logname then return end
+    local f = assert(io.open(logname, "a"))
+    f:write(text, "\n")
+    f:close()
+  end
+  local function value(a, regs_now)     -- a debugger expression, as far as trace.lua uses them
+    if a:match("^#%d+$") then return tonumber(a:sub(2)) end
+    if a:match("^0x%x+$") then return tonumber(a:sub(3), 16) end
+    local v = regs_now[a:upper()]
+    if v == nil then error("fake debugger: " .. a .. " is no register of " .. d.visible.tag .. " (a bare number is hex, or a register)", 0) end
+    return v
+  end
+  local function printf(fmt, args)      -- the debugger's tracelog: %d and %0NX
+    local regs_now = regs_of[d.visible.tag]
+    local k = 0
+    return (fmt:gsub("\\n", "\n"):gsub("%%(0?%d*)([dX])", function(w, c)
+      k = k + 1
+      return string.format("%" .. w .. c, value(args[k] or error("fake debugger: too few arguments for " .. fmt, 0), regs_now))
+    end))
+  end
+  local function split(text)            -- "a","b",{c,d}: at commas outside quotes and braces
+    local out, cur, depth, q = {}, {}, 0, false
+    for ch in text:gmatch(".") do
+      if ch == '"' then q = not q end
+      if not q and ch == "{" then depth = depth + 1 elseif not q and ch == "}" then depth = depth - 1 end
+      if ch == "," and depth == 0 and not q then out[#out + 1] = table.concat(cur) cur = {} else cur[#cur + 1] = ch end
+    end
+    out[#out + 1] = table.concat(cur)
+    return out
+  end
+  local function tracelog(params)
+    local fmt = params[1]:match('^"(.*)"$') or error("fake debugger: tracelog needs a quoted format", 0)
+    local args = {}
+    for i = 2, #params do args[#args + 1] = params[i] end
+    local t = traces[d.visible.tag]
+    if t then t.file:write(printf(fmt, args)) end
+  end
+  local cmds = {}
+  function cmds.trace(p)
+    if p[1] == "off" then
+      local t = traces[p[2]]
+      if t then t.file:close() traces[p[2]] = nil end
+      return
+    end
+    local tag = p[2] or error("fake debugger: trace FILE,CPU", 0)
+    if not devs[tag] then error("fake debugger: no CPU " .. tag, 0) end
+    if p[3] and p[3] ~= "" and p[3] ~= "noloop" then error("fake debugger: what flag is " .. p[3], 0) end
+    local action = p[4] and (p[4]:match("^{tracelog (.*)}$") or error("fake debugger: an action that isn't one tracelog: " .. p[4], 0))
+    traces[tag] = { file = assert(io.open(p[1], "w")), action = action and split(action) }
+  end
+  function cmds.tracelog(p) tracelog(p) end
+  function cmds.dasm(p)
+    if #p < 5 then error("fake debugger: dasm without its CPU reads the CPU shown: " .. table.concat(p, ","), 0) end
+    if not devs[p[5]] then error("fake debugger: no CPU " .. p[5], 0) end
+    local f = assert(io.open(p[1], "w"))
+    f:write(string.format("dasm of %s from %s, %s bytes\n", p[5], p[2], p[3]))
+    f:close()
+  end
+  local api = {}
+  function api.command(_, c)
+    log("command " .. c)
+    local word, rest = c:match("^(%S+)%s*(.*)$")
+    local fn = cmds[word] or error("fake debugger: trace.lua gave a command it shouldn't: " .. c, 0)
+    fn(split(rest))
+  end
+  manager.machine.debugger = setmetatable({}, {
+    __index = function(_, k)
+      if k == "visible_cpu" then return d.visible end
+      if k == "execution_state" then return d.exec end
+      return api[k]
+    end,
+    __newindex = function(_, k, v)
+      if k == "visible_cpu" then log("visible_cpu " .. v.tag) d.visible = v
+      elseif k == "execution_state" then log("execution_state " .. v) d.exec = v
+      else error("fake debugger: no " .. k, 0) end
+    end,
+  })
+  -- a frame's instructions: one each, main CPU first
+  debugger_step = function()
+    if d.exec == "stop" then d.visible = devs[":maincpu"] d.exec = "run" end    -- (the first stop shows the main CPU)
+    for _, tag in ipairs({ ":maincpu", ":audiocpu" }) do
+      local t = traces[tag]
+      if t then
+        if t.action then tracelog(t.action) end
+        t.file:write(string.format("%04X: nop\n", regs_of[tag].PC))
+      end
+    end
+  end
+end
+
 local function frame_done()
   local live = {}
   for _, cb in ipairs(frame_fns) do live[#live + 1] = cb end
@@ -164,6 +275,7 @@ end
 -- the board's frame: the sound CPU's writes and the main CPU's background
 -- writes, then the state at its end
 local function run_frame(f)
+  debugger_step()
   cur = f
   for k = 0, 4 do
     now.seconds, now.attoseconds = f - 1, (k + 1) * 1000 + f
@@ -175,6 +287,9 @@ local function run_frame(f)
     main_space:write_u8(0xc000 + ((f * 13 + k * 7) & 0x3f), (f * 29 + k) & 0xff)
   end
   for i = 0, 255 do main_space.mem[i] = (f * 7 + i * 13 + in0()) & 0xff end
+  if os.getenv("FAKE_UNSTEADY") and (os.getenv("MC_TRACE_CPUS") or ""):find(":audiocpu=") then
+    main_space.mem[0] = 0xee            -- (a run that goes another way: mame-trace.sh must see it)
+  end
   for i = 0, 15 do main_space.mem[0x8000 + i] = ((f + i) ~ 0x5a) & 0xff end
   for i = 0, 63 do snd_space.mem[i] = (f * 3 + i) & 0xff end
   for i = 0, 15 do pal[i] = (f * 5 + i * 17) & 0xff end

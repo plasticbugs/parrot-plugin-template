@@ -9,11 +9,13 @@ compare script says which frames and bytes differ.
 
 | file | what it is |
 |---|---|
-| `mame-dump.sh` | runs MAME headless with `dump.lua` and writes `mame.dump`, `mame.pix`, `mame.taps` |
+| `mame-dump.sh` | runs MAME headless with `dump.lua` and writes `mame.dump`, `mame.pix`, `mame.rot`, `mame.taps` |
+| `mame-trace.sh` | MAME's debugger traces of the CPUs, with their registers, and its disassembly (`trace.lua`) |
 | `dump.lua` | MAME's side: the records, the pictures, the write log, the input script |
 | `mame_compare.h` | the model's side, in C: the same records, pictures and write log, and the script reader |
 | `compare.py` | two dumps (and pictures and write logs) side by side |
 | `tapcheck.py` | a write log against the dump it came with |
+| `trace.lua` | the traces' side of `dump.lua`, which loads it for `mame-trace.sh` |
 | `pix2png.py` | the pictures as PNG files, turned as MAME shows them |
 | `selftest.sh` | the self-test: no MAME, no ROMs |
 | `examples/mappy.desc` | Mappy's description, the record its plugin's tests use |
@@ -35,12 +37,13 @@ tools/mame-compare/mame-dump.sh game.desc out -roms ~/roms/game.zip -frames 3600
 ./model_host ... -dump out/model.dump -pix out/model.pix -taps out/model.taps
 tools/mame-compare/compare.py game.desc out/mame.dump out/model.dump out/mame.pix out/model.pix \
     --taps out/mame.taps out/model.taps
-tools/mame-compare/pix2png.py out/mame.pix out/png --rot 90 --prefix mame
+tools/mame-compare/pix2png.py out/mame.pix out/png --prefix mame
 tools/png256.py diff out/mame.pix out/model.pix --out out/first.png
 ```
 
 `compare.py` says whether the pictures match and where the first
-difference is. `png256.py diff` gives each frame that differs, with how
+difference is. `pix2png.py` and `png256.py` turn the pictures as MAME
+shows the game, as `mame.rot` says (below). `png256.py diff` gives each frame that differs, with how
 many pixels and the box around them, and `--out` puts the first one
 beside MAME's with the differences in magenta. `png256.py zoom
 out/model.pix:600 sprite.png 96 120 16 16 8` blows up a part of frame
@@ -54,8 +57,8 @@ dummy -window -nomaximize -sound none -nothrottle -skip_gameinfo`, and
 so it can't hang. Its config, NVRAM and snapshots go in the temporary
 rompath, and `-noreadconfig` keeps any `mame.ini` out, so each run starts
 the same. `-wav FILE` records MAME's sound as well, and `-debug` turns on
-its debugger, headless, for a trace. The script exits 1 if MAME stopped
-before the last frame, with the end of `mame.log`.
+its debugger, headless (`mame-trace.sh` uses it). The script exits 1 if
+MAME stopped before the last frame, with the end of `mame.log`.
 
 ## The description
 
@@ -156,6 +159,10 @@ call before 1 ms, or a second call at the same time. For a run whose
 script doesn't start at power on, `frames_by_time` numbers the frames by
 the machine time instead, as the Robotron tests do.
 
+`mame_compare.h` reads the same script for the model. `mc_script_load`
+returns 0 when it has the events (and for a NULL path, with none) and -1
+when it can't read the file, so check it with `!= 0`.
+
 ## The files
 
 - `.dump`: a record a frame, as above.
@@ -164,6 +171,26 @@ the machine time instead, as the Robotron tests do.
   the screen's own bitmap, before MAME turns it, finished at the VBLANK
   before (the screen keeps two and has just swapped them). The model
   writes the last picture it finished.
+
+  The colours are the palette's when `pixels()` is called. A screen
+  drawn in pens (most arcade boards: `bitmap_ind16` and a palette) keeps
+  pens in its bitmap, and `pixels()` looks each one up in the palette as
+  it is in frame_done. So frame n's picture is frame n-1's pens in frame
+  n's colours, and the model writes the last bitmap it finished through
+  its palette as it is now. A frame where the game changes its colours
+  shows it. A screen drawn in RGB keeps the colours it was drawn with.
+- `.rot`: one line, `rot 180`, how MAME turns the screen's pictures to
+  show them: its `screen:orientation()`, the system's `ROT` with the
+  screen's own flags, as a clockwise angle and then `flipx` or `flipy`
+  for a mirror of the turned picture. `dump.lua` writes `mame.rot` beside
+  `mame.pix`. `pix2png.py` and `png256.py` read `FILE.rot` beside
+  `FILE.pix` and turn its pictures by it, or by the `.rot` of another
+  `.pix` in the same command, so a model's pictures beside MAME's are
+  turned the same. `--rot N` turns them by N instead (`--rot 0` for the
+  bitmaps as they are), and a `.pix` with no `.rot` anywhere isn't
+  turned, as before. A model can write its own with
+  `mc_pix_rot("out/model.pix", 180, 0, 0)` (model.rot). `png256.py
+  diff`'s x and y are in the turned pictures.
 - `.taps`: a line a write: the tap's name, the frames done before it, the
   address, the data and the machine time inside the write (whole seconds,
   attoseconds). MAME's CPUs count each bus cycle as they make it, so this
@@ -221,10 +248,71 @@ part's (the sub CPU's $0000 is the main CPU's $4000 on Mappy).
 - A device's `items` table takes a while to build, so `dump.lua` looks an
   item up once and reads it through `emu.item` every frame.
 
-Traces of every instruction are a separate tool: MAME's debugger, headless
-(`-debug -debugger none`), as the porting guide's "Trace" says. For the
-sound itself, `-wav` records MAME's and `tools/wavlevel.py` compares the
-loudness. A tap on the sound chip's registers compares what drives it.
+For the sound itself, `-wav` records MAME's and `tools/wavlevel.py`
+compares the loudness. A tap on the sound chip's registers compares what
+drives it.
+
+## Traces
+
+When a compare gives the first frame that differs, a trace of every
+instruction around it gives the first instruction that differs:
+
+```sh
+tools/mame-compare/mame-trace.sh game.desc out/trace -roms ~/roms/game.zip -from 599 -frames 601 \
+    -script script.txt -dasm :audiocpu 0 0x2fff
+```
+
+It runs MAME as `mame-dump.sh` does, with the same description, input
+script and frame numbers, and with its debugger on, headless (`-debug
+-debugger none`). `dump.lua` loads `trace.lua`, which gives the
+debugger its commands from Lua. OUTDIR gets:
+
+- `trace-maincpu.txt` (a CPU's tag, its colons as dashes): a line an
+  instruction, the registers before it and then MAME's `PC: instruction`,
+  such as `SP=87FC AF=0040 BC=0000 DE=8800 HL=87FF IX=FFFF IY=FFFF 0867: ld a,($81D7)`
+  (MAME pads the instruction with spaces). A line `-- frame
+  N` marks where frame N ended, so the lines after it run in frame N+1
+  (each CPU runs its timeslice ahead, so this is where that CPU had got
+  to). MAME adds its own lines when an interrupt is taken (`(interrupted
+  at 00C2, IRQ 0)`, with a blank line each side). For a model's trace,
+  write the registers and the PC the same way and compare the part before
+  the first colon: `grep -v '^--' trace-maincpu.txt | cut -d: -f1`.
+- `dasm-audiocpu-0000-2FFF.txt` for each `-dasm TAG FIRST LAST`: MAME's
+  disassembly at frame FROM's end, so a banked area shows the bank mapped
+  then.
+- the run's `mame.dump`, `mame.taps` and `mame.done`.
+
+The CPUs are each `regs` line's, with its registers but the PC (the
+trace has it), or `-cpu TAG=REG:SIZE,REG:SIZE` for each one asked for
+(`-cpu TAG` for no registers, `-cpu none` for a dasm only). `-from F`
+starts at frame F's end (0, the default, is power on, before the first
+instruction) and `-frames N` stops at frame N's (default F + 10). MAME's
+loop folding is off unless `-loops`.
+
+What MAME 0.288's debugger does, which `trace.lua` works around:
+
+- With `-debugger none`, a `-debugscript` is never read: MAME reads it
+  only while the debugger is stopped, and nothing stops it. The commands
+  have to come from Lua, `manager.machine.debugger:command("...")`.
+- A trace's action (`{tracelog "A=%02X ",a}`) writes to the trace of the
+  CPU the debugger shows, with that CPU's registers, whichever CPU is
+  running it. So only one CPU a run can have registers: the one shown,
+  which Lua sets with `manager.machine.debugger.visible_cpu`.
+  `mame-trace.sh` gives each CPU with registers a run of its own, and
+  fails if the runs' dumps differ.
+- The debugger starts stopped, and stopping shows the CPU it stopped on,
+  the main CPU, which takes the registers from another CPU's trace until
+  the first frame's end. `trace.lua` sets
+  `debugger.execution_state = "run"` before the first instruction, which
+  changes nothing else (the dump is the same bytes).
+- `dasm FILE,ADDR,LENGTH[,BYTES[,CPU]]` reads the CPU shown unless it's
+  given the CPU, so give it: `dasm sound.txt,0,3000,1,:audiocpu`.
+  `focus :audiocpu` doesn't change the CPU shown: it makes the debugger
+  ignore every other CPU, which also stops their traces, so `dasm` after
+  it still gives the main CPU's code.
+- The debugger reads numbers as hex, and a bare one can be a register's
+  name: `A`, `BC` and `DE` are registers, not numbers. Write `0x10` or
+  `#16`.
 
 ## The self-test
 
@@ -257,7 +345,21 @@ It checks that:
   wrong write in the rebuilt image, with and without `--rebuild`
 - an `item` line with the wrong entry size stops with the right line
 - `tapcheck.py` passes the log and catches a wrong write
-- `pix2png.py` turns the pictures
+- `pix2png.py` turns the pictures: by `--rot`, by `mame.rot` (90, and 90
+  then mirrored) or a model's `mc_pix_rot`, and not at all with no `.rot`;
+  `png256.py` turns a model's `.pix` with no `.rot` as MAME's beside it,
+  and gives a diff's and a zoom's x and y in the turned pictures (raw with
+  `--rot 0`)
+- `mame-trace.sh`, with a stand-in `mame` running the fake MAME and a
+  fake debugger that acts as MAME's (a trace's action and `tracelog`
+  write for the CPU shown, `dasm` without its CPU reads the CPU shown, a
+  stop at the first instruction shows the main CPU, a bare number can be
+  a register), writes each CPU's trace with its own registers from the
+  first instruction, a run each, headless with `-debug -debugger none`;
+  its dump is `mame-dump.sh`'s; it fails when the runs differ; and
+  `trace.lua` stops on registers for two CPUs in one run and on a MAME
+  without `-debug`
+- `mc_script_load` fails on a script it can't read
 - `mame-dump.sh`, with a stand-in `mame`, passes every headless flag and
   `-seconds_to_run`, never `-fullscreen`, puts the zips in the rompath,
   and fails when MAME stops early
@@ -298,6 +400,28 @@ frames compared: 3600 (1..3600)
 The RAM differences are single frames where MAME stopped a 6809 inside an
 instruction. A run with `-debug` gives the same first 120 frames, byte
 for byte.
+
+On Jungle King (MAME 0.288, junglek.zip, ROT180):
+
+- `mame-trace.sh test/jk/junglek.desc ... -frames 11 -dasm :maincpu 0
+  0x7fff -dasm :audiocpu 0 0x2fff` traced both Z80s with their registers
+  in two runs (5.9 seconds) whose dumps were the same bytes, and the
+  first 11 frames of a run without the debugger's. Without the
+  registers and frame marks, the traces are those of the port's own
+  `tr.lua` line for line (90,999 and 51,582 instructions), and the two
+  dasms are its `main.txt` and `sound.txt`. `focus :audiocpu` then
+  `dasm` gave the main CPU's code, and a sound CPU's trace with an action
+  wrote its registers into the main CPU's trace (the main CPU's own
+  registers, too).
+- `pixels()` in frame 601's frame_done, turned as `mame.rot` (`rot 180`)
+  says, is MAME's own snapshot in frame 600's, colour for colour. Not
+  turned, 20,910 pixels differ. (A snapshot is of the picture just drawn,
+  `pixels()` of the one before.)
+- In the six frames of 3600 where the pens changed (9, 13, 359, 1642,
+  1658 and 2791), no pixel of `pixels()` was in a colour only the frame
+  before's pens had, and 56,444 to all 57,344 were in colours only the
+  new pens have (frame 359 changed pens no pixel used). A pen changed with `set_pen_color` between two `pixels()`
+  calls in one frame_done changed its 35,022 pixels in the second.
 
 `examples/popeye-proof.sh` proves the `item`, `palette` and `rebuilt`
 lines on Popeye, whose background RAM is not a share. On MAME 0.288 with

@@ -5,7 +5,7 @@
 //
 //   model OUTDIR [-script FILE] [-glitch F] [-lasting F] [-burst F] [-reg F]
 //         [-pixel F] [-tapdata K] [-taptime K] [-early]
-//         [-video] [-pen F] [-entry F] [-bgdata K]
+//         [-video] [-pen F] [-entry F] [-bgdata K] [-rot N [-flipx]]
 //
 // -glitch: one RAM byte wrong in frame F only; -lasting: in F and F+1;
 // -burst: three bytes in F; -reg: the main CPU's PC in F; -pixel: a pixel
@@ -18,6 +18,9 @@
 // rebuilt from them). -pen: a pen's colour wrong in frames F and F+1;
 // -entry: an item's entry wrong in frame F only; -bgdata: the Kth
 // background write's data.
+//
+// -rot: model.rot beside model.pix (mc_pix_rot), as MAME's mame.rot for a
+// system turned N degrees (-flipx: then mirrored).
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -43,7 +46,7 @@ int main(int argc, char **argv) {
     }
     const char *dir = argv[1], *script = NULL;
     int glitch = 0, lasting = 0, burst = 0, reg = 0, pixel = 0, tapdata = 0, taptime = 0, early = 0;
-    int video = 0, pen = 0, entry = 0, bgdata = 0;
+    int video = 0, pen = 0, entry = 0, bgdata = 0, rot = -1, flipx = 0;
     for (int i = 2; i < argc; i++) {
         int *opt = !strcmp(argv[i], "-glitch")    ? &glitch
                    : !strcmp(argv[i], "-lasting") ? &lasting
@@ -55,11 +58,13 @@ int main(int argc, char **argv) {
                    : !strcmp(argv[i], "-pen")     ? &pen
                    : !strcmp(argv[i], "-entry")   ? &entry
                    : !strcmp(argv[i], "-bgdata")  ? &bgdata
+                   : !strcmp(argv[i], "-rot")     ? &rot
                                                   : NULL;
         if (opt && i + 1 < argc) *opt = atoi(argv[++i]);
         else if (!strcmp(argv[i], "-script") && i + 1 < argc) script = argv[++i];
         else if (!strcmp(argv[i], "-early")) early = 1;
         else if (!strcmp(argv[i], "-video")) video = 1;
+        else if (!strcmp(argv[i], "-flipx")) flipx = 1;
         else {
             fprintf(stderr, "model: what is %s?\n", argv[i]);
             return 2;
@@ -79,6 +84,11 @@ int main(int argc, char **argv) {
     FILE *taps = fopen(path, "wb");
     if (!dump || !pix || !taps) {
         fprintf(stderr, "model: can't write in %s\n", dir);
+        return 1;
+    }
+    snprintf(path, sizeof path, "%s/model.pix", dir);
+    if (rot >= 0 && mc_pix_rot(path, (unsigned)rot, flipx, 0) != 0) {
+        fprintf(stderr, "model: can't write model.rot in %s\n", dir);
         return 1;
     }
     uint8_t ram[256], io[16], snd[64], pal[16], regs[4] = {0, 0, 0, 0};

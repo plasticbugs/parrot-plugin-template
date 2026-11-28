@@ -16,7 +16,11 @@
 //
 // The picture MAME's screen:pixels() gives in frame_done is the one
 // finished at the VBLANK before (the screen keeps two bitmaps and has just
-// swapped them), so keep the last one drawn and write that.
+// swapped them), so keep the last one drawn and write that. Its colours are
+// the palette's as it is in frame_done (a screen drawn in pens keeps pens,
+// and pixels() looks them up when it's called): write the last bitmap's
+// pens through the palette as it is now. mc_pix_rot() says how MAME turns
+// the pictures, for pix2png.py and png256.py.
 #pragma once
 #include <stdint.h>
 #include <stdio.h>
@@ -85,6 +89,24 @@ static inline void mc_pix(FILE *f, uint32_t frame, int w, int h, const uint32_t 
         fwrite(px, 1, 4, f);
     }
 }
+// how MAME turns the pictures to show them, beside the .pix file (model.pix
+// gets model.rot), for pix2png.py and png256.py: rot 0, 90, 180 or 270
+// (the system's ROT), then a mirror of the turned picture, as dump.lua
+// writes mame.rot. The pictures themselves stay as the board draws them.
+// Returns 0 when it's written, -1 when not.
+static inline int mc_pix_rot(const char *pix_path, unsigned rot, int flipx, int flipy) {
+    const size_t n = strlen(pix_path);
+    const size_t stem = n >= 4 && !strcmp(pix_path + n - 4, ".pix") ? n - 4 : n;
+    char *path = (char *)malloc(stem + 5);
+    if (!path) return -1;
+    memcpy(path, pix_path, stem);
+    memcpy(path + stem, ".rot", 5);
+    FILE *f = fopen(path, "w");
+    free(path);
+    if (!f) return -1;
+    fprintf(f, "rot %u%s%s\n", rot, flipx ? " flipx" : "", flipy ? " flipy" : "");
+    return fclose(f) == 0 ? 0 : -1;
+}
 
 // ---- the write log: a tap's name (one word, as in the description), the
 // frames done before the write, its address and data, and the machine time
@@ -121,7 +143,12 @@ typedef struct {
     int n;
 } mc_script_t;
 
-// all of the file's events, in its order (0 and an empty script for no file)
+// all of the file's events, in its order. Returns 0 when it has them (and
+// for a NULL path, with an empty script), -1 when the file can't be read or
+// there's no memory: check for != 0, as for fopen's NULL.
+//
+//   mc_script_t s;
+//   if (mc_script_load(path, &s) != 0) { perror(path); return 1; }
 static inline int mc_script_load(const char *path, mc_script_t *s) {
     s->ev = NULL;
     s->n = 0;
