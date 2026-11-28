@@ -35,10 +35,14 @@ keypad keys, or use a USB pad and its sticks, a USB keyboard or a mouse.
 With `PC_CARD=image PC_OPEN=/path`, the plugin starts with a file from a
 disk image, the same way the menu would start it.
 
-This works for a plugin whose `main.c` builds with just the SDK's
-libraries, like the examples. For a plugin with a big core, such as an
-emulator, write a small host program that calls your drawing code, which
-is what we do for our plugins.
+A plugin with code outside its folder, such as an emulator's core in
+`vendor/` or the kit's `lib/`, takes the same build options as its line
+in `test/run.sh`, after the other four:
+
+```sh
+tools/screenshot.sh screenshots/screenshot-1.png src 3000 "" \
+    --src '../lib/arcade/*.c' --vendor '../vendor/core/*.c' --include ../vendor/core
+```
 
 To use the real kernel in MAME, run `MAME=1 tools/screenshot.sh ...`.
 It sends the lists your plugin made to the SDK's Z80 kernel running on
@@ -82,10 +86,19 @@ Show the plugin's own screens instead, the ones it draws with no ROMs:
 - any page of its own: its controls, its settings, a help page. Draw
   them in the kit's font (`font8.h`), with no art from the game.
 
+- the cart menu's own pages for the plugin: its row in Apps, or its
+  details page. Time Pilot's release has those two. The plugins site
+  draws the details page from the `.CVP` anyway, so the no-ROMs screen
+  usually says more.
+
 Keep the ROM-free screen worth looking at: the plugin's name, the files
 it wants (`ROBOTRON.ZIP in /ROBOTRON`), and the controls. The README
 says the rest. Don't draw the game's logo or characters on it, since
 those are the game owner's art too.
+
+A plugin's tests with the ROMs (`TP_ROMS=... test/run.sh`) leave
+pictures of the game in `$TMPDIR/parrotcart-test`. They're for checking
+against MAME on your own computer. Never copy them into `screenshots/`.
 
 ## Running MAME headless
 

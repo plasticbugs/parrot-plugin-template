@@ -217,8 +217,36 @@ def check_readme(root):
             if out.returncode == 0:
                 n = len(out.stdout)
                 lines = out.stdout.count(b"\n")
-                (ok if n <= 16384 else warn)(f"the cart's README text: {lines} lines, {n} bytes"
+                (ok if n <= 16384 else warn)(f"README.md as cart text: {lines} lines, {n} bytes"
                                              + ("" if n <= 16384 else ", over 16,384, so the cart cuts it"))
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+
+def check_cart_readme(root, f):
+    """the README the .CVP carries, when it isn't README.md (docs/readme-spec.md, "One file, or a second
+    one for the cart"): it needs the credits too, and a link to the source"""
+    name = (f or {}).get("README", "")
+    if not name or os.path.normpath(name) == "README.md":
+        return
+    p = os.path.join(root, name)
+    if not os.path.exists(p):
+        fail(f"cvcart_plugin's README is {name}, which isn't there")
+        return
+    t = open(p, encoding="utf-8", errors="replace").read()
+    if not re.search(r"^#+\s*credits", t, re.M | re.I):
+        fail(f"{name}, the cart's README, has no Credits heading: the cart shows it, so it needs the credits "
+             "README.md has")
+    else:
+        ok(f"{name}, the cart's README, has credits")
+    if not re.search(r"https?://\S+", t):
+        warn(f"{name} has no link: give the source's address, as README.md does")
+    conv = os.path.join(root, "sdk", "firmware", "revc", "sdk", "cvreadme.py")
+    if os.path.exists(conv) and name.lower().endswith(".md"):
+        try:
+            out = subprocess.run([sys.executable, conv, p], capture_output=True, timeout=30)
+            if out.returncode == 0 and len(out.stdout) > 16384:
+                warn(f"{name} comes to {len(out.stdout)} bytes on the cart, over 16,384, so the cart cuts it")
         except (OSError, subprocess.SubprocessError):
             pass
 
@@ -493,6 +521,7 @@ def main():
     if f and f.get("VERSION"):
         check_tags(root, f["VERSION"])
     check_readme(root)
+    check_cart_readme(root, f)
     check_license(root)
     check_screenshots(root)
     check_roms(root)

@@ -32,6 +32,25 @@ thanks. The cart shows that part too, further down.
 This repository's `README.md` follows that pattern, and each example has
 a short README too.
 
+## One file, or a second one for the cart
+
+One `README.md` is the simple way, and it's what the template does. But
+a plugin's repository often needs things the person at the TV doesn't:
+how to build it, how its tests run, the license's full text. Then keep
+those in `README.md` and write the cart's text in a second file,
+`CART-README.md`:
+
+```cmake
+cvcart_plugin(mygame ... README CART-README.md)
+```
+
+All the cart's own plugins work this way. `CART-README.md` is
+`README.md`'s top part: what it is, setup, controls and credits, and a
+line on the license with a link to the source. Leave out the build steps.
+Where the two say the same thing, keep them the same, and change both
+when the controls or the credits change. `scripts/check-release.py` (in
+the skill) checks both files.
+
 ## How Markdown becomes cart text
 
 The SDK converts it with `sdk/firmware/revc/sdk/cvreadme.py`. To see what

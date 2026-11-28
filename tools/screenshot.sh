@@ -12,13 +12,23 @@
 #
 # With MAME=1 the picture comes from the SDK's real Z80 kernel in headless
 # MAME instead (tools/mame-replay.sh), played the lists the plugin sent.
+#
+# A plugin with sources outside PLUGIN_DIR (an arcade board's lib/ cores,
+# a vendored emulator) takes the build options its test/run.sh run line
+# has, after the other four (test/host/build.sh lists them):
+#
+#   tools/screenshot.sh shot.png src 3000 "" --src '../lib/arcade/*.c' --vendor '../vendor/core/*.c'
 set -e
 kit=$(cd "$(dirname "$0")/.." && pwd)
-png=${1:?usage: tools/screenshot.sh OUT.png [PLUGIN_DIR] [MS] [SCRIPT]}
+usage="usage: tools/screenshot.sh OUT.png [PLUGIN_DIR] [MS] [SCRIPT] [--src P] [--vendor P] [--include DIR] [--define NAME]"
+png=${1:?$usage}
 dir=${2:-$kit/src}
+ms=${3:-2000}
+script=${4:-}
+[ $# -gt 4 ] && shift 4 || set --
 work=$(mktemp -d "${TMPDIR:-/tmp}/parrotcart-shot.XXXXXX")
-"$kit/test/host/build.sh" "$dir" "$work/run" 2>"$work/build.log" || { cat "$work/build.log" >&2; exit 1; }
-PC_OUT=$work PC_END=${3:-2000} PC_SCRIPT=${4:-} "$work/run"
+"$kit/test/host/build.sh" "$dir" "$work/run" "$@" 2>"$work/build.log" || { cat "$work/build.log" >&2; exit 1; }
+PC_OUT=$work PC_END=$ms PC_SCRIPT=$script "$work/run"
 if [ -n "$MAME" ]; then
     "$kit/tools/mame-replay.sh" "$work/lists.bin" "$work" 120
     cp "$work/mame-256x192.png" "$png"
