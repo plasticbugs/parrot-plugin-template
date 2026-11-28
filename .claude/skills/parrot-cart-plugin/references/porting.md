@@ -576,6 +576,14 @@ A speech chip that makes its own samples (an SP0250, a TMS5220) can run
 exactly, and each of the cart's samples is the mean of the chip's
 samples it covers.
 
+A Namco board's wavetable chip (the 3-voice WSG of Pac-Man and Galaga,
+Mappy's 15XX, Rolling Thunder's CUS30) is `lib/wsg`. Give it each
+register write with MAME's sample index for it, call `wsg_update()` from
+a 50 Hz timer, and make each list's samples with `wsg_pcm()`, or with
+`wsg_run()` and `wsg_pcm_out()` when other sounds mix in. It matches
+MAME tick for tick and costs about 2% of the M33. Its README says how to
+time the writes and set the gain.
+
 ### Is it fast enough
 
 A list is 16.77 ms of the console's time, 2.52 million cycles at 150 MHz,

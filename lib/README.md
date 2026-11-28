@@ -15,6 +15,7 @@ to the plugin's sources, or include it where its README says.
 | `sched/` | MAME 0.288's scheduler: CPUs, timers and input lines in MAME's order | BSD 3-Clause (MAME) |
 | `mcs48/` | the 8035 and its family (MCS-48), an arcade sound board's CPU | BSD 3-Clause (MAME) |
 | `sp0250/` | the GI SP0250 speech chip | BSD 3-Clause (MAME) |
+| `wsg/` | Namco's wavetable sound chips: the 3-voice WSG (Pac-Man, Galaga), the 15XX (Mappy) and the CUS30 (Rolling Thunder) | BSD 3-Clause (MAME) |
 | `m6809/` | the 6809 | BSD 3-Clause (MAME) |
 | `m6800/` | the 6800, 6802 and 6808 | BSD 3-Clause (MAME) |
 | `nescv/` | a frame plugin's picture encoder: an emulator's picture as the frame kernel's lists, a band at a time | LGPL 2.1 (the NES plugin) |
@@ -38,6 +39,12 @@ share around their boards. Its README shows the loop.
 a third the size of `z80/`, but it runs whole instructions, so it can't
 match MAME's timeslices. Its README says which of the two to use, and
 how it was checked against `z80/`.
+
+`wsg/` came from the Mappy plugin's 15XX, with MAME's 3-voice WSG and
+CUS30 added. It makes the same samples as MAME: it was checked against
+MAME's own output with Galaga, Ms. Pac-Man, Mappy and Rolling Thunder,
+and against the Mappy plugin. Its README says how, and how a board makes
+the cart's samples from it.
 
 A plugin that uses one keeps its license with it: the folder's `LICENSE`
 and a credit in the plugin's README.
