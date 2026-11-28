@@ -576,6 +576,22 @@ A speech chip that makes its own samples (an SP0250, a TMS5220) can run
 exactly, and each of the cart's samples is the mean of the chip's
 samples it covers.
 
+An AY-3-8910 or YM2149 is `lib/ay8910`. Build each chip's config from
+the driver's machine config: the clock, AY or YM, `set_flags`,
+`set_resistors_load` and the port callbacks. `set_flags` replaces the
+default `AY8910_LEGACY_OUTPUT`. An `AY8910_SINGLE_OUTPUT` chip needs a
+`table3d`, which chips with the same flags and load can share. Give
+`ay8910_data_w()` the tick MAME's stream has got to: keep a `made` tick
+for each chip, and raise it to `sched_ticks(sched_now(), rate) + 1` on
+each write that changes a register (or writes register 13), from a
+50 Hz timer started at power on, and on a change of an output's gain. A
+reset is `ay8910_reset(c, made)`. Make the sound with `ay8910_run()`
+over the bins (2 a sample), apply the route gains and RC filters
+(`ay8910_rc_k()`), take the resting level off with a 15 Hz high-pass,
+and hand `lib/arcade`'s `arc_dac_samples()` the result at 64 to a DAC
+level. Budget about 0.5 ms a list for a three-output AY and 0.7 ms for
+a single-output one. Its README has the details.
+
 A Namco board's wavetable chip (the 3-voice WSG of Pac-Man and Galaga,
 Mappy's 15XX, Rolling Thunder's CUS30) is `lib/wsg`. Give it each
 register write with MAME's sample index for it, call `wsg_update()` from

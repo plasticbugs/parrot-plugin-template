@@ -15,6 +15,7 @@ to the plugin's sources, or include it where its README says.
 | `sched/` | MAME 0.288's scheduler: CPUs, timers and input lines in MAME's order | BSD 3-Clause (MAME) |
 | `mcs48/` | the 8035 and its family (MCS-48), an arcade sound board's CPU | BSD 3-Clause (MAME) |
 | `sp0250/` | the GI SP0250 speech chip | BSD 3-Clause (MAME) |
+| `ay8910/` | the AY-3-8910 and YM2149, any number, as MAME 0.288 makes them | BSD 3-Clause (MAME) |
 | `wsg/` | Namco's wavetable sound chips: the 3-voice WSG (Pac-Man, Galaga), the 15XX (Mappy) and the CUS30 (Rolling Thunder) | BSD 3-Clause (MAME) |
 | `m6809/` | the 6809 | BSD 3-Clause (MAME) |
 | `m6800/` | the 6800, 6802 and 6808 | BSD 3-Clause (MAME) |
@@ -28,6 +29,14 @@ instruction, and each README says how. They are templates: the board's
 `.c` file sets the CPU's connections (memory, ports, waits) as macros
 and includes the core, so they run inline. Build that file with `-O3
 -fno-data-sections` (`references/porting.md`, "Memory and the build").
+
+`ay8910/` grew from the Time Pilot plugin's AY code and was made
+general for Jungle King and Popeye: any number of AYs or YMs, every
+output table, the envelope and the ports. Writes are queued with their
+tick, and `ay8910_run` makes a run of ticks' sum in a few steps, the
+same as ticking each one. Its README has the board's side with
+`lib/sched`, the cart's sample path, and the proof: Jungle King, Popeye
+and Time Pilot in MAME, every sample the same.
 
 `nescv/` came from the NES plugin, and the Neo Geo Pocket Color plugin
 runs on it too. Its README says how it was checked.

@@ -10,7 +10,7 @@ out=$(mktemp -d "${TMPDIR:-/tmp}/parrotcart-lib.XXXXXX")
 trap 'rm -rf "$out"' EXIT
 flags="-std=c11 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Wno-missing-field-initializers"
 sdk=$kit/sdk/firmware/revc/sdk
-for t in z80 z80-compact z80-compact2 z80lite sched mcs48 sp0250 m6809 m6800 wsg scalen dial nescv nescv-fast arcade; do
+for t in z80 z80-compact z80-compact2 z80lite sched mcs48 sp0250 ay8910 m6809 m6800 wsg scalen dial nescv nescv-fast arcade; do
     extra= src=$t
     case $t in
         z80-compact) src=z80 extra=-DZ80_COMPACT ;;
@@ -19,6 +19,7 @@ for t in z80 z80-compact z80-compact2 z80lite sched mcs48 sp0250 m6809 m6800 wsg
         wsg) extra=-lm ;;
         nescv) extra="$kit/lib/nescv/nescv.c" ;;
         nescv-fast) src=nescv extra="-DNESCV_FAST_KEYS $kit/lib/nescv/nescv.c" ;;
+        ay8910) extra=-lm ;;
         arcade) extra="$kit/lib/arcade/arclist.c $kit/lib/arcade/arcdac.c $kit/lib/arcade/arcscreen.c
             $kit/lib/arcade/arcroms.c $sdk/swzip.c $sdk/../sdplayer/fsro.c -lm" ;;
     esac
