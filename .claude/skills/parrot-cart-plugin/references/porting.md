@@ -585,9 +585,17 @@ MAME's own tools have pitfalls:
 
 To look at pictures, `tools/png256.py side OUT.png mame.png plugin.png`
 puts two side by side with a third panel marking where they differ,
-`sheet` makes a contact sheet of many, and `halve` takes a 2x snapshot
-back to 1x. `lib/tms9918_rgb.h` has the console's colours for previews a
-test writes itself.
+`sheet` makes a contact sheet of many, `halve` takes a 2x snapshot back
+to 1x, and `zoom` blows up a sprite. `png256.py diff mame.pix model.pix
+--out first.png` goes through two `.pix` files frame by frame and gives
+each frame's count of differing pixels and the box around them. Each of
+them takes a frame of a `.pix` file as `FILE.pix:FRAME`, the
+`screen:pixels()` from `dump.lua` or a model's `mc_pix()` (the picture
+the board model makes, or the one it sends the console), and
+`pix2png.py` turns a whole `.pix` into PNGs. `lib/tms9918_rgb.h` has the
+console's colours for previews a test writes itself. The kit's tools need
+only Python's standard library, with no numpy or PIL, so a port's own
+tools can do the same: `import png256` reads and writes PNGs.
 
 
 ### The sound board

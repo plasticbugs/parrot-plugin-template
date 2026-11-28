@@ -34,7 +34,15 @@ tools/mame-compare/mame-dump.sh game.desc out -roms ~/roms/game.zip -frames 3600
 tools/mame-compare/compare.py game.desc out/mame.dump out/model.dump out/mame.pix out/model.pix \
     --taps out/mame.taps out/model.taps
 tools/mame-compare/pix2png.py out/mame.pix out/png --rot 90 --prefix mame
+tools/png256.py diff out/mame.pix out/model.pix --out out/first.png
 ```
+
+`compare.py` says whether the pictures match and where the first
+difference is. `png256.py diff` gives each frame that differs, with how
+many pixels and the box around them, and `--out` puts the first one
+beside MAME's with the differences in magenta. `png256.py zoom
+out/model.pix:600 sprite.png 96 120 16 16 8` blows up a part of frame
+600.
 
 `mame-dump.sh` copies the zip into a fresh rompath as `SYSTEM.zip` (more
 `-roms` for a parent or a device's zip, under their own names). MAME runs

@@ -23,13 +23,29 @@ For looking at pictures while you work (not for the registry):
     png256.py sheet OUT.png [--cols N] IN.png ...
                                     a contact sheet: the pictures in a grid,
                                     N to a row (4), in the order given
+    png256.py zoom IN OUT.png X Y W H [SCALE]
+                                    the part W x H at X,Y, each pixel made
+                                    SCALE x SCALE (4), to see a sprite
+    png256.py diff A B [--out OUT.png] [--show N]
+                                    where two pictures differ, colour for
+                                    colour: the pixels and the box around
+                                    them. Two .pix files: each frame in both,
+                                    N lines at most (20), and OUT.png the
+                                    first that differs, side by side. Exits 1
+                                    when they differ
+
+Every IN, A and B can be a frame of a .pix file (tools/mame-compare's:
+MAME's screen:pixels() from dump.lua, or a model's mc_pix()) as
+FILE.pix:FRAME, or FILE.pix for its first. tools/mame-compare/pix2png.py
+turns a whole .pix into PNGs, turned as MAME shows the game.
 
 The console's colours as a C header, for previews a test writes itself:
 `lib/tms9918_rgb.h`, the same values as TMS below.
 
 Reads 8-bit RGB, RGBA and palette PNGs that aren't interlaced, which is what
-MAME, openMSX and this kit write.
+MAME, openMSX and this kit write. Python's standard library is all it needs.
 """
+import re
 import struct
 import sys
 import zlib
@@ -41,8 +57,39 @@ TMS = [(0, 0, 0), (0, 0, 0), (33, 200, 66), (94, 220, 120), (84, 85, 237), (125,
        (201, 91, 186), (204, 204, 204), (255, 255, 255)]
 
 
+def pix_frames(path):
+    """a .pix file's pictures: (frame, width, height, B G R A bytes) each"""
+    try:
+        d = open(path, "rb").read()
+    except OSError as e:
+        sys.exit(str(e))
+    i = 0
+    while i + 8 <= len(d):
+        n, w, h = struct.unpack_from("<IHH", d, i)
+        if i + 8 + w * h * 4 > len(d):
+            sys.exit(f"{path}: frame {n} is cut short")
+        yield n, w, h, d[i + 8 : i + 8 + w * h * 4]
+        i += 8 + w * h * 4
+
+
+def pix_rows(w, h, px):
+    return [[(px[k + 2], px[k + 1], px[k]) for k in range(y * w * 4, (y + 1) * w * 4, 4)] for y in range(h)]
+
+
+def pix_spec(path):
+    """FILE.pix or FILE.pix:FRAME -> (FILE.pix, FRAME or None); None when it isn't one"""
+    m = re.fullmatch(r"(.*\.pix)(?::(\d+))?", path)
+    return (m.group(1), int(m.group(2)) if m.group(2) else None) if m else None
+
+
 def read(path):
-    """-> width, height, rows of (r, g, b)"""
+    """-> width, height, rows of (r, g, b); a PNG, or a frame of a .pix file"""
+    spec = pix_spec(path)
+    if spec:
+        for n, w, h, px in pix_frames(spec[0]):
+            if spec[1] is None or n == spec[1]:
+                return w, h, pix_rows(w, h, px)
+        sys.exit(f"{spec[0]}: no frame {spec[1]}" if spec[1] is not None else f"{spec[0]}: no pictures")
     d = open(path, "rb").read()
     if d[:8] != b"\x89PNG\r\n\x1a\n":
         sys.exit(f"{path}: not a PNG")
@@ -131,6 +178,92 @@ def differ(a, b):
             for ra, rb in zip(a, b)]
 
 
+def box(a, b):
+    """the pixels that differ, colour for colour: (count, x0, x1, y0, y1)"""
+    n, x0, x1, y0, y1 = 0, None, None, None, None
+    for y, (ra, rb) in enumerate(zip(a, b)):
+        if ra == rb:
+            continue
+        for x, (pa, pb) in enumerate(zip(ra, rb)):
+            if pa != pb:
+                n += 1
+                x0 = x if x0 is None else min(x0, x)
+                x1 = x if x1 is None else max(x1, x)
+                y0 = y if y0 is None else y0
+                y1 = y
+    return n, x0, x1, y0, y1
+
+
+def exact_differ(a, b):
+    return [[(255, 0, 255) if pa != pb else tuple(v // 3 for v in pa) for pa, pb in zip(ra, rb)] for ra, rb in zip(a, b)]
+
+
+def side_by_side(panels):
+    gap = 8
+    out = blank(sum(len(r[0]) for r in panels) + gap * (len(panels) + 1), max(len(r) for r in panels) + 2 * gap)
+    x = gap
+    for r in panels:
+        paste(out, r, x, gap)
+        x += len(r[0]) + gap
+    return out
+
+
+def diff_cmd(args):
+    out, show, pos = None, 20, []
+    while args:
+        if args[0] in ("--out", "--show") and len(args) > 1:
+            out, show = (args[1], show) if args[0] == "--out" else (out, int(args[1]))
+            args = args[2:]
+        else:
+            pos, args = pos + [args[0]], args[1:]
+    if len(pos) != 2:
+        sys.exit(__doc__)
+    sa, sb = pix_spec(pos[0]), pix_spec(pos[1])
+    whole = bool(sa and sb and sa[1] is None and sb[1] is None)
+    if whole:                                           # two .pix files: frame by frame
+        b = {n: (w, h, px) for n, w, h, px in pix_frames(sb[0])}
+        pairs = (((n, w, h, px), b[n]) for n, w, h, px in pix_frames(sa[0]) if n in b)
+    else:
+        (wa, ha, ra), (wb, hb, rb) = read(pos[0]), read(pos[1])
+        pairs = [((None, wa, ha, ra), (wb, hb, rb))]
+    both = same = shown = 0
+    first, found, wrote = None, False, False
+    for (n, w, h, pa), (wb, hb, pb) in pairs:
+        both += 1
+        name = f"frame {n}: " if n is not None else ""
+        if (w, h) != (wb, hb):
+            line = f"{name}{w}x{h} against {wb}x{hb}"
+        else:
+            if n is not None and pa == pb:
+                same += 1
+                continue
+            ra, rb = (pix_rows(w, h, pa), pix_rows(wb, hb, pb)) if n is not None else (pa, pb)
+            k, x0, x1, y0, y1 = box(ra, rb)
+            if not k:
+                same += 1
+                continue
+            line = f"{name}{k} pixel{' differs' if k == 1 else 's differ'}, x {x0}-{x1}, y {y0}-{y1}"
+            if out and not wrote:
+                write(out, side_by_side([ra, rb, exact_differ(ra, rb)]))
+                wrote = True
+        if not found:
+            found, first = True, n
+        if shown < show:
+            print(line)
+        shown += 1
+    if shown > show:
+        print(f"... and {shown - show} more")
+    if both == 0:
+        sys.exit(f"{pos[0]} and {pos[1]}: no frame in both")
+    if whole:
+        print(f"{same} of {both} frames the same" + (f", the first difference at frame {first}" if first is not None else ""))
+    elif not shown:
+        print(f"the same picture, colour for colour ({w}x{h})")
+    if wrote:
+        print(f"{out}: A, B, and where they differ (magenta)")
+    sys.exit(1 if shown else 0)
+
+
 def nearest(px):
     return min(range(1, 16), key=lambda i: sum((a - b) ** 2 for a, b in zip(px, TMS[i])))
 
@@ -177,13 +310,7 @@ def main():
         panels = [r for _, _, r in pics]
         if len(pics) == 2 and pics[0][:2] == pics[1][:2]:
             panels.append(differ(panels[0], panels[1]))
-        gap = 8
-        out = blank(sum(len(r[0]) for r in panels) + gap * (len(panels) + 1), max(len(r) for r in panels) + 2 * gap)
-        x = gap
-        for r in panels:
-            paste(out, r, x, gap)
-            x += len(r[0]) + gap
-        write(args[0], out)
+        write(args[0], side_by_side(panels))
         print(f"{args[0]}: {len(panels)} side by side" + (" (the third: where they differ)" if len(panels) == 3 and len(pics) == 2 else ""))
     elif cmd == "sheet" and len(args) >= 2:
         out_path, rest, cols = args[0], args[1:], 4
@@ -199,6 +326,20 @@ def main():
             paste(out, r, gap + (i % cols) * (cw + gap), gap + (i // cols) * (ch + gap))
         write(out_path, out)
         print(f"{out_path}: {len(pics)} pictures, {cols} to a row")
+    elif cmd == "zoom" and len(args) in (6, 7):
+        w, h, rows = read(args[0])
+        x0, y0, cw, ch = (int(v) for v in args[2:6])
+        scale = int(args[6]) if len(args) == 7 else 4
+        if cw < 1 or ch < 1 or scale < 1 or x0 < 0 or y0 < 0 or x0 + cw > w or y0 + ch > h:
+            sys.exit(f"{args[0]}: {cw}x{ch} at {x0},{y0} isn't inside {w}x{h}")
+        out = []
+        for r in rows[y0 : y0 + ch]:
+            line = [px for px in r[x0 : x0 + cw] for _ in range(scale)]
+            out += [line] * scale
+        write(args[1], out)
+        print(f"{args[1]}: {cw}x{ch} at {x0},{y0}, {scale} times the size")
+    elif cmd == "diff":
+        diff_cmd(args)
     else:
         sys.exit(__doc__)
 
