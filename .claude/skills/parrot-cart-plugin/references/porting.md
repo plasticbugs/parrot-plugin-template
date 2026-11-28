@@ -460,6 +460,37 @@ either way. Robotron keeps MAME's `nvram` file as `/ROBOTRON/NVRAM`.
   centre, in the same place. To do that only on the right screen, find
   a vector that only that screen draws (Star Trek's scanner edge).
 
+### MAME's source
+
+Port from MAME's source at the version of the MAME you test against
+(0.288 here: `mame -version`). A driver's files change between versions,
+and a model built from newer code won't match an older MAME. Read the
+whole driver, not just its main file: Popeye's video is in
+`popeye_v.cpp` and its sound network in `nl_popeye.cpp`, beside
+`popeye.cpp` and `popeye.h`, and a port that missed `popeye_v.cpp` had
+to work the video out again.
+
+`tools/mame-src.sh` keeps a copy of the parts you need, as a sparse
+checkout of github.com/mamedev/mame at the tag of the MAME here
+(`mame0288`). Set `MAME_SRC` to its folder, outside the plugin:
+
+```sh
+export MAME_SRC=$HOME/mame-src
+tools/mame-src.sh find popeye             # which files and folder a driver is in
+tools/mame-src.sh get 'src/mame/nintendo/popeye*' 'src/mame/nintendo/nl_popeye*' \
+    src/devices/cpu/z80/ 'src/devices/sound/ay8910*'
+tools/mame-src.sh check                   # its version against the MAME here
+```
+
+Take the driver's folder (`src/mame/<maker>/<driver>*`) and every device
+its `#include` lines name (`src/devices/cpu/...`, `src/devices/sound/...`,
+`src/devices/machine/...`), and the maker folder's shared files it uses
+(Atari's `atarigen`, `atarimo`, `slapstic`; Namco's custom chips).
+`get` adds to the copy each time, so follow the includes as you go.
+Keep the copy out of the plugin's repository: the plugin has its own C
+port of what it needs, with MAME's credits (below, "Licenses"). There
+are no ROMs in MAME's repository.
+
 ### Match MAME exactly
 
 Build the board (its CPUs, memory map, inputs and video and sound
