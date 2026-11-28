@@ -118,7 +118,10 @@ tools/new-plugin.py --name "Star Sweeper" --by "Ann Lee" --id annlee.starsweeper
 `.`, `-` and `_`, up to 32 characters. The menu and the plugins site tell
 plugins apart by it. The developer part should be the user's own name or
 GitHub username. Never use `parrotcart.`, which is for the cart's own
-plugins. If you don't know the user's developer name, ask. If nobody is
+plugins, unless the user is the cart's owner and says the plugin is one
+of the cart's (as its arcade ports are: `parrotcart.popeye`). Then run
+`scripts/check-release.py` with `--owner` (below), or it warns about the
+ID. If you don't know the user's developer name, ask. If nobody is
 there to answer, use `yourname.` as a placeholder and say so, because
 `scripts/check-release.py` will stop a release that still has it.
 
@@ -340,11 +343,11 @@ screenshots, the license files and the timing (the frame lists' bus loop
 and the clock), and looks for ROMs or game data that must not be in the
 repository. For the bus loop it reads the plugin's copy of the kit and the
 built ELF (`cvf_serve2` must be in it), since an older kit's
-`parrotcart_frames()` had the one-sample loop. A `parrotcart.` ID is a warning: that prefix is for the
-plugins the Parrot Cart makes. For one of those, the owner runs it with
-`--owner` (or sets `PARROTCART_OWNER=1`). Never add it for anyone else's
-plugin. Fix what
-it reports, then:
+`parrotcart_frames()` had the one-sample loop. A `parrotcart.` ID is a
+warning: that prefix is for the plugins the Parrot Cart makes. For one
+of those, such as an arcade port the owner asked for, run it with
+`--owner` (or set `PARROTCART_OWNER=1`), and say so in the hand-over.
+Never add it for anyone else's plugin. Fix what it reports, then:
 
 1. **Screenshots**: up to three, `screenshots/screenshot-1.png` to
    `-3.png`, each exactly 256x192 and under 100 KB. The simulator's
