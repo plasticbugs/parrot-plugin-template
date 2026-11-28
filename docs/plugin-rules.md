@@ -63,7 +63,8 @@ two slots side by side. This sets a few limits:
   says it's too big.
 - Most plugins run from RAM, where the cart's bus timing is safe. The
   code, data and variables together have to fit below `0x2007EC00`,
-  about 500 KB. If they don't, the link fails with a clear message.
+  about 500 KB. Each link prints how much is left, and if they don't
+  fit, the link fails and says by how much.
 - A plugin that's too big for RAM (the SCUMM plugin is 900 KB) is built
   with `XIP` and runs from its flash slot. The code that talks to the
   console still has to be in RAM. `sdk/.../cvplugin.cmake` and

@@ -60,6 +60,13 @@ The last line it prints is the plugin file:
 build/HELLO.CVP: Hello 0.1.0 (yourname.hello), image 55552 bytes from 0x10e00000
 ```
 
+Just before it, the link says how much of the cart's RAM the plugin
+takes and how much is left below `0x2007EC00`, where its RAM has to end:
+
+```
+hello: RAM to 0x200337f8: code 21,736, constants 33,964, data 104, .bss 155,128; 308,232 bytes free below 0x2007EC00
+```
+
 If you add `export PICO_SDK_PATH=$HOME/pico-sdk` to your shell's
 profile, you won't need to type it each time. You can also use
 `-DPICO_SDK_FETCH_FROM_GIT=ON` instead, and the build downloads pico-sdk
@@ -167,7 +174,7 @@ including what you can only test on a real console.
 | What you see | Why |
 |---|---|
 | `sjasmplus: command not found` during the build | sjasmplus isn't installed. See section 1. |
-| `the plugin's .bss reaches the switch's reserved RAM` | The plugin's data is too big for the chip's RAM. Move big buffers to the PSRAM (`examples/psram`). |
+| `the plugin's .bss reaches the switch's reserved RAM`, or `RAM overflows` | The plugin is too big for the chip's RAM. The line after it says by how much and lists the biggest variables. Make them smaller, or move big buffers to the PSRAM (`examples/psram`). |
 | `links malloc: its heap would grow into the launch block` | Something calls `malloc`, `new`, or `printf` with a float. Remove that call, or add `HEAP` to `cvcart_plugin()` (`sdk/.../cvheap.h`). |
 | a warning that the pico-sdk isn't 2.1.1 | It will probably still work. We build and test the cart with 2.1.1. |
 | on the TV: `It needs newer cart firmware` | The plugin was built with a newer SDK than the cart's menu supports. Update the cart's firmware. |
