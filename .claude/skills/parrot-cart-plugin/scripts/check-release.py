@@ -7,8 +7,12 @@ CMakeLists.txt's cvcart_plugin() line, README.md, the license files, the
 screenshots, the icons and the git tags, and looks through the files for
 games, ROMs and BIOS images, which must never be in a plugin's repository.
 It also checks the timing: a frame plugin's lists served by the two-sample
-bus loop, and no change to the 150 MHz clock that loop is timed for. With
---cvp it also checks a built .CVP against CMakeLists.txt.
+bus loop, and no change to the 150 MHz clock that loop is timed for. For
+the loop it reads the kit's own copy (cmake/parrotcart.cmake and sdk/),
+since an older kit's parrotcart_frames() had the one-sample loop, and the
+built ELF if there is one (--elf, or the one beside --cvp, or build/'s
+newest): it must have cvf_serve2. With --cvp it also checks a built .CVP
+against CMakeLists.txt.
 
 An ID that starts with parrotcart. is a warning: that prefix is for the
 plugins the Parrot Cart makes. Those pass with --owner, or with
@@ -318,7 +322,66 @@ def check_roms(root):
 CLOCK = re.compile(r"\b(set_sys_clock_\w+|clock_configure\w*|vreg_set_voltage)\s*\(")
 
 
-def check_timing(root):
+def elf_symbols(path):
+    """the names in an ELF's symbol table (32- or 64-bit, little-endian), or None if it isn't one"""
+    try:
+        b = open(path, "rb").read()
+    except OSError:
+        return None
+    if b[:4] != b"\x7fELF" or b[5] != 1:
+        return None
+    wide = b[4] == 2
+    try:
+        if wide:
+            shoff, = struct.unpack_from("<Q", b, 0x28)
+            shentsize, shnum = struct.unpack_from("<HH", b, 0x3A)
+        else:
+            shoff, = struct.unpack_from("<I", b, 0x20)
+            shentsize, shnum = struct.unpack_from("<HH", b, 0x2E)
+        secs = []
+        for i in range(shnum):
+            o = shoff + i * shentsize
+            if wide:
+                _, typ, _, _, off, size, link, _, _, ent = struct.unpack_from("<IIQQQQIIQQ", b, o)
+            else:
+                _, typ, _, _, off, size, link, _, _, ent = struct.unpack_from("<IIIIIIIIII", b, o)
+            secs.append((typ, off, size, link, ent))
+        names = set()
+        for typ, off, size, link, ent in secs:
+            if typ != 2 or not ent:                         # SHT_SYMTAB
+                continue
+            stroff = secs[link][1]
+            for k in range(off, off + size, ent):
+                n, = struct.unpack_from("<I", b, k)
+                if n:
+                    e = b.index(b"\0", stroff + n)
+                    names.add(b[stroff + n:e].decode("ascii", "replace"))
+        return names
+    except (struct.error, IndexError, ValueError):
+        return None
+
+
+def cmake_function(text, name):
+    """the body of function(NAME ...) ... endfunction() in a CMake file's text, or None"""
+    m = re.search(r"\bfunction\s*\(\s*" + name + r"\b", text)
+    if not m:
+        return None
+    e = re.search(r"\bendfunction\s*\(", text[m.end():])
+    return text[m.end():m.end() + e.start()] if e else text[m.end():]
+
+
+def find_elves(root, cvp):
+    """built ELFs to look in: the one beside --cvp, else build/'s, newest first"""
+    found = []
+    for d in ([os.path.dirname(os.path.abspath(cvp))] if cvp else []) + [os.path.join(root, "build")]:
+        try:
+            found += [os.path.join(d, n) for n in os.listdir(d) if n.endswith(".elf")]
+        except OSError:
+            pass
+    return sorted(set(found), key=lambda p: -os.path.getmtime(p))
+
+
+def check_timing(root, elf=None, cvp=None):
     """core 1's bus loop: the two-sample one for frame lists, and the 150 MHz it's timed for"""
     p = os.path.join(root, "CMakeLists.txt")
     text = re.sub(r"#[^\n]*", "", open(p, encoding="utf-8").read()) if os.path.exists(p) else ""
@@ -327,7 +390,48 @@ def check_timing(root):
         fail("cvframes_use() without cvframes_serve2(): core 1 would serve the lists with the old loop, which "
              "can hand the console a wrong byte. Use parrotcart_frames(), which has the two-sample loop")
     elif frames:
-        ok("the frame lists are served by the two-sample bus loop")
+        # The call isn't enough: an older kit's parrotcart_frames() served
+        # the lists with the one-sample loop (the MSX plugin showed stray
+        # tiles with it). So look at what this copy of the kit does.
+        old = []
+        if re.search(r"\bparrotcart_frames\s*\(", text):
+            kit = os.path.join(root, "cmake", "parrotcart.cmake")
+            body = cmake_function(re.sub(r"#[^\n]*", "", open(kit, encoding="utf-8").read()), "parrotcart_frames") \
+                if os.path.exists(kit) else None
+            if body is not None and "cvframes_serve2" not in body:
+                old.append("cmake/parrotcart.cmake's parrotcart_frames() doesn't call cvframes_serve2()")
+        sdk = os.path.join(root, "sdk", "firmware", "revc", "sdk")
+        if os.path.isdir(sdk):
+            serve = os.path.join(sdk, "cvfserve.S")
+            cvp_cmake = os.path.join(sdk, "cvplugin.cmake")
+            if not os.path.exists(serve) or "cvf_serve2" not in open(serve, encoding="utf-8", errors="replace").read() \
+                    or not os.path.exists(cvp_cmake) or cmake_function(open(cvp_cmake, encoding="utf-8").read(),
+                                                                        "cvframes_serve2") is None:
+                old.append("sdk/ has no two-sample loop (cvfserve.S, cvframes_serve2())")
+        if old:
+            fail("an old copy of the kit: " + "; ".join(old) + ". Core 1 would serve the lists with the one-sample "
+                 "loop, which can hand the console a wrong byte. Bring cmake/parrotcart.cmake and sdk/ up to date "
+                 "(tools/update-sdk.sh) and build again")
+        elves = [elf] if elf else find_elves(root, cvp)
+        names = None
+        for e in elves:
+            names = elf_symbols(e)
+            if names is not None:
+                break
+        if elf and names is None:
+            fail(f"{elf}: not an ELF")
+        elif names is None:
+            if not old:
+                ok("the frame lists are served by the two-sample bus loop (by CMakeLists.txt and the kit's copy; "
+                   "build it, or give --elf, to check the build too)")
+        elif "cvf_serve2" in names:
+            if not old:
+                ok(f"the frame lists are served by the two-sample bus loop ({os.path.basename(e)} has cvf_serve2)")
+        elif "cvf_start" in names:
+            shown = os.path.relpath(e, root) if os.path.abspath(e).startswith(root + os.sep) else e
+            fail(f"{shown} has no cvf_serve2: that build serves the lists with the one-sample "
+                 "loop. " + ("Bring the kit's copy up to date and build again" if old else
+                             "The kit's copy here has the two-sample one, so the build is older than it: build again"))
     bad = []
     for rel in repo_files(root):
         if rel.startswith(("sdk/", "sim/", "test/", "lua/", "lib/")) or not rel.endswith((".c", ".cpp", ".cc", ".h")):
@@ -378,6 +482,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("dir", nargs="?", default=".")
     ap.add_argument("--cvp", help="a built .CVP to check against CMakeLists.txt")
+    ap.add_argument("--elf", help="the built ELF to check for the two-sample bus loop (default: the one beside "
+                                  "--cvp, or build/'s newest)")
     ap.add_argument("--owner", action="store_true",
                     help="a plugin the Parrot Cart makes: a parrotcart. ID passes (or PARROTCART_OWNER=1)")
     a = ap.parse_args()
@@ -390,7 +496,7 @@ def main():
     check_license(root)
     check_screenshots(root)
     check_roms(root)
-    check_timing(root)
+    check_timing(root, a.elf, a.cvp)
     if a.cvp:
         check_cvp(a.cvp, f)
     for kind, msg in results:

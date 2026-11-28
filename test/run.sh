@@ -288,6 +288,25 @@ if wanted back-to-back; then
     b2b_fails b2b-psg-short 59700 0 'less than a frame: the console waits' 5
     PC_BACK_TO_BACK=1 PC_END=500 PC_B2B_T=59900 PC_B2B_PSG=5 run b2b-psg-long "$kit/test/b2b" '30 lists back to back'
 fi
+if wanted release-check; then
+    # check-release.py's bus loop check: the call to parrotcart_frames()
+    # isn't enough, since an older kit's had the one-sample loop. A copy of
+    # the kit whose parrotcart_frames() doesn't call cvframes_serve2() must
+    # fail, and the kit's own must pass
+    o=$out/release-check
+    rm -rf "$o"; mkdir -p "$o/cmake"
+    echo release-check
+    printf 'parrotcart_frames(game)\n' > "$o/CMakeLists.txt"
+    sed '/cvframes_serve2(${TARGET})/d' "$kit/cmake/parrotcart.cmake" > "$o/cmake/parrotcart.cmake"
+    check=$kit/.claude/skills/parrot-cart-plugin/scripts/check-release.py
+    if python3 -I "$check" "$o" | grep -q '^FAIL  an old copy of the kit'; then
+        echo "  an old kit's parrotcart_frames(), the one-sample loop: it fails, as it should"
+    else echo "  FAIL: check-release.py passed an old kit's parrotcart_frames()"; status=1; fi
+    cp "$kit/cmake/parrotcart.cmake" "$o/cmake/parrotcart.cmake"
+    if python3 -I "$check" "$o" | grep -q '^ok    the frame lists are served by the two-sample bus loop'; then
+        echo "  the kit's own: the two-sample loop"
+    else echo "  FAIL: check-release.py didn't pass the kit's own parrotcart_frames()"; status=1; fi
+fi
 if wanted two-controllers; then
     PC_END=3000 PC_SCRIPT="$(cat "$kit/examples/two-controllers/test.script")" \
         run two-controllers "$kit/examples/two-controllers" 'note "C1 JE F2 K3, C2 J3 F1 K6"' 'note "C1 JF F3 KF, C2 JF F3 KF"'
