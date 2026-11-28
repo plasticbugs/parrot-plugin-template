@@ -551,6 +551,22 @@ with nothing to do, such as `(a >> 8) != last_i`: on Popeye that costs
 0.7% where calling it on every fetch costs 7%. Don't fake it with
 `Z80_OPCODE` (`lib/z80/README.md`, "The refresh callback").
 
+Some boards' video makes registers the game reads. Jungle King's
+`taitosj_v.cpp` works out which sprites touch each other and the layers
+in `screen_update`, into `m_collision_reg`, which the game reads at
+`$D400`-`$D403` and clears by writing `$D508`. The driver sets
+`VIDEO_ALWAYS_UPDATE`, so MAME runs `screen_update` at every VBLANK, drawn
+or not. Make them in the model at the same moment (the VBLANK timer's
+callback, before the IRQ), every frame, from the video state at that
+time, even when the cart skips the picture. Made only with the picture,
+or a frame late, they send the game's logic another way, and the model
+leaves MAME. They don't need the picture drawn: Jungle King tests each
+sprite's rows as 16-bit masks of its drawn pixels against the masks of
+the sprites and layers under it (`src/jkvid.c`, `jkvid_vblank()`), the
+same pixels as MAME's pixel-at-a-time loops at a fraction of the cost.
+Dump the registers in the mame-compare description (a `share` line, or
+an `item` for a member), so a difference shows the frame it starts.
+
 - **Trace**: MAME's debugger, headless (`-debug -debugger none` with a
   `-debugscript` that turns on `trace` for each CPU), logs every
   instruction with its registers. Write the same lines from the model and
