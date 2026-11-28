@@ -6,7 +6,7 @@
 // MAME's own stream (aytap.lua's sound hook), sample by sample with
 // ay8910_tick and bin by bin with ay8910_run.
 //
-//   replay LOG HOOKDIR [-bin N] [-gate TAG:ADDR:BIT] CHIP...
+//   replay LOG HOOKDIR [-bin N] [-gate TAG:ADDR:BIT] [-small] CHIP...
 //   CHIP: NAME:TYPE:FLAGS:CLOCK:LOAD:TAG:AMASK:AVAL:DMASK:DVAL
 //     NAME   the hook files' name: the tag's last part (ay1 for :ay1 or :timeplt_audio:ay1)
 //     TYPE   ay or ym; FLAGS MAME's set_flags (hex); CLOCK Hz; LOAD ohms (0: 1000)
@@ -18,6 +18,8 @@
 //   -bin     ticks a bin for ay8910_run (default 31)
 //   -dump    the writes the queues get, for bench.c: 8 bytes each (the
 //            tick, little-endian, then the chip, the register and the value)
+//   -small   single-output chips with the small table (table3d_small), for
+//            the chips after it (built with -DAY8910_SMALL_3D=1)
 //
 // A write's tick is MAME's: a changed value (or the shape) brings the
 // stream up to the sample at the writer's local time, floor(t x rate),
@@ -49,7 +51,7 @@ typedef struct {
 } chip_t;
 
 static chip_t chips[MAXCHIPS];
-static int nchips, bin = 31;
+static int nchips, bin = 31, small;
 static FILE *dump;
 
 static uint64_t ticks_at(uint64_t s, uint64_t atto, uint32_t rate) {
@@ -104,7 +106,11 @@ static int parse_chip(const char *spec, chip_t *c) {
     cfg.type = (uint8_t)(strcmp(type, "ym") ? AY8910_AY : AY8910_YM);
     cfg.flags = (uint8_t)flags;
     cfg.res_load[0] = cfg.res_load[1] = cfg.res_load[2] = (uint16_t)load;
-    cfg.table3d = c->tab;
+#if AY8910_SMALL_3D
+    if (small) cfg.table3d_small = c->tab;
+    else
+#endif
+        cfg.table3d = c->tab;
     ay8910_init(&c->tk, &cfg);
     ay8910_init(&c->rn, &cfg);
     return 1;
@@ -112,7 +118,7 @@ static int parse_chip(const char *spec, chip_t *c) {
 
 int main(int argc, char **argv) {
     if (argc < 4) {
-        fprintf(stderr, "usage: replay LOG HOOKDIR [-bin N] [-gate TAG:ADDR:BIT] CHIP...\n");
+        fprintf(stderr, "usage: replay LOG HOOKDIR [-bin N] [-gate TAG:ADDR:BIT] [-small] CHIP...\n");
         return 2;
     }
     const char *logname = argv[1], *hookdir = argv[2];
@@ -125,6 +131,12 @@ int main(int argc, char **argv) {
         } else if (!strcmp(argv[i], "-dump") && i + 1 < argc) {
             dump = fopen(argv[++i], "wb");
             if (!dump) return 2;
+        } else if (!strcmp(argv[i], "-small")) {
+            if (!AY8910_SMALL_3D) {
+                fprintf(stderr, "replay: -small needs a build with -DAY8910_SMALL_3D=1\n");
+                return 2;
+            }
+            small = 1;
         } else if (!strcmp(argv[i], "-gate") && i + 1 < argc) {
             if (sscanf(argv[++i], "%7[^:]:%x:%u", gate_tag, &gate_addr, &gate_bit) != 3) return 2;
             gate = 0;                   // (the board starts muted: MAME's reset sets the gains to 0)

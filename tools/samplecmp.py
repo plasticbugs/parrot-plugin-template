@@ -28,6 +28,11 @@ It prints each one's peak and RMS in dBFS (int16 and WAV against full
 scale, float32 against 1.0), the lag found in the --window, the correlation
 and the gain (MAME / cart) over the rest, the difference's level under
 MAME's, and the worst second. With --min-corr, it exits 1 below that.
+
+A run that is silent all through (under --silence dBFS RMS after the
+high-pass, -80 by default) has nothing to line up. Two silent runs are a
+match: it says so, and their correlation counts as 1. When only one is
+silent it says which, and exits 1, --min-corr or not.
 """
 import argparse
 import array
@@ -186,7 +191,7 @@ def best_lag(m, c, lo, hi, most):
 
 
 def dbfs(v):
-    return f"{20 * math.log10(v):.1f} dBFS" if v > 0 else "silent"
+    return f"{20 * math.log10(v):.1f} dBFS" if v > 1e-12 else "under -240 dBFS"
 
 
 def level(s):
@@ -202,12 +207,32 @@ def corr_at(m, c, lo, hi, lag):
     return dot(mm, cc) / math.sqrt(dot(mm, mm) * dot(cc, cc) + 1e-300)
 
 
-def compare(ms, cs, at=None, hp=20.0, skip=1.0, window=(1.0, 10.0), max_lag=0.01, out=print):
+def rms_from(x, lo):
+    return math.sqrt(dot(x[lo:], x[lo:]) / max(len(x) - lo, 1))
+
+
+def compare(ms, cs, at=None, hp=20.0, skip=1.0, window=(1.0, 10.0), max_lag=0.01, out=print, silence=-80.0):
+    """(lag, correlation, gain, dB under, silent): silent is None, "both",
+    "mame" or "cart" (the one of the two alone that is)"""
     rate = at or min(ms.rate, cs.rate)
     mb = Boxer(ms, rate)
     c = highpass(Boxer(cs, rate).get()[0], hp, rate)
     m0, mclip = mb.get(0)
     m = highpass(m0, hp, rate)
+    # silent all through, after the high-pass and the skip?
+    quiet = 10 ** (silence / 20)
+    start = int(skip * rate)
+    m_rms, c_rms = rms_from(m, start), rms_from(c, start)
+    if m_rms < quiet or c_rms < quiet:
+        out(f"MAME: {ms.name}, {level(ms)}")
+        out(f"cart: {cs.name}, {level(cs)}")
+        heard = f"RMS from {start / rate:.1f} s after a {hp:g} Hz high-pass: MAME's {dbfs(m_rms)}, the cart's {dbfs(c_rms)}"
+        if m_rms < quiet and c_rms < quiet:
+            out(f"both silent ({heard}, under {silence:g} dBFS): a match")
+            return 0, 1.0, float("nan"), float("inf"), "both"
+        alone = "mame" if m_rms < quiet else "cart"
+        out(f"only {'MAME' if alone == 'mame' else 'the cart'} is silent ({heard}, the line {silence:g} dBFS): no match")
+        return 0, 0.0, float("nan"), 0.0, alone
     most = max(1, int(round(max_lag * rate)))
     w0 = int(window[0] * rate)
     w1 = w0 + int(window[1] * rate)
@@ -257,7 +282,17 @@ def compare(ms, cs, at=None, hp=20.0, skip=1.0, window=(1.0, 10.0), max_lag=0.01
             low += 1
     if worst <= 1:
         out(f"per second: worst correlation {worst:.4f} at {at_s:.0f} s, {low} seconds under 0.95")
-    return lag, corr, gain, under
+    return lag, corr, gain, under, None
+
+
+def verdict(corr, silent, min_corr, out=print):
+    """the exit status: 1 when only one is silent, or under --min-corr"""
+    if silent in ("mame", "cart"):
+        return 1
+    if min_corr is not None and corr < min_corr:
+        out(f"samplecmp: correlation {corr:.4f} is under {min_corr}")
+        return 1
+    return 0
 
 
 # ---- the self-test: made-up signals, written as each kind of file ------------------------------
@@ -315,12 +350,12 @@ def self_test():
         with open(f32, "wb") as f:
             f.write(b.tobytes())
         quiet = lambda *_: None
-        lag, corr, gain, under = compare(read(wav), read(s16), out=quiet)
+        lag, corr, gain, under, _ = compare(read(wav), read(s16), out=quiet)
         check(lag == late, f"the cart's lag: {lag}, not {late}")
         check(corr > 0.999, f"the cart's correlation {corr:.5f}")
         check(abs(gain - 1 / 0.7) < 0.01, f"the cart's gain {gain:.4f}, not {1 / 0.7:.4f}")
         check(under > 40, f"the cart's difference only {under:.1f} dB under")
-        lag, corr, gain, under = compare(read(wav), read(f32 + "@48000"), at=6000, max_lag=0.002, out=quiet)
+        lag, corr, gain, under, _ = compare(read(wav), read(f32 + "@48000"), at=6000, max_lag=0.002, out=quiet)
         check(lag == 2 and corr > 0.999 and abs(gain - 0.5) < 0.01, f"the model at 48 kHz: lag {lag}, corr {corr:.4f}, gain {gain:.4f}")
         # something else entirely: no correlation to speak of
         other = os.path.join(d, "other.s16")
@@ -329,8 +364,35 @@ def self_test():
             o.byteswap()
         with open(other, "wb") as f:
             f.write(o.tobytes())
-        _, corr, _, _ = compare(read(wav), read(other), out=quiet)
-        check(abs(corr) < 0.2, f"unrelated sound's correlation {corr:.3f}")
+        _, corr, _, _, silent = compare(read(wav), read(other), out=quiet)
+        check(abs(corr) < 0.2 and silent is None, f"unrelated sound's correlation {corr:.3f}")
+        check(verdict(corr, silent, 0.9, out=quiet) == 1 and verdict(0.999, None, 0.9, out=quiet) == 0, "the verdict on a correlation")
+        # silent runs: nothing but a resting level and a hiss under -80 dBFS
+        def raw(name, values):
+            path = os.path.join(d, name)
+            r = array.array("h", (int(round(v)) for v in values))
+            if sys.byteorder != "little":
+                r.byteswap()
+            with open(path, "wb") as f:
+                f.write(r.tobytes())
+            return path
+        n = len(cart)
+        hush = raw("hush.s16", (-1200 + (noise() > 0.49) for _ in range(n)))           # MAME: still, then a click a while
+        hush2 = raw("hush2.s16", (300 + 2 * (noise() > 0.45) for _ in range(n)))       # the cart: another resting level
+        tone = raw("tone.s16", (6000 * math.sin(2 * math.pi * 300 * k / CART_HZ) for k in range(n)))
+        lag, corr, _, _, silent = compare(read(hush), read(hush2), out=quiet)
+        check(silent == "both" and corr == 1.0 and verdict(corr, silent, 0.99, out=quiet) == 0,
+              f"two silent runs: {silent}, correlation {corr}")
+        _, corr, _, _, silent = compare(read(tone), read(hush2), out=quiet)
+        check(silent == "cart" and verdict(corr, silent, None, out=quiet) == 1, f"the cart alone silent: {silent}")
+        _, corr, _, _, silent = compare(read(hush), read(tone), out=quiet)
+        check(silent == "mame" and verdict(corr, silent, None, out=quiet) == 1, f"MAME alone silent: {silent}")
+        zeros = raw("zeros.s16", (0 for _ in range(n)))                               # (nothing at all)
+        _, corr, _, _, silent = compare(read(zeros), read(hush), out=quiet)
+        check(silent == "both", f"all zeros and a resting level: {silent}")
+        # the line is --silence: the clicks (about -110 and -97 dBFS) count at -130
+        _, _, _, _, silent = compare(read(hush), read(hush2), out=quiet, silence=-130)
+        check(silent is None, f"silent at -130 dBFS: {silent}")
         # the clipped samples are left out
         ms = read(wav)
         check(ms.clip is not None and sum(ms.clip) > 0, "no clipped samples found in the WAV")
@@ -353,17 +415,17 @@ def main():
                     help="where to look for the lag (default from 1 s, 10 s of it)")
     ap.add_argument("--max-lag", type=float, default=0.01, help="the most lag to look for, seconds (default 0.01)")
     ap.add_argument("--min-corr", type=float, help="exit 1 if the correlation is under this")
+    ap.add_argument("--silence", type=float, default=-80.0, metavar="DBFS",
+                    help="a run under this RMS after the high-pass is silent (default -80)")
     ap.add_argument("--self-test", action="store_true", help="check this tool on made-up sound, and exit")
     a = ap.parse_args()
     if a.self_test:
         return self_test()
     if not a.mame or not a.cart:
         ap.error("MAME's file and the cart's")
-    _, corr, _, _ = compare(read(a.mame), read(a.cart), a.at, a.hp, a.skip, tuple(a.window), a.max_lag)
-    if a.min_corr is not None and corr < a.min_corr:
-        print(f"samplecmp: correlation {corr:.4f} is under {a.min_corr}")
-        return 1
-    return 0
+    _, corr, _, _, silent = compare(read(a.mame), read(a.cart), a.at, a.hp, a.skip, tuple(a.window), a.max_lag,
+                                    silence=a.silence)
+    return verdict(corr, silent, a.min_corr)
 
 
 if __name__ == "__main__":

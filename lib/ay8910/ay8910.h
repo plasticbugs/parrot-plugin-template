@@ -41,6 +41,14 @@ enum { AY8910_AY = 0, AY8910_YM = 1 };  // the chip: AY-3-8910 (PSG_TYPE_AY) or 
 #define YM2149_PIN26_LOW       0x10     // a YM2149 with its clock halved (the tick rate clock / 16)
 
 #define AY8910_TABLE3D_N 4913           // floats in an AY's single-output table (17 states a channel, cubed)
+#define AY8910_TABLE3D_SMALL_N 969      // floats in the small form: each set of 3 states once, in any order
+
+// The small form of the single-output table is built in only with
+// -DAY8910_SMALL_3D=1 (for ay8910.c and the board's files alike), so the
+// default build is as it was. The structs are laid out the same either way.
+#ifndef AY8910_SMALL_3D
+#define AY8910_SMALL_3D 0
+#endif
 #define AY8910_QUEUE 128                // writes queued a chip, at most
 
 typedef struct {
@@ -59,6 +67,19 @@ typedef struct {
     // a read of port A or B, output or not (port_a/b_read_callback); NULL
     // reads back what was last written or read
     uint8_t (*port_r)(void *user, int port);
+    // With AY8910_SMALL_3D, instead of table3d, for a board short of RAM:
+    // AY8910_TABLE3D_SMALL_N floats (3.9 KB, not 19.6). The three outputs
+    // are alike, so the table keeps each set of three states once, in any
+    // order: MAME's levels exactly, but for 8 entries at three loads, 1
+    // float step off (README.md). Each level found costs a few cycles
+    // more. Like table3d it can be shared, and table3d wins if both are
+    // given. (An ay8910.c built without AY8910_SMALL_3D leaves it be: the
+    // levels are then worked out each time, the same but slower.)
+#if AY8910_SMALL_3D
+    float *table3d_small;
+#else
+    float *table3d_small_needs_AY8910_SMALL_3D;
+#endif
 } ay8910_config_t;
 
 typedef struct {
@@ -107,6 +128,8 @@ typedef struct ay8910 {
     uint32_t qhead, qtail;
     uint32_t qmax;                      // the most ever queued
     uint32_t early;                     // writes made early because the queue was full
+
+    float *table3d_small;               // AY8910_SMALL_3D: the single output's levels in the small form, or NULL
 } ay8910_t;
 
 // power on: the tables, then ay8910_reset at tick 0 (the port callbacks see it)

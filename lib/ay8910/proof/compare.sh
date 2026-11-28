@@ -8,6 +8,7 @@
 # output), popeye (the resistor output) or timeplt (two AYs).
 #   AY_ROMS  the set's zip (never put one in the repo)
 #   AY_WORK  where everything goes (default $TMPDIR/ay8910-proof)
+#   AY_SMALL 1: the single-output chips with the small table (table3d_small)
 # It prints a line a chip and exits 0 when every sample matched.
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
@@ -19,7 +20,7 @@ work=${AY_WORK:-${TMPDIR:-/tmp}/ay8910-proof}/$game
 rm -rf "$work"
 mkdir -p "$work/roms" "$work/hook"
 cp "$roms" "$work/roms/$game.zip"
-cc -std=c11 -O2 -Wall -Wextra -I"$lib" "$here/replay.c" "$lib/ay8910/ay8910.c" -o "$work/replay" -lm
+cc -std=c11 -O2 -Wall -Wextra -DAY8910_SMALL_3D=1 -I"$lib" "$here/replay.c" "$lib/ay8910/ay8910.c" -o "$work/replay" -lm
 
 # presses SYSPORT COIN START PORT BUTTON RIGHT LEFT: aytap.lua's AY_INPUTS
 presses() {
@@ -68,4 +69,4 @@ SDL_VIDEODRIVER=dummy AY_LOG="$work/ay.log" AY_HOOK="$work/hook" AY_DEVICES="$de
     -nvram_directory "$work/nv" -cfg_directory "$work/cfg" -snapshot_directory "$work/snap" > "$work/mame.txt" 2>&1 ||
     { cat "$work/mame.txt" >&2; exit 1; }
 # shellcheck disable=SC2086
-"$work/replay" "$work/ay.log" "$work/hook" $gate $chips
+"$work/replay" "$work/ay.log" "$work/hook" $gate ${AY_SMALL:+-small} $chips

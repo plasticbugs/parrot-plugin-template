@@ -14,6 +14,7 @@ list at a time, without losing a sample's worth of MAME's output.
 | `ay8910.h` | the API, with an example |
 | `ay8910.c` | the chips |
 | `aycart.h` | the cart's samples from the chips: the bins of ticks, the resting level off, the DAC's int16 |
+| `aydac.h` | what the AY's ports drive (a DAC, its volume through a ladder, a gate), as each bin's mean (Jungle King) |
 | `aynet.h` | the outputs through the board's resistors, for `AY8910_RESISTOR_OUTPUT` (Popeye) |
 | `test.c` | the test: the tables against MAME's code, runs against ticks, and random streams against a tick-by-tick model of MAME's loop |
 | `proof/aytap.lua` | MAME's side of the proof: each AY write logged with its time, and each AY's stream saved |
@@ -107,6 +108,17 @@ What `ay8910.h` has:
   load can share one. Without it each level is worked out in doubles as
   it is needed, which is slower. A YM's single output is always worked
   out that way.
+- A board short of RAM can build the lib with `-DAY8910_SMALL_3D=1`
+  (`ay8910.c` and the board's own files alike) and give
+  `cfg.table3d_small` instead: `AY8910_TABLE3D_SMALL_N` floats, 3.9 KB.
+  The three outputs are alike, so it holds each set of three states once,
+  in any order. Its levels are MAME's exactly for every load from 1 to
+  65,535 ohms, raw and normalized, but for 8 of the 4,913 entries at
+  three normalized loads (47,826, 54,022 and 59,566 ohms), which are 1
+  float step (8.5e-8) off, as MAME adds the outputs in their order. It
+  costs about 1.5% more time ("What it costs on the cart"). Without the define the lib
+  builds to the same code as before, and a board that sets
+  `table3d_small` won't compile.
 - `ay8910_reset` resets the bus at once and the sound at its tick.
   MAME doesn't bring the stream up to date first, so a reset takes
   effect back where the stream last got to (below).
@@ -220,9 +232,91 @@ uses. Make the samples only from ticks the board has already queued
 writes for: a list's samples are a list behind the board (`lib/arcade`'s
 `arc_run_t` keeps a lead for this).
 
-A board whose AY drives something else has to model that part itself.
-Jungle King's port writes drive its DAC through `port_w`, which the lib
-calls at once and never queues.
+A board whose AY drives something else through its ports has
+`aydac.h` (below).
+
+### A DAC on the ports
+
+The lib calls `port_w` at once, as the CPU writes a port, and never
+queues it. So what a port drives (Jungle King's DAC, the DAC's volume,
+a gate on the sound) changes at the CPU's time, which no tick in the
+AY's queue marks. `aydac.h` keeps those changes with their times and
+gives each bin each level's mean over it:
+
+- `aydac_init(d, q, size, levels, apply, user, t0)`: a queue of `size`
+  changes (a power of 2) that the board keeps, and up to 4 levels. Call
+  it before `ay8910_init`, since the chip's reset writes 0xff to its
+  ports through `port_w`.
+- `aydac_push(d, t, kind, value)`: a change, from `port_w` or any other
+  handler, at time t in a clock the board picks. The AY's clock pin is a
+  good one: 8 to a tick. With the queue full, the oldest change is made
+  at once and counted in `d->early`. `d->qmax` is the most queued.
+- `aydac_bin(d, t1, mean)`: the bin up to t1. Each change before t1 is
+  made at its time by the board's `apply(user, kind, value, level)`,
+  which sets the levels from then on.
+- `aydac_r1(n, r, v_on, data, v_bias, r_bias, r_gnd)`: MAME's
+  `DISCRETE_DAC_R1`, a resistor ladder's voltage, without its capacitor.
+- `aydac_dac(code, bits, lo, hi)`: MAME's DAC for an unsigned code
+  (`DAC_8BIT_R2R` and the like), between its two range inputs.
+
+Jungle King (MAME's `taitosj.cpp`): ay[1]'s port A is an 8-bit DAC's
+code, and its port B sets the DAC's swing through a 7416 and a ladder of
+eight resistors (`taitosj_dacvol_ladder`, then `DISCRETE_OUTPUT`'s gain
+of 9637). Bit 1 of d50e gates all the sound.
+
+```c
+#include "ay8910/aydac.h"
+
+enum { DAC_CODE, DAC_VOL, GATE };
+static aydac_t dacq;
+static aydac_ev_t dacq_q[512];
+static uint8_t code, gate = 1;
+static float vol;
+static const double ladder[8] = {680e3, 330e3, 150e3, 82e3, 39e3, 20e3, 10e3, 4.7e3};
+
+static void dac_apply(void *user, int kind, uint8_t v, float *level) {
+    if (kind == DAC_CODE) code = v;
+    else if (kind == DAC_VOL) vol = (float)(aydac_r1(8, ladder, 3.4, v ^ 0xff, 0, 0, 0) * 9637.0 / 32768.0);
+    else gate = v;
+    level[0] = gate ? 0.15f * aydac_dac(code, 8, -vol, vol) : 0.0f;   // the DAC through its route's 0.15
+    level[1] = gate;                                                   // the AYs' gain
+}
+
+void board_start(void) {
+    aydac_init(&dacq, dacq_q, 512, 2, dac_apply, NULL, 0);
+    dac_apply(NULL, DAC_VOL, 0xff, dacq.level);  // as MAME starts: port B 0xff, code 0, the gate on
+    // then ay8910_init for each chip
+}
+
+static void ay_port_w(void *user, int port, uint8_t v) {   // ay[1]'s
+    aydac_push(&dacq, (uint32_t)sched_ticks(sched_now(), AY_CLOCK), port ? DAC_VOL : DAC_CODE, v);
+}
+
+// a bin of n ticks from `tick`: the AYs' mean through the gate, and the DAC's
+float m[2];
+aydac_bin(&dacq, (uint32_t)((tick + n) * 8), m);
+float x = ays / (float)n * m[1] + m[0];
+```
+
+The plugin's own `src/jksnd.c` works the DAC out as `vol * (2 * code /
+256 - 1)`, which is within 3e-7 of the volume of `aydac_dac`'s. Its
+`vol_of` gives the same floats as `aydac_r1` for all 256 values.
+
+How it was checked:
+
+- `test.c`, every run: `aydac_r1` against Jungle King's 256 volumes and
+  against the current into its node for random ladders with bias and
+  ground resistors; 200,000 bins of random changes, across the clock's
+  wrap, against a copy of the plugin's own sums (the same floats, bin for
+  bin) and against the levels added clock by clock in doubles (within
+  1e-6); a full queue, an empty bin, a change at a bin's end.
+- In a scratch copy of the plugin's Mac host (`test/jk/jkhost.c`), its
+  `jk.c` pushing its DAC, volume and gate changes into `aydac.h` and its
+  `jksnd.c` taking them from there: over its played game (7,200 frames
+  of `test/jk/game.script`, with 32,419 DAC codes, 180 volumes and 2
+  gates), all 721,400 cart samples (int16, at its 2,000 levels) and all
+  721,400 floats before the high-pass are the same as the plugin's own.
+  Its queue held 371 changes at most, none early.
 
 ### Resistor output
 
@@ -354,11 +448,25 @@ difference's level under MAME's, leaving out MAME's clipped samples, and
 the worst second. `--min-corr` makes it exit 1 under a correlation, for
 a test.
 
+A run that is silent all through, under `--silence` (-80 dBFS RMS after
+the high-pass), has nothing to line up. Two silent runs are a match: it
+says so and counts their correlation as 1, so `--min-corr` passes. When
+only one is silent it says which and exits 1, with `--min-corr` or
+without. Jungle King's attract mode is silent in MAME and in the plugin
+("both silent ... a match"). MAME's attract mode against the plugin's
+played game says "only MAME is silent" and exits 1.
+
 Popeye's played game, MAME 0.288's `-wavwrite` against the plugin's
 cart samples: correlation 0.977, the difference 13.4 dB under MAME's
 (lined up only to the nearest cart sample, 0.971 and 12.4 dB). Its 48 kHz model at 12 kHz: 0.9986 and 25.5 dB. The
 rest is MAME's netlist beyond the output node and what 5,930 samples a
 second can't carry.
+
+Jungle King's played game (7,200 frames of the plugin's
+`test/jk/game.script`), MAME 0.288's `-wavwrite` against the plugin's
+output before the high-pass: correlation 0.9964, gain 0.9965, the
+difference 21.5 dB under. Against its cart samples (int16, at 2,000
+levels, 215 of them clipped): 0.984 and 15.0 dB.
 
 ## What it costs on the cart
 
@@ -372,6 +480,24 @@ output. The writes are Time Pilot's music as MAME made it.
 | Time Pilot's two AYs, three outputs each (`-DBENCH_TP`) | 1.37 ms (8%) | 1.45 ms | 1.45 ms |
 | the plugin's own `tpay.c` on the same writes (`-DBENCH_TPAY`) | 1.22 ms (7%) | 1.30 ms | 1.31 ms |
 | Jungle King's four: one with three outputs, three with one (`-DBENCH_JK`) | 3.08 ms (18%) | 3.49 ms | 3.62 ms |
+
+On Jungle King's own writes (`-DBENCH_JK -DBENCH_JK_DUMP`: its four
+chips at its ticks, from `replay.c -dump` of `proof/compare.sh junglek`),
+with the single output's table full and small (`-DBENCH_SMALL`):
+
+| Bench | Average | 99th percentile | Worst |
+|---|---|---|---|
+| the full table, `-O3` | 2.97 ms (18%) | 2.98 ms | 3.15 ms |
+| the small table, `-O3` | 3.01 ms (18%) | 3.02 ms | 3.20 ms |
+| the full table, `-O2` | 3.91 ms (23%) | 3.92 ms | 4.02 ms |
+| the small table, `-O2` | 3.97 ms (24%) | 3.97 ms | 4.07 ms |
+
+The small table saves 15,776 bytes of RAM a table (19,652 to 3,876)
+and costs 0.04 ms a list at `-O3` (0.06 ms at `-O2`) for Jungle King's
+three single-output chips, plus 136 bytes of hot code at `-O3` (80 at
+`-O2`). Built for the M33 without `AY8910_SMALL_3D`, `ay8910.c` is the
+same machine code as before, byte for byte, at `-O2` and `-O3`, and the
+full table's times are the same as the old lib's on this bench.
 
 That is about 0.5 ms a list for a chip with three outputs and 0.7 ms
 for one with the single output, with the bench's own filters and mixing
@@ -388,6 +514,14 @@ $TMPDIR/replay $AY_WORK/timeplt/ay.log $AY_WORK/timeplt/hook -dump $TMPDIR/tp.bi
 tools/armcount/build.sh $TMPDIR/bench.elf lib/ay8910/proof/bench.c -- -O3 -DBENCH_TP -DPICO_ON_DEVICE=1
 python3 tools/armcount/armcount.py $TMPDIR/bench.elf --lists 600 --from 30 --load bench_data=$TMPDIR/tp.bin
 # -DBENCH_TPAY: add $TP_SRC/tpay.c after bench.c, and -I$TP_SRC after --
+# Jungle King's own writes, after proof/compare.sh junglek:
+cc -std=c11 -O2 -DAY8910_SMALL_3D=1 -Ilib lib/ay8910/proof/replay.c lib/ay8910/ay8910.c -o $TMPDIR/replay -lm
+$TMPDIR/replay $AY_WORK/junglek/ay.log $AY_WORK/junglek/hook -gate B:d50e:1 -dump $TMPDIR/jk.bin \
+    ay1:ay:01:1500000:0:M:0f:0e:0f:0f ay2:ay:02:1500000:0:S:07:00:07:01 \
+    ay3:ay:02:1500000:0:S:07:02:07:03 ay4:ay:02:1500000:0:S:05:04:05:05
+tools/armcount/build.sh $TMPDIR/bench.elf lib/ay8910/proof/bench.c -- -O3 -DBENCH_JK -DBENCH_JK_DUMP -DPICO_ON_DEVICE=1
+python3 tools/armcount/armcount.py $TMPDIR/bench.elf --lists 600 --from 30 --load bench_data=$TMPDIR/jk.bin
+# the small table: -DBENCH_SMALL as well
 ```
 
 ## The test
@@ -414,10 +548,17 @@ It checks:
   with three outputs, an AY and a YM with one, an AY with resistances),
   against a model that follows MAME's loop line by line. Every tick
   matches, and every run matches the sum of its ticks;
-- `aynet.h` and `aycart.h`, as "Resistor output" says.
+- `aynet.h` and `aycart.h`, as "Resistor output" says, and `aydac.h`,
+  as "A DAC on the ports" says;
+- built with `-DAY8910_SMALL_3D=1` too (`lib/test.sh` builds it both
+  ways): every entry of the small table against MAME's own table for 15
+  loads from 1 ohm to 65,535, normalized and raw (the three loads with
+  entries 1 float step off among them), and 2.16 million
+  ticks of random writes into two chips, one with each table, which
+  make the same sums and the same cart samples through `aycart.h`.
 
 It prints `ay8910: all passed` and exits 0. It covers every line of
-`ay8910.c`.
+`ay8910.c` (the small table's in the small build).
 
 ## How it was proven
 
@@ -450,6 +591,10 @@ dummy -window -nomaximize -sound none -nothrottle -skip_gameinfo
 | | ay4: one output | 11,250,001 | 0 | 3.2e-8 |
 | Popeye | resistances, 2,000 ohm loads | 15,000,001 | 0 | 1.9e-7 |
 | Time Pilot | two, three outputs each | 13,423,261 | 0 | 1.8e-8 |
+
+With `AY_SMALL=1`, the single-output chips use the small table, and
+Jungle King's ay2, ay3 and ay4 are again 0 unlike MAME's, 11,250,001
+samples each.
 
 Every sample is the same float as MAME's. A run's sum differs from the
 sum of MAME's samples only by float rounding, since the run multiplies

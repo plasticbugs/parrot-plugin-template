@@ -27,6 +27,7 @@
 
 #include "ay8910/ay8910.c"
 #include "ay8910/aycart.h"
+#include "ay8910/aydac.h"
 #include "ay8910/aynet.h"
 
 static int fails;
@@ -252,7 +253,78 @@ static void test_tables(void) {
                         }
             CHECK(bad == 0, "3D %s norm %d: %d of %d entries differ from MAME's", ay ? "AY" : "YM", norm, bad, n);
         }
-    free(mame);
+#if AY8910_SMALL_3D
+    // the small form, against MAME's own table, for loads of every size
+    // (with its own random numbers: the tests after see the same as before).
+    // Over every load from 1 to 65,535, raw and normalized, it is MAME's
+    // table exactly but for 8 entries at the three normalized loads here
+    // (47,826, 54,022, 59,566), where the order MAME adds the outputs in
+    // moves the float by 1 ulp: those are allowed 1 ulp.
+    const uint32_t keep = seed;
+    static float small[AY8910_TABLE3D_SMALL_N];
+    static const double loads[] = {1000, 1, 47, 470, 2200, 10000, 33000, 65535, 47826, 54022, 59566};
+    int ulp_off = 0;
+    for (int li = 0; li < (int)(sizeof loads / sizeof loads[0]) + 4; li++)
+        for (int norm = 0; norm < 2; norm++) {
+            const double rl = li < (int)(sizeof loads / sizeof loads[0]) ? loads[li] : (double)(1 + rn(65535));
+            mame_3d(1, rl, norm, mame = malloc(8 * 32 * 32 * 32 * sizeof *mame));
+            ay8910_config_t c3 = {1500000, AY8910_AY, (uint8_t)(AY8910_SINGLE_OUTPUT | (norm ? AY8910_LEGACY_OUTPUT : 0)), {(uint16_t)rl, 0, 0}, NULL, NULL, NULL, NULL};
+            c3.table3d_small = small;
+            ay8910_init(&c, &c3);
+            CHECK(c.table3d == NULL && c.table3d_small == small, "the small table taken");
+            int bad = 0, n = 0;
+            const int known = norm && (rl == 47826 || rl == 54022 || rl == 59566);
+            static unsigned char off[AY8910_TABLE3D_N];     // the full table's entries 1 ulp off
+            memset(off, 0, sizeof off);
+            for (int e = 0; e < 8; e++)
+                for (int j1 = 0; j1 < 16; j1++)
+                    for (int j2 = 0; j2 < 16; j2++)
+                        for (int j3 = 0; j3 < 16; j3++) {
+                            float want = mame[(e << 15) | (j3 << 10) | (j2 << 5) | j1];
+                            float t = small[small3d(state17(e & 1, j1), state17(e & 2, j2), state17(e & 4, j3))];
+                            if (t != want) {
+                                const int i = state17(e & 1, j1) + 17 * state17(e & 2, j2) + 289 * state17(e & 4, j3);
+                                if (known && fabsf(t - want) <= fabsf(want) * 1.2e-7f) {
+                                    ulp_off += !off[i];
+                                    off[i] = 1;
+                                } else {
+                                    bad++;
+                                }
+                            }
+                            n++;
+                        }
+            CHECK(bad == 0, "the small 3D table, load %g, norm %d: %d of %d entries differ from MAME's", rl, norm, bad, n);
+            free(mame);
+        }
+    CHECK(ulp_off <= 8, "the small 3D table: %d entries 1 ulp off at the three loads", ulp_off);
+    // and both given: the full one, as before
+    {
+        ay8910_config_t c3 = {1500000, AY8910_AY, AY8910_SINGLE_OUTPUT, {0, 0, 0}, tab, NULL, NULL, NULL};
+        c3.table3d_small = small;
+        ay8910_init(&c, &c3);
+        CHECK(c.table3d == tab && c.table3d_small == NULL, "table3d wins");
+        c3.type = AY8910_YM;            // (a YM has neither)
+        ay8910_init(&c, &c3);
+        CHECK(c.table3d == NULL && c.table3d_small == NULL, "a YM's single output: no table");
+    }
+    // the index: every set of three states once, the whole table
+    {
+        static unsigned char seen[AY8910_TABLE3D_SMALL_N];
+        memset(seen, 0, sizeof seen);
+        int bad = 0;
+        for (int a = 0; a < 17; a++)
+            for (int b = 0; b < 17; b++)
+                for (int d = 0; d < 17; d++) {
+                    const int i = small3d(a, b, d);
+                    if (i < 0 || i >= AY8910_TABLE3D_SMALL_N || i != small3d(d, a, b) || i != small3d(b, d, a)) bad++;
+                    else seen[i] = 1;
+                }
+        int used = 0;
+        for (int i = 0; i < AY8910_TABLE3D_SMALL_N; i++) used += seen[i];
+        CHECK(bad == 0 && used == AY8910_TABLE3D_SMALL_N, "the small index: %d bad, %d of %d used", bad, used, AY8910_TABLE3D_SMALL_N);
+    }
+    seed = keep;
+#endif
 }
 
 // ---------------------------------------------------------------------------
@@ -513,6 +585,71 @@ static void test_streams(void) {
     }
     printf("ay8910: %lld ticks of 5 chips' random streams (%lld writes, %lld runs)\n", ticks, writes, runs);
 }
+
+#if AY8910_SMALL_3D
+// the small table in use: two single-output chips, the full table and the
+// small, fed the same random writes and runs, make the same sums, and the
+// same cart samples through aycart
+static void test_small_streams(void) {
+    static float full[AY8910_TABLE3D_N], small[AY8910_TABLE3D_SMALL_N];
+    static ay8910_t a, b;
+    long long ticks = 0;
+    int bad = 0, pcm_bad = 0;
+    for (int trial = 0; trial < 12; trial++) {
+        ay8910_config_t cfg = {1500000, AY8910_AY, (uint8_t)(AY8910_SINGLE_OUTPUT | (trial & 1 ? AY8910_LEGACY_OUTPUT : 0)),
+                               {(uint16_t)(trial < 2 ? 0 : 1 + rn(20000)), 0, 0}, full, NULL, NULL, NULL};
+        ay8910_init(&a, &cfg);
+        cfg.table3d = NULL;
+        cfg.table3d_small = small;
+        ay8910_init(&b, &cfg);
+        aycart_t sa, sb;
+        aycart_init(&sa, a.rate, 60359, 100, 3579545, 2, 15.0f, 2000.0f);
+        sb = sa;
+        uint64_t tick = 0;
+        for (int frame = 0; frame < 60; frame++) {
+            const int nw = rn(40);
+            uint64_t at = tick;
+            for (int i = 0; i < nw; i++) {     // (in order, as a board's are)
+                const int reg = rn(14);
+                const uint8_t v = pick(reg);
+                at += (uint64_t)rn(80);
+                ay8910_write(&a, at, reg, v);
+                ay8910_write(&b, at, reg, v);
+            }
+            for (int k = 0; k < 5; k++) {   // 5 samples a frame of 3,000 ticks or so
+                float xa = 0, xb = 0;
+                for (int bin = 0; bin < 2; bin++) {
+                    const int n = aycart_ticks(&sa);
+                    (void)aycart_ticks(&sb);
+                    float s1 = 0, s2 = 0;
+                    ay8910_run(&a, n, &s1);
+                    ay8910_run(&b, n, &s2);
+                    bad += s1 != s2;
+                    xa += s1 / (float)n;
+                    xb += s2 / (float)n;
+                    tick += (uint64_t)n;
+                    ticks += n;
+                }
+                pcm_bad += aycart_sample(&sa, xa * 0.5f) != aycart_sample(&sb, xb * 0.5f);
+            }
+            // the rest of the frame
+            int left = 3000 - (int)(tick % 3000);
+            while (left > 0) {
+                const int n = left < 700 ? left : 1 + rn(700);
+                float s1 = 0, s2 = 0;
+                ay8910_run(&a, n, &s1);
+                ay8910_run(&b, n, &s2);
+                bad += s1 != s2;
+                tick += (uint64_t)n;
+                ticks += n;
+                left -= n;
+            }
+        }
+    }
+    CHECK(bad == 0 && pcm_bad == 0, "the small table: %d runs and %d cart samples unlike the full table's", bad, pcm_bad);
+    printf("ay8910: the small single-output table: %lld ticks the same as the full table's\n", ticks);
+}
+#endif
 
 // ---------------------------------------------------------------------------
 // the bus
@@ -925,6 +1062,181 @@ static void test_aycart(void) {
     CHECK(aycart_sample(&s, -1.0f) == -32767, "aycart: the clamp down");
 }
 
+// ---------------------------------------------------------------------------
+// aydac.h
+
+// the Jungle King plugin's own sums (its src/jksnd.c: the DAC's part of
+// bin() and vol_of), to check aydac against
+static uint8_t jkr_gate = 1, jkr_dac, jkr_dacvol = 0xff;
+static float jkr_vol;
+static float jkr_vol_of(uint8_t v) {
+    static const double r[8] = {680e3, 330e3, 150e3, 82e3, 39e3, 20e3, 10e3, 4.7e3};
+    double g = 0, i = 0;
+    const int data = v ^ 0xff;
+    for (int b = 0; b < 8; b++) {
+        g += 1.0 / r[b];
+        if (data >> b & 1) i += 3.4 / r[b];
+    }
+    return (float)(i / g * 9637.0 / 32768.0);
+}
+typedef struct { uint32_t t; uint8_t kind, value; } jkr_ev_t;
+static jkr_ev_t jkr_q[512];
+static uint32_t jkr_head, jkr_tail;
+static float jkr_level(void) { return jkr_gate ? 0.15f * jkr_vol * (2.0f * jkr_dac / 256.0f - 1.0f) : 0.0f; }
+static void jkr_bin(uint32_t t0, uint32_t t1, float *dmean, float *gmean) {
+    float dsum = 0, gsum = 0;
+    uint32_t t = t0;
+    while (jkr_tail != jkr_head) {
+        const jkr_ev_t *e = &jkr_q[jkr_tail & 511];
+        if ((int32_t)(e->t - t1) >= 0) break;
+        if ((int32_t)(e->t - t) > 0) {
+            const float d = (float)(e->t - t);
+            dsum += jkr_level() * d;
+            gsum += jkr_gate * d;
+            t = e->t;
+        }
+        if (e->kind == 0) jkr_dac = e->value;
+        else if (e->kind == 1) jkr_vol = jkr_vol_of(jkr_dacvol = e->value);
+        else jkr_gate = e->value;
+        jkr_tail++;
+    }
+    const float d = (float)(t1 - t);
+    dsum += jkr_level() * d;
+    gsum += jkr_gate * d;
+    const float span = (float)(t1 - t0);
+    *dmean = dsum / span;
+    *gmean = gsum / span;
+}
+
+// the same board on aydac.h: kinds 0 the code, 1 the volume, 2 the gate
+static const double jk_ladder[8] = {680e3, 330e3, 150e3, 82e3, 39e3, 20e3, 10e3, 4.7e3};
+static uint8_t jd_gate, jd_dac;
+static float jd_vol;
+static int jd_applied;
+static void jd_apply(void *user, int kind, uint8_t v, float *level) {
+    (void)user;
+    jd_applied++;
+    if (kind == 0) jd_dac = v;
+    else if (kind == 1) jd_vol = (float)(aydac_r1(8, jk_ladder, 3.4, v ^ 0xffu, 0, 0, 0) * 9637.0 / 32768.0);
+    else jd_gate = v;
+    level[0] = jd_gate ? 0.15f * jd_vol * (2.0f * jd_dac / 256.0f - 1.0f) : 0.0f;
+    level[1] = jd_gate;
+}
+
+static void test_aydac(void) {
+    // the ladder: Jungle King's volumes, all 256, as the plugin works them out
+    int bad = 0;
+    for (unsigned v = 0; v < 256; v++)
+        bad += (float)(aydac_r1(8, jk_ladder, 3.4, v ^ 0xffu, 0, 0, 0) * 9637.0 / 32768.0) != jkr_vol_of((uint8_t)v);
+    CHECK(bad == 0, "aydac_r1: %d of Jungle King's 256 volumes unlike its own", bad);
+    // a ladder with a bias and a ground resistor: no current left at its node
+    double worst = 0;
+    for (int trial = 0; trial < 2000; trial++) {
+        double r[6], v_on = 1 + rn(50) / 10.0, vb = rn(100) / 10.0 - 5, rb = rn(3) ? 1e3 * (1 + rn(1000)) : 0, rg = rn(3) ? 1e3 * (1 + rn(1000)) : 0;
+        const int n = 2 + rn(5);
+        for (int b = 0; b < n; b++) r[b] = rn(6) ? 1e3 * (1 + rn(1000)) : 0;
+        const unsigned data = (unsigned)rn(1 << n);
+        const double v = aydac_r1(n, r, v_on, data, vb, rb, rg);
+        double i = 0, g = 0;
+        for (int b = 0; b < n; b++)
+            if (r[b] > 0) i += (((data >> b) & 1) ? v_on - v : -v) / r[b], g += 1 / r[b];
+        if (rb > 0) i += (vb - v) / rb, g += 1 / rb;
+        if (rg > 0) i += -v / rg, g += 1 / rg;
+        if (g > 0) worst = fmax(worst, fabs(i / g));
+    }
+    CHECK(worst < 1e-12, "aydac_r1: %g V off its node's balance", worst);
+    // the DAC: MAME's arithmetic, against the plugin's
+    float dworst = 0;
+    for (unsigned code = 0; code < 256; code++)
+        for (int k = 0; k < 8; k++) {
+            const float vol = jkr_vol_of((uint8_t)(k * 37));
+            dworst = fmaxf(dworst, fabsf(aydac_dac(code, 8, -vol, vol) - vol * (2.0f * code / 256.0f - 1.0f)) / (vol + 1e-30f));
+        }
+    CHECK(dworst < 3e-7f && aydac_dac(0, 8, -1.0f, 1.0f) == -1.0f && aydac_dac(128, 8, -0.7f, 0.7f) == 0.0f &&
+              aydac_dac(0x1ff, 8, 0.0f, 1.0f) == 255.0f / 256.0f,
+          "aydac_dac: %g of the swing from the plugin's sums", dworst);
+
+    // the bins against the plugin's own, change for change, from just before the clock's wrap
+    static aydac_t d;
+    static aydac_ev_t q[512];
+    const uint32_t t0 = 0xffff0000u;
+    aydac_init(&d, q, 512, 2, jd_apply, NULL, t0);
+    jd_gate = 1;
+    jd_dac = 0;
+    jd_vol = jkr_vol = jkr_vol_of(0xff);
+    jkr_gate = 1;
+    jkr_dac = 0;
+    jd_apply(NULL, 2, 1, d.level);      // the levels at power on
+    uint32_t te = t0, tb = t0;          // the next change's time, the next bin's start
+    long long diff = 0, bins = 0, changes = 0;
+    double mworst = 0;
+    // and both against the levels worked out clock by clock, in doubles
+    uint8_t s_dac = 0, s_gate = 1;
+    double s_vol = jkr_vol;
+    jkr_ev_t pend[2048];
+    int np = 0, pi = 0;
+    for (int b = 0; b < 200000; b++) {
+        const uint32_t t1 = tb + 8u * (uint32_t)(15 + rn(2));   // Jungle King's bins: 15 or 16 ticks of 8
+        // the board runs ahead of the sound: its changes up to a little past the bin
+        const uint32_t ahead = t1 + (uint32_t)rn(400);
+        while ((int32_t)(te - ahead) < 0 && np < 2048) {
+            jkr_ev_t e = {te, (uint8_t)rn(3), 0};
+            e.value = e.kind == 2 ? (uint8_t)(rn(8) != 0) : (uint8_t)rnd();
+            aydac_push(&d, e.t, e.kind, e.value);
+            jkr_q[jkr_head++ & 511] = e;
+            pend[np++] = e;
+            changes++;
+            te += (uint32_t)(rn(4) == 0 ? 0 : rn(4) == 0 ? rn(8) : rn(200));
+        }
+        float m[2], dm, gm;
+        aydac_bin(&d, t1, m);
+        jkr_bin(tb, t1, &dm, &gm);
+        diff += m[0] != dm || m[1] != gm;
+        // clock by clock
+        double acc = 0;
+        for (uint32_t u = tb; u != t1; u++) {
+            while (pi < np && (int32_t)(pend[pi].t - u) <= 0) {
+                const jkr_ev_t *e = &pend[pi++];
+                if (e->kind == 0) s_dac = e->value;
+                else if (e->kind == 1) s_vol = aydac_r1(8, jk_ladder, 3.4, e->value ^ 0xffu, 0, 0, 0) * 9637.0 / 32768.0;
+                else s_gate = e->value;
+            }
+            acc += s_gate ? 0.15 * s_vol * (2.0 * s_dac / 256.0 - 1.0) : 0.0;
+        }
+        mworst = fmax(mworst, fabs(m[0] - acc / (double)(t1 - tb)));
+        if (pi > 1024) {                // (the clock-by-clock list, kept short)
+            memmove(pend, pend + pi, (size_t)(np - pi) * sizeof pend[0]);
+            np -= pi;
+            pi = 0;
+        }
+        tb = t1;
+        bins++;
+    }
+    CHECK(diff == 0, "aydac: %lld of %lld bins unlike the Jungle King plugin's", diff, bins);
+    CHECK(mworst < 1e-6, "aydac: a bin's mean %g off the levels clock by clock", mworst);
+    CHECK(d.early == 0 && d.qmax <= 512, "aydac: %u early, %u the most queued", (unsigned)d.early, (unsigned)d.qmax);
+    printf("aydac: %lld bins, %lld changes, the same as the Jungle King plugin's sums (the clock's wrap among them)\n", bins, changes);
+
+    // a full queue makes its oldest change at once
+    static aydac_ev_t q8[8];
+    aydac_init(&d, q8, 8, 2, jd_apply, NULL, 0);
+    jd_applied = 0;
+    for (int i = 0; i < 20; i++) aydac_push(&d, 100u + (uint32_t)i, 0, (uint8_t)i);
+    CHECK(d.early == 12 && d.qmax == 8 && jd_applied == 12 && jd_dac == 11, "aydac: a full queue: %u early, qmax %u, dac %u",
+          (unsigned)d.early, (unsigned)d.qmax, jd_dac);
+    float m[2];
+    aydac_bin(&d, 1000, m);
+    CHECK(jd_dac == 19 && d.tail == d.head && d.t == 1000, "aydac: the queue's rest in the bin");
+    // an empty bin: the levels as they are; a change at the bin's end waits
+    aydac_push(&d, 2000, 0, 200);
+    aydac_bin(&d, 1000, m);
+    CHECK(m[0] == d.level[0] && m[1] == d.level[1], "aydac: an empty bin");
+    aydac_bin(&d, 2000, m);
+    CHECK(jd_dac == 19 && d.tail != d.head, "aydac: a change at the bin's end, in the next");
+    aydac_bin(&d, 2001, m);
+    CHECK(jd_dac == 200 && d.tail == d.head, "aydac: and made there");
+}
+
 int main(void) {
     test_tables();
     test_skips();
@@ -937,6 +1249,10 @@ int main(void) {
     test_aynet_netlist();
     test_aynet_tied();
     test_aycart();
+#if AY8910_SMALL_3D
+    test_small_streams();
+#endif
+    test_aydac();
     if (fails) {
         printf("ay8910: %d FAILED\n", fails);
         return 1;

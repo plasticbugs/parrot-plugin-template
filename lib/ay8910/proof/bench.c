@@ -12,6 +12,10 @@
 //                  ticks scaled), as a busy Jungle King would be
 //   -DBENCH_TPAY   (with Time Pilot's src/tpay.c) the plugin's own code on
 //                  the same writes as BENCH_TP
+// and with BENCH_JK:
+//   -DBENCH_JK_DUMP  the writes are Jungle King's own (replay.c -dump of
+//                  proof/compare.sh junglek): its four chips, its ticks
+//   -DBENCH_SMALL  the single-output chips with the small table
 #include <stdint.h>
 #include <string.h>
 
@@ -21,11 +25,18 @@ void tp_ay_write(uint64_t tick, int chip, int reg, uint8_t value);
 #define RATE 223721u
 #define CHIPS 2
 #else
+#ifdef BENCH_SMALL
+#define AY8910_SMALL_3D 1
+#endif
 #include "ay8910/ay8910.c"
 #ifdef BENCH_JK
 #define RATE 187500u
 #define CHIPS 4
+#ifdef BENCH_SMALL
+static float tab3d[AY8910_TABLE3D_SMALL_N];
+#else
 static float tab3d[AY8910_TABLE3D_N];
+#endif
 #else
 #define RATE 223721u
 #define CHIPS 2
@@ -49,7 +60,7 @@ static float fy[CHIPS * 3], mix[PCM_N];
 static inline uint32_t w_tick(uint32_t i) {
     const uint8_t *b = &bench_data[8 * i];
     uint32_t t = (uint32_t)(b[0] | b[1] << 8 | b[2] << 16 | (uint32_t)b[3] << 24);
-#ifdef BENCH_JK
+#if defined(BENCH_JK) && !defined(BENCH_JK_DUMP)
     t = (uint32_t)((uint64_t)t * RATE / 223721u);
 #endif
     return t;
@@ -63,6 +74,8 @@ static void bench_list(void) {
         const uint8_t *b = &bench_data[8 * pos];
 #ifdef BENCH_TPAY
         tp_ay_write(w_tick(pos), b[4], b[5], b[6]);
+#elif defined(BENCH_JK_DUMP)
+        if (b[4] < CHIPS) ay8910_write(&ay[b[4]], w_tick(pos), b[5], b[6]);
 #else
         for (int c = b[4]; c < CHIPS; c += 2) ay8910_write(&ay[c], w_tick(pos), b[5], b[6]);
 #endif
@@ -108,7 +121,11 @@ int main(void) {
         cfg.clock = RATE * 8;
         cfg.flags = AY8910_LEGACY_OUTPUT;
 #ifdef BENCH_JK
+#ifdef BENCH_SMALL
+        if (c) cfg.flags = AY8910_SINGLE_OUTPUT, cfg.table3d_small = tab3d;
+#else
         if (c) cfg.flags = AY8910_SINGLE_OUTPUT, cfg.table3d = tab3d;
+#endif
 #endif
         ay8910_init(&ay[c], &cfg);
     }

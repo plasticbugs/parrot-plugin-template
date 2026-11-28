@@ -117,6 +117,30 @@ static float level3d(const ay8910_t *c, int e, int j1, int j2, int j3) {
 // envelope at volume 0 (it still counts as on)
 static inline int state17(int e, int j) { return j ? j : e ? 16 : 0; }
 
+#if AY8910_SMALL_3D
+// the small table's index for three states in any order: sorted, then
+// a in b in c as a tetrahedral, triangular and plain count
+static inline int small3d(int a, int b, int c) {
+    int t;
+    if (a > b) {
+        t = a;
+        a = b;
+        b = t;
+    }
+    if (b > c) {
+        t = b;
+        b = c;
+        c = t;
+    }
+    if (a > b) {
+        t = a;
+        a = b;
+        b = t;
+    }
+    return c * (c + 1) * (c + 2) / 6 + ((b * (b + 1)) >> 1) + a;
+}
+#endif
+
 static void build_3d(ay8910_t *c) {
     const int cnt_par = 16, cnt_env = c->type == AY8910_AY ? 16 : 32;
     if (c->flags & AY8910_LEGACY_OUTPUT) {  // MAME's min and max, over every entry it makes
@@ -135,14 +159,31 @@ static void build_3d(ay8910_t *c) {
         c->range3d = mx - mn;
     }
     if (c->table3d && c->type == AY8910_AY) {
+#if AY8910_SMALL_3D
+        c->table3d_small = NULL;        // (table3d wins)
+#endif
         for (int s3 = 0; s3 < 17; s3++)
             for (int s2 = 0; s2 < 17; s2++)
                 for (int s1 = 0; s1 < 17; s1++) {
                     int e = (s1 == 16 ? 1 : 0) | (s2 == 16 ? 2 : 0) | (s3 == 16 ? 4 : 0);
                     c->table3d[s1 + 17 * s2 + 289 * s3] = level3d(c, e, s1 & 15, s2 & 15, s3 & 15);
                 }
+#if AY8910_SMALL_3D
+    } else if (c->table3d_small && c->type == AY8910_AY) {
+        c->table3d = NULL;
+        // each entry as the full table has it at its sorted index (s1 <= s2 <= s3)
+        for (int s3 = 0; s3 < 17; s3++)
+            for (int s2 = 0; s2 <= s3; s2++)
+                for (int s1 = 0; s1 <= s2; s1++) {
+                    int e = (s1 == 16 ? 1 : 0) | (s2 == 16 ? 2 : 0) | (s3 == 16 ? 4 : 0);
+                    c->table3d_small[small3d(s1, s2, s3)] = level3d(c, e, s1 & 15, s2 & 15, s3 & 15);
+                }
+#endif
     } else {
         c->table3d = NULL;
+#if AY8910_SMALL_3D
+        c->table3d_small = NULL;
+#endif
     }
 }
 
@@ -338,6 +379,9 @@ void ay8910_init(ay8910_t *c, const ay8910_config_t *cfg) {
         }
     } else {
         c->table3d = cfg->table3d;
+#if AY8910_SMALL_3D
+        c->table3d_small = cfg->table3d_small;
+#endif
         build_3d(c);
     }
     c->rng = 1;
@@ -374,6 +418,10 @@ static AY_HOT void outputs(const ay8910_t *c, int noise, float *out) {
     }
     if (c->table3d)
         out[0] = c->table3d[state17(e & 1, j[0]) + 17 * state17(e & 2, j[1]) + 289 * state17(e & 4, j[2])];
+#if AY8910_SMALL_3D
+    else if (c->table3d_small)
+        out[0] = c->table3d_small[small3d(state17(e & 1, j[0]), state17(e & 2, j[1]), state17(e & 4, j[2]))];
+#endif
     else
         out[0] = level3d(c, e, j[0], j[1], j[2]);
 }
