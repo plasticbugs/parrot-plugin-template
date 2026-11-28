@@ -30,6 +30,18 @@
 //                        line the way MAME's HOLD_LINE does
 //   M6809_TRACE(c)       optional: called before each instruction, c->pc at it
 //   M6809_NO_TRACE       no M6809_TRACE from this copy
+//   M6809_IDLE(c, pc)    optional: called before each instruction with its
+//                        address (a uint16_t), after M6809_TRACE and whatever
+//                        M6809_NO_TRACE says: the place for a wait loop's skip
+//                        (m6809_idle_skip, README.md "Wait loops")
+//   M6809_RESET_IN_RUN   optional: <name>_reset leaves the reset vector to the
+//                        next run, which spends its first 4 cycles fetching it,
+//                        as MAME's does (README.md "Reset"). Without it the
+//                        vector is read at once and its 4 cycles counted
+//                        outside any run.
+//   M6809_WRITE_CYCLES   optional: every write sets c->wofs to its cycle in the
+//                        instruction (or the interrupt's entry), not only STA
+//                        and STB's (README.md "Write timing")
 //   M6809_HOT            optional: an attribute for the run loop (a RAM section)
 //
 // The macros see the CPU as `c` (an m6809_t *), so one copy can serve several
@@ -143,9 +155,23 @@ static inline uint16_t M_FN(x_rd16)(m6809_t *c, uint16_t a) {
     uint8_t h = RD(a);
     return (uint16_t)(h << 8 | RD(a + 1));
 }
+// The write's cycle in the instruction, 0 for its first (c->wofs), for a
+// handler that keeps time: ST8 always sets it, and with M6809_WRITE_CYCLES
+// every write does. WOFS(n) puts n there and WOFS_NEXT() moves it a cycle on,
+// before each write of a run of them. The cycles are MAME's bus cycles, in
+// its order (base6x09.lst, m6809.lst).
+#ifdef M6809_WRITE_CYCLES
+#define WOFS(n)     (c->wofs = (uint8_t)(n))
+#define WOFS_NEXT() (c->wofs++)
+#else
+#define WOFS(n)     ((void)0)
+#define WOFS_NEXT() ((void)0)
+#endif
 static inline void M_FN(x_wr16)(m6809_t *c, uint16_t a, uint16_t v) {
     (void)c;
+    WOFS_NEXT();
     WR(a, v >> 8);                  // the high byte first, as the 6809 does
+    WOFS_NEXT();
     WR(a + 1, v);
 }
 #define RD16(a)     M_FN(x_rd16)(c, (uint16_t)(a))
@@ -155,11 +181,18 @@ static inline void M_FN(x_wr16)(m6809_t *c, uint16_t a, uint16_t v) {
 #define D()         ((uint16_t)(c->a << 8 | c->b))
 #define SET_D(v)    do { uint16_t d_ = (uint16_t)(v); c->a = (uint8_t)(d_ >> 8); c->b = (uint8_t)d_; } while (0)
 
+#ifdef M6809_WRITE_CYCLES
+#define PUSHS8(v)   do { WOFS_NEXT(); WR(--c->s, v); } while (0)
+#define PUSHS16(v)  do { uint16_t p_ = (uint16_t)(v); WOFS_NEXT(); WR(--c->s, p_); WOFS_NEXT(); WR(--c->s, p_ >> 8); } while (0)
+#define PUSHU8(v)   do { WOFS_NEXT(); WR(--c->u, v); } while (0)
+#define PUSHU16(v)  do { uint16_t p_ = (uint16_t)(v); WOFS_NEXT(); WR(--c->u, p_); WOFS_NEXT(); WR(--c->u, p_ >> 8); } while (0)
+#else
 #define PUSHS8(v)   WR(--c->s, v)
 #define PUSHS16(v)  do { uint16_t p_ = (uint16_t)(v); WR(--c->s, p_); WR(--c->s, p_ >> 8); } while (0)
-#define PULLS8()    RD(c->s++)
 #define PUSHU8(v)   WR(--c->u, v)
 #define PUSHU16(v)  do { uint16_t p_ = (uint16_t)(v); WR(--c->u, p_); WR(--c->u, p_ >> 8); } while (0)
+#endif
+#define PULLS8()    RD(c->s++)
 #define PULLU8()    RD(c->u++)
 
 static inline uint16_t M_FN(x_pulls16)(m6809_t *c) { uint16_t v = RD16(c->s); c->s += 2; return v; }
@@ -406,16 +439,42 @@ static int M_FN(x_pul)(m6809_t *c, uint8_t pb, bool s_stack) {
     return n;
 }
 
-// the RESET pin (MAME's device_reset, then the vector's 4 cycles)
+// the RESET pin (MAME's device_reset, then the vector's 4 cycles). MAME's
+// reset only sets its state machine to INTERRUPT_VECTOR, and the CPU's next
+// timeslice spends its first 4 cycles on it: $FFFF for nothing, $FFFE, $FFFF,
+// $FFFF for nothing. With M6809_RESET_IN_RUN the next run does the same
+// (c->rvec). Without it the vector is read here, and its cycles go on the
+// count (m6809_now) but not in any run, so a scheduler doesn't see them.
 void M_FN(reset)(m6809_t *c) {
     c->nmi = 0;
     c->wait = 0;
     c->lds = 0;
     c->dp = 0;
     c->cc |= M6809_CC_I | M6809_CC_F;
+#ifdef M6809_RESET_IN_RUN
+    c->rvec = 4;
+#else
     c->pc = RD16(0xFFFE);
     c->end += 4;
+#endif
 }
+
+#ifdef M6809_RESET_IN_RUN
+// the reset vector's cycles still to run, as many as the slice has (MAME's
+// INTERRUPT_VECTOR state: a cycle each, the slice may end between them)
+static void M_FN(x_reset_vector)(m6809_t *c) {
+    while (c->rvec && c->icount > 0) {
+        switch (c->rvec) {
+        case 4: DV(1); break;
+        case 3: c->pc = (uint16_t)((c->pc & 0x00FF) | RD(0xFFFE) << 8); break;
+        case 2: c->pc = (uint16_t)((c->pc & 0xFF00) | RD(0xFFFF)); break;
+        default: DV(1); break;
+        }
+        c->rvec--;
+        c->icount--;
+    }
+}
+#endif
 
 // Between instructions: an interrupt to take, or SYNC's or CWAI's wait, or the
 // free run. Returns the cycles used, 0 for none (run an instruction), or -1:
@@ -433,19 +492,19 @@ static int M_FN(x_interrupts)(m6809_t *c) {
     int n;
     if (c->nmi) {
         c->nmi = 0;
-        if (!cwai) { DA(0); DA(0); DV(1); c->cc |= M6809_CC_E; M_FN(x_push_all)(c); }
+        if (!cwai) { DA(0); DA(0); DV(1); c->cc |= M6809_CC_E; WOFS(2); M_FN(x_push_all)(c); }
         c->cc |= M6809_CC_I | M6809_CC_F;
         M6809_IACK(M6809_LINE_NMI);
         vec = 0xFFFC;
         n = 19;
     } else if (c->firq && !(c->cc & M6809_CC_F)) {
-        if (!cwai) { DA(0); DA(0); DV(1); c->cc &= (uint8_t)~M6809_CC_E; PUSHS16(c->pc); PUSHS8(c->cc); }
+        if (!cwai) { DA(0); DA(0); DV(1); c->cc &= (uint8_t)~M6809_CC_E; WOFS(2); PUSHS16(c->pc); PUSHS8(c->cc); }
         c->cc |= M6809_CC_I | M6809_CC_F;
         M6809_IACK(M6809_LINE_FIRQ);
         vec = 0xFFF6;
         n = 10;
     } else if (c->irq && !(c->cc & M6809_CC_I)) {
-        if (!cwai) { DA(0); DA(0); DV(1); c->cc |= M6809_CC_E; M_FN(x_push_all)(c); }
+        if (!cwai) { DA(0); DA(0); DV(1); c->cc |= M6809_CC_E; WOFS(2); M_FN(x_push_all)(c); }
         c->cc |= M6809_CC_I;
         M6809_IACK(M6809_LINE_IRQ);
         vec = 0xFFF8;
@@ -484,17 +543,17 @@ static int M_FN(x_interrupts)(m6809_t *c) {
     case opc + 0x20: ea = EA_IDX(); M_FN(x_nz8)(c, REG); c->wofs = (uint8_t)(cyc + 3); WR(ea, REG); cyc += 4; break; \
     case opc + 0x30: ea = EA_EXT(); M_FN(x_nz8)(c, REG); c->wofs = 4; WR(ea, REG); cyc += 5; break;
 #define ST16(opc, VAL, cd, cx, ce) \
-    case opc + 0x10: ea = EA_DIR(); w = (VAL); M_FN(x_nz16)(c, w); WR16(ea, w); cyc += cd; break; \
-    case opc + 0x20: ea = EA_IDX(); w = (VAL); M_FN(x_nz16)(c, w); WR16(ea, w); cyc += cx; break; \
-    case opc + 0x30: ea = EA_EXT(); w = (VAL); M_FN(x_nz16)(c, w); WR16(ea, w); cyc += ce; break;
+    case opc + 0x10: ea = EA_DIR(); w = (VAL); M_FN(x_nz16)(c, w); WOFS(cyc + cd - 3); WR16(ea, w); cyc += cd; break; \
+    case opc + 0x20: ea = EA_IDX(); w = (VAL); M_FN(x_nz16)(c, w); WOFS(cyc + cx - 3); WR16(ea, w); cyc += cx; break; \
+    case opc + 0x30: ea = EA_EXT(); w = (VAL); M_FN(x_nz16)(c, w); WOFS(cyc + ce - 3); WR16(ea, w); cyc += ce; break;
 // (undocumented) a store to an immediate: 8 bits reads the byte and stores
 // nothing; 16 bits reads the first and writes the register's low byte over the
 // second. Their flags are MAME's.
 #define XST8(REG, cy)  m = IMM8(); (void)m; M_FN(x_nz8)(c, REG); cyc += cy
-#define XST16(VAL, cy) w = (VAL); (void)FETCH(pc); pc++; WR(pc, w); pc++; M_FN(x_nz16)(c, w); cyc += cy
+#define XST16(VAL, cy) w = (VAL); (void)FETCH(pc); pc++; WOFS(cyc + (cy) - 1); WR(pc, w); pc++; M_FN(x_nz16)(c, w); cyc += cy
 // (undocumented) SWI2 that doesn't set E ($10 $3E, vector $FFF4) and its like on
 // page 3 ($11 $3E: the FIRQ vector): the whole state, no masks
-#define XSWI(vec) c->pc = pc; DA(0); DV(1); M_FN(x_push_all)(c); DV(1); pc = RD16(vec); DV(1); cyc += 20
+#define XSWI(vec) c->pc = pc; DA(0); DV(1); WOFS(cyc + 3); M_FN(x_push_all)(c); DV(1); pc = RD16(vec); DV(1); cyc += 20
 #define BRANCH(cond) do { int8_t o_ = (int8_t)IMM8(); DV(1); if (cond) pc = (uint16_t)(pc + o_); cyc += 3; } while (0)
 #define LBRANCH(cond) do { uint16_t o_ = IMM16(); DV(1); cyc += 5; if (cond) { pc = (uint16_t)(pc + o_); cyc += 1; DV(1); } } while (0)
 #define F_C (c->cc & M6809_CC_C)
@@ -538,6 +597,9 @@ int M6809_HOT M_FN(run)(m6809_t *c, int cycles) {
     c->end = m6809_now(c) + (uint64_t)(int64_t)cycles;
     c->icount = cycles;
     c->slice = cycles;
+#ifdef M6809_RESET_IN_RUN
+    if (c->rvec) M_FN(x_reset_vector)(c);
+#endif
     uint16_t pc = c->pc;
     while (c->icount > 0) {
         if (c->pending) {
@@ -552,15 +614,18 @@ int M6809_HOT M_FN(run)(m6809_t *c, int cycles) {
         }
         bool recheck = false;           // the masks changed: the lines again
         do {
-        int cyc = 0;
-        uint16_t ea, ea_, w;
-        uint32_t idx;
-        uint8_t m;
-        unsigned op, op2;
 #if defined(M6809_TRACE) && !defined(M6809_NO_TRACE)
         c->pc = pc;
         M6809_TRACE(c);                 // (tests: the registers before each instruction)
 #endif
+#ifdef M6809_IDLE
+        M6809_IDLE(c, pc);              // (a wait loop's turns skipped: icount less, never below 1)
+#endif
+        int cyc = 0;                    // (after the hooks, so their names can't be hidden by these)
+        uint16_t ea, ea_, w;
+        uint32_t idx;
+        uint8_t m;
+        unsigned op, op2;
         uintptr_t fbase = M6809_FETCH_BASE(pc);
         (void)fbase;
 #ifdef M6809_SLOW_STEP
@@ -578,17 +643,17 @@ int M6809_HOT M_FN(run)(m6809_t *c, int cycles) {
         // ---- $00-$0F direct, $60-$6F indexed, $70-$7F extended: read-modify-write
         case 0x00: case 0x01: case 0x02: case 0x03: case 0x04: case 0x05: case 0x06: case 0x07:
         case 0x08: case 0x09: case 0x0A: case 0x0B: case 0x0C: case 0x0F:
-            ea = EA_DIR(); m = M_FN(x_rmw)(c, op, RD(ea)); DA(0); WR(ea, m); cyc += 6; break;
+            ea = EA_DIR(); m = M_FN(x_rmw)(c, op, RD(ea)); DA(0); WOFS(cyc + 5); WR(ea, m); cyc += 6; break;
         case 0x0D: ea = EA_DIR(); M_FN(x_nz8)(c, RD(ea)); DV(2); cyc += 6; break;
         case 0x0E: ea = EA_DIR(); pc = ea; cyc += 3; break;
         case 0x60: case 0x61: case 0x62: case 0x63: case 0x64: case 0x65: case 0x66: case 0x67:
         case 0x68: case 0x69: case 0x6A: case 0x6B: case 0x6C: case 0x6F:
-            ea = EA_IDX(); m = M_FN(x_rmw)(c, op, RD(ea)); DA(0); WR(ea, m); cyc += 6; break;
+            ea = EA_IDX(); m = M_FN(x_rmw)(c, op, RD(ea)); DA(0); WOFS(cyc + 5); WR(ea, m); cyc += 6; break;
         case 0x6D: ea = EA_IDX(); M_FN(x_nz8)(c, RD(ea)); DV(2); cyc += 6; break;
         case 0x6E: ea = EA_IDX(); pc = ea; cyc += 3; break;
         case 0x70: case 0x71: case 0x72: case 0x73: case 0x74: case 0x75: case 0x76: case 0x77:
         case 0x78: case 0x79: case 0x7A: case 0x7B: case 0x7C: case 0x7F:
-            ea = EA_EXT(); m = M_FN(x_rmw)(c, op, RD(ea)); DA(0); WR(ea, m); cyc += 7; break;
+            ea = EA_EXT(); m = M_FN(x_rmw)(c, op, RD(ea)); DA(0); WOFS(cyc + 6); WR(ea, m); cyc += 7; break;
         case 0x7D: ea = EA_EXT(); M_FN(x_nz8)(c, RD(ea)); DV(2); cyc += 7; break;
         case 0x7E: ea = EA_EXT(); pc = ea; cyc += 4; break;
         // ---- $40-$5F: the same on A and B ($4E, $5E: CLR that keeps C)
@@ -607,7 +672,7 @@ int M6809_HOT M_FN(run)(m6809_t *c, int cycles) {
         case 0x14: case 0x15: case 0xCD:                           // (undocumented: free run until reset)
             c->wait = 3; recheck = true; cyc += 1; break;
         case 0x16: { uint16_t o = IMM16(); DV(2); pc = (uint16_t)(pc + o); cyc += 5; break; }      // LBRA
-        case 0x17: { uint16_t o = IMM16(); DV(4); PUSHS16(pc); pc = (uint16_t)(pc + o); cyc += 9; break; }    // LBSR
+        case 0x17: { uint16_t o = IMM16(); DV(4); WOFS(cyc + 6); PUSHS16(pc); pc = (uint16_t)(pc + o); cyc += 9; break; }    // LBSR
         case 0x18:                                                 // (undocumented: CC from CC and the next byte, which stays)
             m = FETCH(pc);
             c->cc = (uint8_t)(((c->cc & m) << 1) | ((c->cc & M6809_CC_Z) >> 1));
@@ -669,9 +734,9 @@ int M6809_HOT M_FN(run)(m6809_t *c, int cycles) {
         case 0x31: c->y = EA_IDX(); c->cc = (uint8_t)((c->cc & ~M6809_CC_Z) | (c->y ? 0 : M6809_CC_Z)); DV(1); cyc += 4; break;
         case 0x32: c->s = EA_IDX(); c->lds = 1; DV(1); cyc += 4; break;
         case 0x33: c->u = EA_IDX(); DV(1); cyc += 4; break;
-        case 0x34: m = IMM8(); DV(2); DM(c->s); c->pc = pc; cyc += 5 + M_FN(x_psh)(c, m, true); break;
+        case 0x34: m = IMM8(); DV(2); DM(c->s); c->pc = pc; WOFS(cyc + 4); cyc += 5 + M_FN(x_psh)(c, m, true); break;
         case 0x35: m = IMM8(); DV(2); c->pc = pc; cyc += 5 + M_FN(x_pul)(c, m, true); pc = c->pc; DM(c->s); recheck = true; break;
-        case 0x36: m = IMM8(); DV(2); DM(c->u); c->pc = pc; cyc += 5 + M_FN(x_psh)(c, m, false); break;
+        case 0x36: m = IMM8(); DV(2); DM(c->u); c->pc = pc; WOFS(cyc + 4); cyc += 5 + M_FN(x_psh)(c, m, false); break;
         case 0x37: m = IMM8(); DV(2); c->pc = pc; cyc += 5 + M_FN(x_pul)(c, m, false); pc = c->pc; DM(c->u); recheck = true; break;
         case 0x39: DA(0); pc = PULLS16(); DM(c->s); cyc += 5; break;        // RTS
         case 0x3A: c->x = (uint16_t)(c->x + c->b); DA(0); DV(1); cyc += 3; break;   // ABX
@@ -693,6 +758,7 @@ int M6809_HOT M_FN(run)(m6809_t *c, int cycles) {
             DA(0); DV(1);
             c->cc |= M6809_CC_E;
             c->pc = pc;
+            WOFS(cyc + 3);
             M_FN(x_push_all)(c);
             c->wait = 2;
             recheck = true;
@@ -709,6 +775,7 @@ int M6809_HOT M_FN(run)(m6809_t *c, int cycles) {
         case 0x3E:                                                 // (undocumented: the reset vector, as SWI but no E, no masks)
             c->pc = pc;
             DA(0); DV(1);
+            WOFS(cyc + 2);
             M_FN(x_push_all)(c);
             DV(1);
             pc = RD16(0xFFFE);
@@ -719,6 +786,7 @@ int M6809_HOT M_FN(run)(m6809_t *c, int cycles) {
             c->cc |= M6809_CC_E;
             c->pc = pc;
             DA(0); DV(1);
+            WOFS(cyc + 2);
             M_FN(x_push_all)(c);
             c->cc |= M6809_CC_I | M6809_CC_F;
             DV(1);
@@ -742,10 +810,10 @@ int M6809_HOT M_FN(run)(m6809_t *c, int cycles) {
         ALU8(0x8A, c->a |= m; M_FN(x_nz8)(c, c->a))
         ALU8(0x8B, c->a = M_FN(x_add8)(c, c->a, m, 0))
         ALU16(0x8C, (void)M_FN(x_sub16)(c, c->x, w); DA(0), 4, 6, 6, 7)
-        case 0x8D: { int8_t o = (int8_t)IMM8(); DV(3); PUSHS16(pc); pc = (uint16_t)(pc + o); cyc += 7; break; }    // BSR
-        case 0x9D: ea = EA_DIR(); DA(0); DV(1); PUSHS16(pc); pc = ea; cyc += 7; break;              // JSR
-        case 0xAD: ea = EA_IDX(); DA(0); DV(1); PUSHS16(pc); pc = ea; cyc += 7; break;
-        case 0xBD: ea = EA_EXT(); DA(0); DV(1); PUSHS16(pc); pc = ea; cyc += 8; break;
+        case 0x8D: { int8_t o = (int8_t)IMM8(); DV(3); WOFS(cyc + 4); PUSHS16(pc); pc = (uint16_t)(pc + o); cyc += 7; break; }    // BSR
+        case 0x9D: ea = EA_DIR(); DA(0); DV(1); WOFS(cyc + 4); PUSHS16(pc); pc = ea; cyc += 7; break;              // JSR
+        case 0xAD: ea = EA_IDX(); DA(0); DV(1); WOFS(cyc + 4); PUSHS16(pc); pc = ea; cyc += 7; break;
+        case 0xBD: ea = EA_EXT(); DA(0); DV(1); WOFS(cyc + 5); PUSHS16(pc); pc = ea; cyc += 8; break;
         ALU16(0x8E, c->x = w; M_FN(x_nz16)(c, w), 3, 5, 5, 6)
         case 0x8F: XST16(c->x, 3); break;
         ST16(0x8F, c->x, 5, 5, 6)
@@ -787,6 +855,7 @@ int M6809_HOT M_FN(run)(m6809_t *c, int cycles) {
                 c->cc |= M6809_CC_E;
                 c->pc = pc;
                 DA(0); DV(1);
+                WOFS(cyc + 3);
                 M_FN(x_push_all)(c);
                 DV(1);
                 pc = RD16(0xFFF4);
@@ -825,6 +894,7 @@ int M6809_HOT M_FN(run)(m6809_t *c, int cycles) {
                 c->cc |= M6809_CC_E;
                 c->pc = pc;
                 DA(0); DV(1);
+                WOFS(cyc + 3);
                 M_FN(x_push_all)(c);
                 DV(1);
                 pc = RD16(0xFFF2);
@@ -893,6 +963,11 @@ int M_FN(step)(m6809_t *c) {
 #undef M6809_SLOW_STEP
 #undef M6809_NO_TRACE
 #undef M6809_IACK
+#undef M6809_IDLE
+#undef M6809_RESET_IN_RUN
+#undef M6809_WRITE_CYCLES
+#undef WOFS
+#undef WOFS_NEXT
 #undef FETCH
 #undef M6809_FETCH
 #undef M6809_FETCH_BASE

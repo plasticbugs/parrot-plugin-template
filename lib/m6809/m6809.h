@@ -42,6 +42,11 @@
 //   <name>_step(c)            one instruction inside the running timeslice
 //                             (for M6809_SLOW_STEP; see m6809.c)
 //   m6809_init(c)             power on: all zero (then <name>_reset)
+//   m6809_write_cycles(c)     in a write handler: the write's cycles into the
+//                             instruction (README.md "Write timing")
+//   m6809_idle_skip(c, turn)  a wait loop's turns at once (M6809_IDLE), with
+//                             m6809_wait_loop and its helpers to find the loop
+//                             (README.md "Wait loops")
 #pragma once
 #include <stdbool.h>
 #include <stdint.h>
@@ -68,7 +73,9 @@ typedef struct m6809 {
     };
     uint8_t nmi_line;               // the NMI line's level (its rising edge sets nmi)
     uint8_t lds;                    // S was loaded since reset (no NMI before)
-    uint8_t wofs;                   // the last STA / STB's write: its cycle in the instruction
+    uint8_t wofs;                   // the write being made: its cycle in the instruction, 0 the first
+                                    // (STA and STB's; every write's with M6809_WRITE_CYCLES)
+    uint8_t rvec;                   // the reset vector's cycles still to run (M6809_RESET_IN_RUN)
     int32_t icount;                 // cycles left in this timeslice
     int32_t slice;                  // the timeslice's length (less any abort)
     uint64_t end;                   // the cycle count it ends at
@@ -102,6 +109,77 @@ static inline void m6809_abort(m6809_t *c) {
 
 // cycles taken (negative) or given back: MAME's adjust_icount
 static inline void m6809_adjust_icount(m6809_t *c, int delta) { c->icount += delta; }
+
+// In a write handler: the cycles from the instruction's start to the end of
+// the write being made, the write's own cycle included (c->wofs + 1). MAME's
+// 6809 counts each bus cycle as it makes it, so in MAME a handler's machine
+// time is that far into the instruction; here the instruction is charged at
+// its end, and a scheduler's time in a handler (lib/sched's sched_now()) is
+// the instruction's start. Add this to it. Set by STA and STB always, and by
+// every write with M6809_WRITE_CYCLES (README.md "Write timing").
+static inline int m6809_write_cycles(const m6809_t *c) { return c->wofs + 1; }
+
+// ---- wait loops (README.md "Wait loops") -------------------------------------
+// A wait loop's whole turns, taken off the slice at once: called at the
+// loop's first instruction (M6809_IDLE), with turn the cycles of one turn,
+// it leaves the cycles left in the slice at 1 to turn, as if that many turns
+// had run. The loop then runs on as before, so the slice ends with the same
+// cycles, registers and memory as without it. Only for a loop whose byte
+// nothing can change inside this CPU's timeslice, and whose reads change
+// nothing.
+static inline void m6809_idle_skip(m6809_t *c, int turn) {
+    if (turn > 0 && c->icount > turn) c->icount -= (c->icount - 1) / turn * turn;
+}
+
+// The wait loops m6809_wait_loop knows, from the program's bytes at the
+// loop's first instruction: one byte loaded or tested, and a branch on Z
+// back to it, or a branch to itself.
+//   LDA <dp> / LDB <dp> / TST <dp>      96 / D6 / 0D  nn     then 27 FC or 26 FC
+//   LDA $hhll / LDB $hhll / TST $hhll   B6 / F6 / 7D  hh ll  then 27 FB or 26 FB
+//   BRA *                               20 FE
+typedef struct {
+    uint16_t addr;                      // the byte it reads (a direct one: its low byte)
+    uint8_t direct;                     // the address is DP:addr
+    uint8_t until_set;                  // BEQ: it goes round while the byte is 0 (BNE: while it isn't)
+    uint8_t forever;                    // BRA *: nothing ends it but an interrupt
+    uint8_t turn;                       // the cycles of one turn
+} m6809_wait_t;
+
+// p: the program's bytes at the loop's first instruction (at least 5 of
+// them readable). Returns the cycles of one turn (and fills *w), or 0 if
+// the bytes aren't one of those loops.
+static inline int m6809_wait_loop(const uint8_t *p, m6809_wait_t *w) {
+    memset(w, 0, sizeof *w);
+    if (p[0] == 0x20 && p[1] == 0xFE) {
+        w->forever = 1;
+        w->turn = 3;
+        return 3;
+    }
+    int n, cyc;                         // the first instruction's bytes and cycles
+    switch (p[0]) {
+    case 0x96: case 0xD6: n = 2; cyc = 4; break;    // LDA, LDB direct
+    case 0x0D: n = 2; cyc = 6; break;               // TST direct
+    case 0xB6: case 0xF6: n = 3; cyc = 5; break;    // LDA, LDB extended
+    case 0x7D: n = 3; cyc = 7; break;               // TST extended
+    default: return 0;
+    }
+    if ((p[n] != 0x27 && p[n] != 0x26) || (int8_t)p[n + 1] != -(n + 2)) return 0;   // BEQ or BNE back to it
+    w->direct = n == 2;
+    w->addr = n == 2 ? p[1] : (uint16_t)(p[1] << 8 | p[2]);
+    w->until_set = p[n] == 0x27;
+    w->turn = (uint8_t)(cyc + 3);
+    return w->turn;
+}
+
+// the byte's address now (a direct one with the CPU's DP)
+static inline uint16_t m6809_wait_addr(const m6809_wait_t *w, const m6809_t *c) {
+    return w->direct ? (uint16_t)(c->dp << 8 | w->addr) : w->addr;
+}
+
+// does the loop go round again, the byte being v?
+static inline bool m6809_wait_holds(const m6809_wait_t *w, uint8_t v) {
+    return w->forever || (w->until_set ? v == 0 : v != 0);
+}
 
 // The lines (MAME's execute_set_input). The run loop looks at them when a run
 // starts and after an instruction that changes the masks, so a line that
