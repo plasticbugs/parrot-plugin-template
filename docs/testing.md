@@ -204,6 +204,18 @@ It prints, for each gain, how many samples go into the knee or past full
 scale and how much the knee takes off each part. Pick a gain where no
 part loses much more than the others.
 
+To check the sound itself against MAME's, not only its level, give
+`tools/samplecmp.py` MAME's `-wavwrite` and the plugin's samples as the
+Mac host made them (raw 16-bit, at the lists' 5,930 a second):
+
+```sh
+python3 tools/samplecmp.py mame.wav cart.s16
+```
+
+It lines the two up, then gives each one's level, the lag, the
+correlation and how far the difference is under MAME's sound
+(`lib/ay8910/README.md`, "Against MAME's sound").
+
 ## Fast enough on the cart
 
 The models and the simulator run far faster than the cart's M33, so they

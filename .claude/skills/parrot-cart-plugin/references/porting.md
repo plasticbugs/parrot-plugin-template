@@ -466,6 +466,26 @@ either way. Robotron keeps MAME's `nvram` file as `/ROBOTRON/NVRAM`.
   become specks at the TV's size can be drawn bigger about their own
   centre, in the same place. To do that only on the right screen, find
   a vector that only that screen draws (Star Trek's scanner edge).
+- **Pictures bigger than the screen.** Some boards draw 512 x 448
+  (Popeye), and many landscape games 256 x 224. First check whether 512
+  x 448 is really 256 x 224 drawn at twice the size: every layer's
+  pixels, places and scroll steps on even coordinates. If so, draw each
+  layer at half size directly. It's exact, and the picture takes 57 KB
+  instead of 229 KB. Halve a layer with detail of its own a line at a
+  time with `scalen_half_line()`, and make the sprites half size once
+  at the start with `scfit_sprite_half2()` (a 2 x 2 block is drawn if
+  two or more of its four pixels are, in their most common pen). For 224
+  lines on 192, keep the score line at full size and scale the rest
+  (`scfit_squeeze_init(&q, 224, 192, 8, 0)`). Note which source lines
+  changed and remake only the bands `scfit_squeeze_bands()` returns:
+  Popeye's average list took 10 ms that way, against 22 ms making the
+  whole picture. A full-width score line puts its ends in the screen's
+  outer columns, next to the console's border, where an old TV's
+  overscan can reach. Nothing in the kit measures how much a TV hides,
+  so keep the score line's groups whole and close the gaps with
+  `scfit_hud_map()`, as Popeye does (14 pixels in, gaps of 4), and check
+  the edges on a real TV. `lib/scalen/README.md`, "Pictures bigger than
+  the screen", has the details.
 
 ### MAME's source
 
@@ -582,6 +602,9 @@ MAME's own tools have pitfalls:
 | Not every address space or share has `read_range` | use it where there is one (the same bytes as `read_u8`), and `read_u8` otherwise, as `dump.lua` does |
 | MAME stops in the middle of an instruction at a frame's end, so two dumps can differ for one frame | fail a compare only when a difference lasts two frames or more |
 | Some coin circuits ignore the first coin after power-on | tap the coin once at the start of the script, as the Star Trek tests do |
+| A Lua tap (`install_write_tap`) or frame notifier (`emu.add_machine_frame_notifier`) held only in a local stops after a while, at no particular frame (in Popeye: after 205 writes, or 101 frames). MAME removes it when Lua's collector takes the object it returned | keep every tap and subscription in a global table. `emu.register_frame_done` keeps its own function. `dump.lua` does both |
+| `manager.machine.devices[":palette"]` has no colours | the palette is `manager.machine.palettes[":palette"]` (`pen_color`, `indirect_color`, `entries`). Dump it with a `palette` line |
+| Scroll, flip, the palette bank, and RAM the CPU writes through a handler (Popeye's `m_background_ram`) are the driver's members, not memory shares, so a `share` or `range` line can't dump them | dump them with `item "name" : m_member FIRST LAST [BYTES]`, after listing the names with `devices[":"].items` and `emu.item(i).size` and `.count`. For RAM nothing can read back, add a `rebuilt` line from a `tap` (or `compare.py --rebuild`), with `mc_written_t` in the model (`tools/mame-compare/README.md`) |
 
 To look at pictures, `tools/png256.py side OUT.png mame.png plugin.png`
 puts two side by side with a third panel marking where they differ,
@@ -635,12 +658,32 @@ default `AY8910_LEGACY_OUTPUT`. An `AY8910_SINGLE_OUTPUT` chip needs a
 for each chip, and raise it to `sched_ticks(sched_now(), rate) + 1` on
 each write that changes a register (or writes register 13), from a
 50 Hz timer started at power on, and on a change of an output's gain. A
-reset is `ay8910_reset(c, made)`. Make the sound with `ay8910_run()`
-over the bins (2 a sample), apply the route gains and RC filters
-(`ay8910_rc_k()`), take the resting level off with a 15 Hz high-pass,
-and hand `lib/arcade`'s `arc_dac_samples()` the result at 64 to a DAC
-level. Budget about 0.5 ms a list for a three-output AY and 0.7 ms for
-a single-output one. Its README has the details.
+reset is `ay8910_reset(c, made)`. Make the samples with
+`lib/ay8910/aycart.h`. `aycart_init()` takes `lib/arcade`'s list
+(`ARC_PCM_PERIOD_T`, `ARC_PCM_N`, `ARC_CONSOLE_HZ`), 2 bins a sample,
+the 15 Hz high-pass and the plugin's DAC levels. `aycart_ticks()` gives
+each bin's ticks for `ay8910_run()`. Apply the route gains and RC
+filters (`ay8910_rc_k()` at `aycart_bin_hz()`) to each bin's means, and
+give the mean of a sample's bins to `aycart_sample()`, which takes the
+resting level off and returns the `int16_t` for `arc_dac_samples()`.
+Budget about 0.5 ms a list for a three-output AY and 0.7 ms for a
+single-output one. Its README has the details, "The cart's samples".
+
+A board that loads the AY's outputs with resistors and leaves the sound
+to MAME's netlist (`AY8910_RESISTOR_OUTPUT`, as Popeye does) needs
+`lib/ay8910/aynet.h`. Give it each output as a leg from the netlist file
+(the supply, the load to ground, the series resistor, its capacitor, the
+mixing resistor) and the output node's loads. Call `aynet_tables()` once
+after `ay8910_init()`, then `aynet_bin()` with each bin's mean currents
+to get the output node's voltage. It leaves out the output node's own
+capacitor and the stage after it, and the high-pass stands in for the
+coupling capacitor.
+
+Compare the plugin's sound with MAME's with `tools/samplecmp.py
+mame.wav cart.s16`, where `mame.wav` is MAME's `-wavwrite` and
+`cart.s16` is the plugin's samples as raw int16 from its Mac host. It
+gives both levels, the lag, the correlation and how far the difference
+is under MAME's. Popeye's are 0.977 and 13.4 dB.
 
 A Namco board's wavetable chip (the 3-voice WSG of Pac-Man and Galaga,
 Mappy's 15XX, Rolling Thunder's CUS30) is `lib/wsg`. Give it each
