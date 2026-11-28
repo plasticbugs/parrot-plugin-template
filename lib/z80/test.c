@@ -13,6 +13,13 @@
 // refresh_cb): the address and cycle of each opcode fetch's refresh,
 // through prefixes, LD I,A and LD R,A, R's bit 7, HALT and an interrupt.
 //
+// Built with -DZ80_TEST_IDLE, it checks Z80_IDLE too, with the trace on:
+// the loops z80_wait_loop knows (and bytes it doesn't take), and that each
+// one, run with z80_idle_wait taking its turns, ends every slice (of 1 to
+// 3000 cycles, with interrupts, an NMI and the bytes it waits on changed
+// between slices) with the same registers, memory and cycles as when it
+// runs turn by turn; z80_idle_skip's turns, cycles left, max and R.
+//
 //   cc -std=c11 -O1 -g -fsanitize=address,undefined -Wall -Wextra -Wno-missing-field-initializers lib/z80/test.c -o z80test && ./z80test
 #include <stdio.h>
 #include <stdlib.h>
@@ -93,6 +100,17 @@ static void on_refresh(int cpu, uint16_t a) {
 #define Z80_REFRESH(cpu, a) on_refresh(cpu, a)
 static int refresh_only_i = -1;         // Z80_REFRESH_IF passes only this I
 #define Z80_REFRESH_IF(cpu, a) (refresh_only_i < 0 || (a) >> 8 == refresh_only_i)
+#endif
+#ifdef Z80_TEST_IDLE
+static int idle_armed;                  // the hook is on
+static int idle_on;                     // and takes turns (0: it only counts the calls)
+static int idle_bare;                   // z80_idle_skip(idle_bare_turn, idle_bare_r, idle_bare_max), no lap
+static int idle_bare_turn, idle_bare_r, idle_bare_max, idle_bare_left;
+static uint16_t idle_top[2];
+static int idle_calls, idle_taken, idle_skips, idle_most;
+static void idle_hook(int cpu, uint16_t pc);
+#define Z80_IDLE_IF(cpu, pc) (idle_armed && (pc) == idle_top[cpu])
+#define Z80_IDLE(cpu, pc) idle_hook(cpu, pc)
 #endif
 #include "z80.c"
 
@@ -276,6 +294,232 @@ static void test_refresh(void) {
 }
 #endif
 
+#ifdef Z80_TEST_IDLE
+static z80_wait_t idle_w[2];
+static void idle_hook(int cpu, uint16_t pc) {
+	(void)pc;
+	idle_calls++;
+	if (!idle_on) return;
+	int k;
+	if (idle_bare) {                    // (from its second time at the loop: one turn has made WZ)
+		k = idle_calls > 1 ? z80_idle_skip(cpu, idle_bare_turn, idle_bare_r, idle_bare_max) : 0;
+		idle_bare_left = z80_icount(cpu);
+	} else
+		k = z80_idle_wait(cpu, &idle_w[cpu]);
+	idle_taken += k;
+	idle_skips += k > 0;
+	if (k > idle_most) idle_most = k;
+}
+
+// the loops z80_wait_loop knows, and some it doesn't
+static void test_wait_loop(void) {
+	static const struct {
+		uint8_t b[8];
+		int turn, r, count, keep, reads, into_a, mask, cmp, round_if_z, addr;
+	} loops[] = {
+		{{0x18, 0xfe}, 12, 1},                                          // JR $
+		{{0x00, 0x00, 0x00, 0x18, 0xfb}, 24, 4},                        // NOP NOP NOP JR (Jungle King's)
+		{{0x10, 0xfe}, 13, 1, Z80_WAIT_B},                              // DJNZ $
+		{{0x3d, 0x20, 0xfd}, 16, 2, Z80_WAIT_A, 1},                     // DEC A, JR NZ
+		{{0x1d, 0x20, 0xfd}, 16, 2, Z80_WAIT_E, 1},                     // DEC E, JR NZ
+		{{0x0b, 0x78, 0xb1, 0x20, 0xfb}, 26, 4, Z80_WAIT_BC, 1},        // DEC BC, LD A,B, OR C, JR NZ
+		{{0x2b, 0x7d, 0xb4, 0x20, 0xfb}, 26, 4, Z80_WAIT_HL, 1},        // DEC HL, LD A,L, OR H, JR NZ
+		{{0x3a, 0x34, 0x12, 0xa7, 0x28, 0xfa}, 29, 3, 0, 0, Z80_WAIT_READS_NN, 1, 0xff, 0, 1, 0x1234},
+		{{0x7e, 0xb7, 0x20, 0xfc}, 23, 3, 0, 0, Z80_WAIT_READS_HL, 1, 0xff, 0, 0},
+		{{0x3a, 0x00, 0x90, 0xfe, 0x05, 0x20, 0xf9}, 32, 3, 0, 0, Z80_WAIT_READS_NN, 1, 0xff, 5, 0, 0x9000},
+		{{0xcb, 0x5e, 0x28, 0xfc}, 24, 3, 0, 0, Z80_WAIT_READS_HL, 0, 0x08, 0, 1},
+		// not loops it knows
+		{{0x00, 0x00, 0x18, 0xfd}},                                     // JR to the second NOP
+		{{0x35, 0x20, 0xfd}},                                           // DEC (HL)
+		{{0x3b, 0x7a, 0xb3, 0x20, 0xfb}},                               // DEC SP
+		{{0x0b, 0x7a, 0xb3, 0x20, 0xfb}},                               // DEC BC, but D and E
+		{{0x3a, 0x00, 0x90, 0x3c, 0x28, 0xfa}},                         // INC A
+		{{0x7e, 0xb7, 0x18, 0xfc}},                                     // JR, not on Z
+		{{0xdb, 0x10, 0xa7, 0x28, 0xfb}},                               // IN A,(10h)
+	};
+	for (int i = 0; i < (int)(sizeof loops / sizeof loops[0]); i++) {
+		z80_wait_t w;
+		const int t = z80_wait_loop(loops[i].b, 8, &w);
+		CHECK(t == loops[i].turn && w.turn == loops[i].turn && w.r == loops[i].r && w.count == loops[i].count &&
+		          w.keep == loops[i].keep && w.reads == loops[i].reads && w.into_a == loops[i].into_a &&
+		          w.mask == loops[i].mask && w.cmp == loops[i].cmp && w.round_if_z == loops[i].round_if_z &&
+		          w.addr == loops[i].addr,
+		      "z80_wait_loop %d: turn %d r %d count %d keep %d reads %d a %d mask %02X cmp %02X z %d addr %04X", i, t, w.r,
+		      w.count, w.keep, w.reads, w.into_a, w.mask, w.cmp, w.round_if_z, w.addr);
+	}
+	z80_wait_t w;
+	CHECK(z80_wait_loop(loops[1].b, 4, &w) == 0, "z80_wait_loop: the JR's offset past the end");
+}
+
+// a program for test_idle, from 0000 (0038 and 0066 left free): the loop
+// at top; 0038 counts the interrupts in 9010h
+typedef struct {
+	const char *name;
+	uint8_t code[32];
+	uint16_t top;
+	int cpu;
+	uint16_t poke_at;                   // between slices, this byte takes the next of pokes
+	uint8_t pokes[6];
+	int irq_held;                       // the IRQ line held from the start (with DI: never taken)
+	int null_page;                      // page 90 read through the handler (0)
+	int want_skips;
+} idle_prog_t;
+
+#define IDLE_START 0x31, 0x00, 0xf0, 0xed, 0x56, 0xfb     // LD SP,F000h; IM 1; EI
+static const idle_prog_t idle_progs[] = {
+	{"NOPs, JR", {IDLE_START, 0x00, 0x00, 0x00, 0x18, 0xfb}, 6, 0, 0, {0}, 0, 0, 1},
+	{"JR $", {IDLE_START, 0x18, 0xfe}, 6, 0, 0, {0}, 0, 0, 1},
+	// LD B,C8h; DJNZ $; then from B = 0 (256 turns) and 3, by turns
+	{"DJNZ", {IDLE_START, 0x06, 0xc8, 0x10, 0xfe, 0x14, 0x7a, 0xe6, 0x01, 0x06, 0x00, 0x28, 0xf6, 0x06, 0x03, 0x18, 0xf2}, 8, 0, 0, {0}, 0, 0, 1},
+	// LD A,90h; DEC A, JR NZ (S, H and PV change); then from D = 1, 2, 3 ..
+	{"DEC A", {IDLE_START, 0x3e, 0x90, 0x3d, 0x20, 0xfd, 0x14, 0x7a, 0x18, 0xf9}, 8, 0, 0, {0}, 0, 0, 1},
+	// LD BC,300; DEC BC, LD A,B, OR C, JR NZ; then from D * 257
+	{"DEC BC", {IDLE_START, 0x01, 0x2c, 0x01, 0x0b, 0x78, 0xb1, 0x20, 0xfb, 0x14, 0x42, 0x4a, 0x18, 0xf6}, 9, 0, 0, {0}, 0, 0, 1},
+	// LD A,(9000h), AND A, JR Z: until it's set; then 0 again, D counted
+	{"LD A,(nn)", {IDLE_START, 0x3a, 0x00, 0x90, 0xa7, 0x28, 0xfa, 0xaf, 0x32, 0x00, 0x90, 0x14, 0x18, 0xf3}, 6, 0, 0x9000,
+	 {0x00, 0x01, 0x00, 0x80, 0x00, 0x00}, 0, 0, 1},
+	// LD HL,9001h; LD A,(HL), OR A, JR NZ: while it's set; then 5 again (7: it still goes round, A not as the turn left it)
+	{"LD A,(HL)", {IDLE_START, 0x21, 0x01, 0x90, 0x7e, 0xb7, 0x20, 0xfc, 0x36, 0x05, 0x14, 0x18, 0xf7}, 9, 0, 0x9001,
+	 {0x05, 0x07, 0x07, 0x00, 0x05, 0x05}, 0, 0, 1},
+	// LD HL,9002h; BIT 3,(HL), JR Z: while bit 3 is clear (01 too); then 0 again
+	{"BIT 3,(HL)", {IDLE_START, 0x21, 0x02, 0x90, 0xcb, 0x5e, 0x28, 0xfc, 0x36, 0x00, 0x14, 0x18, 0xf7}, 9, 0, 0x9002,
+	 {0x00, 0x01, 0x08, 0x00, 0x00, 0x09}, 0, 0, 1},
+	// LD A,(9003h), CP 5, JR NZ: until it's 5; then 1 again
+	{"CP n", {IDLE_START, 0x3a, 0x03, 0x90, 0xfe, 0x05, 0x20, 0xf9, 0x3e, 0x01, 0x32, 0x03, 0x90, 0x14, 0x18, 0xf1}, 6, 0, 0x9003,
+	 {0x01, 0x02, 0x05, 0x01, 0x01, 0x05}, 0, 0, 1},
+	// none taken: the byte through the handler, the IRQ line held with
+	// interrupts off, CPU 1's wait states (its turns longer than the loop's)
+	{"the handler's byte", {IDLE_START, 0x3a, 0x00, 0x90, 0xa7, 0x28, 0xfa, 0x18, 0xfe}, 6, 0, 0, {0}, 0, 1, 0},
+	{"IRQ held, DI", {0x31, 0x00, 0xf0, 0xed, 0x56, 0xf3, 0x00, 0x00, 0x00, 0x18, 0xfb}, 6, 0, 0, {0}, 1, 0, 0},
+	{"CPU 1's wait states", {IDLE_START, 0x00, 0x00, 0x00, 0x18, 0xfb}, 6, 1, 0, {0}, 0, 0, 0},
+};
+
+typedef struct {
+	z80_regs_t r;
+	uint64_t total;
+	uint8_t data[0x20];                 // 9000-901F
+} idle_snap_t;
+#define IDLE_SLICES 700
+static idle_snap_t idle_snaps[IDLE_SLICES];
+
+static void idle_setup(const idle_prog_t *p) {
+	static const uint8_t isr[] = {0xf5, 0x3a, 0x10, 0x90, 0x3c, 0x32, 0x10, 0x90, 0xf1, 0xfb, 0xed, 0x4d};  // PUSH AF; (9010h)++; POP AF; EI; RETI
+	setup();
+	uint8_t *m = mem[p->cpu];
+	memset(m, 0, 0x100);
+	memcpy(m, p->code, sizeof p->code);
+	memcpy(m + 0x38, isr, sizeof isr);
+	m[0x66] = 0xed, m[0x67] = 0x45;     // RETN
+	m[0x9001] = 0x05;
+	if (p->null_page) z80_rd_page[p->cpu][0x90] = NULL;
+	if (p->irq_held) z80_set_irq(p->cpu, 1);
+	idle_top[p->cpu] = p->top;
+	z80_wait_loop(m + p->top, 16, &idle_w[p->cpu]);
+	idle_armed = 1;
+	idle_bare = 0;
+	idle_calls = idle_taken = idle_skips = 0;
+}
+
+// slice i's events, the same in both runs, then its cycles: 1 to 40, 50
+// to 450 or 1 to 3000
+static int idle_slice(const idle_prog_t *p, int i, uint32_t *seed) {
+	if (p->poke_at && i % 23 == 5) mem[p->cpu][p->poke_at] = p->pokes[(i / 23) % 6];
+	if (!p->irq_held && i % 61 == 30) z80_set_irq(p->cpu, 1);      // (let go at the acknowledge)
+	if (i == 400) z80_set_nmi(p->cpu, 1);
+	if (i == 401) z80_set_nmi(p->cpu, 0);
+	*seed = *seed * 1103515245u + 12345u;
+	const unsigned v = *seed >> 16;
+	return v % 4 == 0 ? 1 + (int)(v >> 2) % 3000 : v % 4 == 1 ? 50 + (int)(v >> 2) % 400 : 1 + (int)(v >> 2) % 40;
+}
+
+static void idle_snap(const idle_prog_t *p, idle_snap_t *s) {
+	memset(s, 0, sizeof *s);
+	z80_regs(p->cpu, &s->r);
+	s->total = z80_total(p->cpu);
+	memcpy(s->data, mem[p->cpu] + 0x9000, sizeof s->data);
+}
+
+static void test_idle(void) {
+	test_wait_loop();
+	for (int n = 0; n < (int)(sizeof idle_progs / sizeof idle_progs[0]); n++) {
+		const idle_prog_t *p = &idle_progs[n];
+		// turn by turn (the hook called, nothing taken)
+		uint32_t seed = 1;
+		idle_setup(p);
+		CHECK(idle_w[p->cpu].turn, "%s: z80_wait_loop doesn't know it", p->name);
+		idle_on = 0;
+		for (int i = 0; i < IDLE_SLICES; i++) {
+			z80_run(p->cpu, idle_slice(p, i, &seed));
+			idle_snap(p, &idle_snaps[i]);
+		}
+		const int calls = idle_calls;
+		// with the turns taken: each slice ends the same
+		seed = 1;
+		idle_setup(p);
+		idle_on = 1;
+		int bad = 0;
+		for (int i = 0; i < IDLE_SLICES && bad < 3; i++) {
+			z80_run(p->cpu, idle_slice(p, i, &seed));
+			idle_snap_t s;
+			idle_snap(p, &s);
+			const idle_snap_t *w = &idle_snaps[i];
+			if (memcmp(&s.r, &w->r, sizeof s.r) || s.total != w->total || memcmp(s.data, w->data, sizeof s.data)) {
+				bad++;
+				CHECK(0, "%s, slice %d: PC %04X / %04X AF %04X / %04X BC %04X / %04X DE %04X / %04X HL %04X / %04X R %02X / %02X "
+				      "WZ %04X / %04X, %llu / %llu cycles, [9000] %02X / %02X, [9010] %02X / %02X", p->name, i, s.r.pc, w->r.pc,
+				      s.r.af, w->r.af, s.r.bc, w->r.bc, s.r.de, w->r.de, s.r.hl, w->r.hl, s.r.r, w->r.r, s.r.wz, w->r.wz,
+				      (unsigned long long)s.total, (unsigned long long)w->total, s.data[0], w->data[0], s.data[0x10], w->data[0x10]);
+			}
+		}
+		CHECK(calls > 0 && idle_calls > 0, "%s: %d / %d calls", p->name, calls, idle_calls);
+		CHECK(p->want_skips ? idle_skips >= 20 && idle_taken > idle_skips : idle_taken == 0, "%s: %d turns taken in %d skips", p->name,
+		      idle_taken, idle_skips);
+		CHECK(idle_snaps[IDLE_SLICES - 1].data[0x10] > 0 || p->irq_held, "%s: no interrupts", p->name);
+	}
+
+	// z80_idle_skip alone, at JR $ (a turn 12 cycles, 1 fetch), no lap:
+	// the turns the slice has room for, 1 to 12 cycles left, at most max;
+	// R's 7 bits counted from 7Eh, past 7Fh, its bit 7 kept. Each slice
+	// ends as without it. (From the second time at the JR: the first turn
+	// sets WZ, so before it the turns don't leave the registers as they
+	// found them.)
+	static const idle_prog_t bare = {"bare", {0x31, 0x00, 0xf0, 0x3e, 0xfe, 0xed, 0x4f, 0x18, 0xfe}, 7};  // LD SP; LD A,FEh; LD R,A; JR $
+	static const int bare_slices[] = {26, 1000, 1000, 1000, 1000};
+	static const int bare_max[] = {1 << 30, 1 << 30, 5, 5, 1 << 30};
+	z80_regs_t want[5], r;
+	idle_setup(&bare);
+	idle_on = 0;
+	for (int i = 0; i < 5; i++) {
+		if (i == 4) z80_set_irq(0, 1);  // (interrupts off: never taken, but nothing skipped)
+		z80_run(0, bare_slices[i]);
+		z80_regs(0, &want[i]);
+	}
+	idle_setup(&bare);
+	idle_on = 1;
+	idle_bare = 1;
+	idle_bare_turn = 12, idle_bare_r = 1;
+	for (int i = 0; i < 5; i++) {
+		if (i == 4) z80_set_irq(0, 1);
+		idle_bare_max = bare_max[i];
+		idle_taken = idle_skips = idle_most = 0;
+		idle_bare_left = -1;
+		z80_run(0, bare_slices[i]);
+		z80_regs(0, &r);
+		CHECK(!memcmp(&r, &want[i], sizeof r), "z80_idle_skip, slice %d: PC %04X / %04X R %02X / %02X WZ %04X / %04X", i, r.pc, want[i].pc,
+		      r.r, want[i].r, r.wz, want[i].wz);
+		if (i == 1)
+			CHECK(idle_skips == 1 && idle_taken >= 80 && idle_bare_left >= 1 && idle_bare_left <= 12 && (r.r & 0x80) && r.r != 0xfe,
+			      "z80_idle_skip: %d turns in %d skips, %d cycles left, R %02X", idle_taken, idle_skips, idle_bare_left, r.r);
+		if (i == 2)
+			CHECK(idle_skips > 1 && idle_most == 5, "z80_idle_skip, max 5: %d turns in %d skips, at most %d", idle_taken, idle_skips,
+			      idle_most);
+		if (i == 4) CHECK(idle_taken == 0, "z80_idle_skip with the IRQ line held: %d turns", idle_taken);
+	}
+	CHECK(z80_total(0) == 26 + 4000, "z80_idle_skip: %llu cycles", (unsigned long long)z80_total(0));
+	idle_armed = 0;
+}
+#endif
+
 int main(void) {
 	// CPU 0: the handlers, an interrupt and an NMI
 	setup();
@@ -353,6 +597,9 @@ int main(void) {
 
 #ifdef Z80_TEST_REFRESH
 	test_refresh();
+#endif
+#ifdef Z80_TEST_IDLE
+	test_idle();
 #endif
 	if (fails) {
 		printf("lib/z80: %d failed\n", fails);

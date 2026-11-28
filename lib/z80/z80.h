@@ -30,6 +30,10 @@
 // it holds. The inline connections (the wait states, Z80_OPCODE,
 // Z80_WR_PAGED) must not call them.
 //
+// With Z80_IDLE, z80.c also has the wait loops' calls, for the board's
+// Z80_IDLE: z80_idle_skip, z80_wait_loop and z80_idle_wait (README.md
+// "Wait loops").
+//
 // MAME's license (BSD-3-Clause) applies: see THIRD-PARTY.md.
 #ifndef Z80_H
 #define Z80_H

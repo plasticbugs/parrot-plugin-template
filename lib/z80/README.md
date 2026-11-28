@@ -45,7 +45,8 @@ What changed on the way here:
 Left out: the NSC800, R800, Z80N and T6A84 variants, the WAIT line, the
 no-MREQ callback, and the daisy chain. A board can build a daisy chain
 from `Z80_IRQ_VECTOR` and `Z80_RETI`. The refresh callback is there when
-the board asks for it (`Z80_REFRESH`, below).
+the board asks for it (`Z80_REFRESH`, below). Added: `Z80_IDLE`, for a
+board to skip the turns of its wait loops ("Wait loops", below).
 
 ## Using it
 
@@ -100,6 +101,8 @@ Handlers. These are called with the cycle count synced, so they may call
 | `Z80_TRACE(cpu)` | none | before each instruction (`debugger_instruction_hook`); `z80_regs` and `z80_total` read as MAME's trace shows them |
 | `Z80_REFRESH(cpu, a)` | none | each opcode fetch's refresh cycle (`refresh_cb`), with the refresh address ("The refresh callback") |
 | `Z80_REFRESH_IF(cpu, a)` | 1 | not synced: whether `Z80_REFRESH` has anything to do this time |
+| `Z80_IDLE(cpu, pc)` | none | before each instruction, after `Z80_TRACE`: a wait loop's turns skipped ("Wait loops") |
+| `Z80_IDLE_IF(cpu, pc)` | 1 | not synced: whether `pc` is the first instruction of a loop `Z80_IDLE` knows |
 
 Inline, with no sync. These must not call the cycle functions:
 
@@ -175,6 +178,115 @@ callback at every fetch 9.45 ms, and with the callback behind
 Without `Z80_REFRESH` the core is the same code as before, byte for
 byte: Arm GCC 9.2.1's output at -O2 and -O3, at each `Z80_COMPACT` level,
 with and without `Z80_OPCODES` and handlers, didn't change.
+
+### Wait loops
+
+Most games spend much of their time in a loop that waits for an
+interrupt or a byte: `NOP`s and a `JR` back, `LD A,(nn)` / `AND A` /
+`JR Z` back, a `DJNZ` delay. Running it turn by turn costs the cart
+time and changes nothing. `Z80_IDLE(cpu, pc)` is called before each
+instruction with its address, after `Z80_TRACE`, so a trace and the skip
+can both be on. At a loop's first instruction it can take the turns the
+slice still has room for at once. The loop then runs on in the core, and
+the slice ends at the same cycle with the same registers and memory as
+when every turn runs.
+
+`z80_wait_loop(p, n, &w)` reads the program's bytes at the loop (`n` of
+them readable) and fills a `z80_wait_t`. It returns a turn's cycles, or
+0 if the bytes aren't a loop it knows:
+
+| loop | turn | what each turn does |
+|---|---|---|
+| up to 8 `NOP`s, `JR` back (`JR $` with none) | 12 + 4 a NOP | nothing |
+| `DJNZ $` | 13 | B less 1 |
+| `DEC r`, `JR NZ` back (A, B, C, D, E, H or L) | 16 | r less 1 |
+| `DEC rr`, `LD A,` one half, `OR` the other, `JR NZ` back (BC, DE or HL) | 26 | rr less 1 |
+| `LD A,(nn)` or `LD A,(HL)`, then `AND A`, `OR A` or `CP n`, then `JR Z` or `JR NZ` back | 29, 23; 32, 26 with `CP n` | reads the byte |
+| `BIT b,(HL)`, `JR Z` or `JR NZ` back | 24 | reads the byte |
+
+The turns are counted with `Z80_M1_CYCLES` and `Z80_MREQ_CYCLES` and no
+wait states. With waits the loop's real turn is longer, and nothing is
+taken.
+
+`z80_idle_wait(cpu, &w)`, from `Z80_IDLE` at the loop's first
+instruction, takes the turns and returns how many it took:
+
+- Only once the CPU has come round the loop by itself: here again exactly
+  a turn's cycles since it was last here. A turn that started elsewhere
+  or was broken by an interrupt takes longer (an acknowledge is at least
+  11 cycles). After a turn of its own, the registers at the top are as
+  every later turn leaves them.
+- Not while the core has work at the instruction's start: an interrupt
+  line held (with interrupts on or off), an NMI, HALT, an EI's delay, the
+  bus asked for. The loops `z80_wait_loop` knows call no handlers, so no
+  line can change inside the slice. A loop of the board's own must not
+  set one either.
+- A loop that counts takes the count down by the turns, and goes round
+  while the count isn't 1 (0 counts as 256, or 65536). It leaves the last
+  turn, and one more, to the core: those make the flags and A as the
+  count leaves them.
+- A loop that reads a byte is taken only while the byte is in a page
+  (`z80_rd_page`; a handler's read may do something), keeps it going
+  round, and is the byte the last turn loaded into A. Nothing else runs
+  inside this CPU's slice, so the byte can't change until it ends. That
+  holds for a byte another CPU writes, but not one a handler of this CPU
+  could change.
+
+A loop of the board's own, one whose turns change nothing but R, can fill
+in `turn` (its cycles) and `r` (its opcode fetches, prefixes too) by hand
+and leave the rest 0. If its turns write the same values to a port, those
+writes aren't made. Jungle King's sound CPU waits for a command at 00bf
+in a loop that sets an AY's register, reads (4013) and goes round:
+
+```c
+static const uint16_t idle_top[2][2] = {{0x0d14, 0x0d14}, {0x00bf, 0x01a4}};
+static void jk_idle_top(int cpu, uint16_t pc);
+#define Z80_IDLE_IF(cpu, pc) ((pc) == idle_top[cpu][0] || (pc) == idle_top[cpu][1])
+#define Z80_IDLE(cpu, pc) jk_idle_top(cpu, pc)
+#include "z80/z80.c"
+
+static z80_wait_t idle_loop[2][2];
+void board_start(void) {        // the ROMs loaded
+    z80_wait_loop(main_rom + 0x0d14, 8, &idle_loop[0][0]);                // NOP NOP NOP JR: 24, R 4
+    idle_loop[0][1] = idle_loop[0][0];
+    idle_loop[1][0] = (z80_wait_t){.turn = 91, .r = 8, .at = (uint64_t)1 << 63};   // the board's own
+    z80_wait_loop(snd_rom + 0x01a4, 8, &idle_loop[1][1]);                 // DEC A, JR NZ: 16, R 2, counts A
+}
+static void jk_idle_top(int cpu, uint16_t pc) {
+    z80_idle_wait(cpu, &idle_loop[cpu][pc == idle_top[cpu][0] ? 0 : 1]);
+}
+```
+
+Check the ROM holds the loop: a different ROM set gives `turn` 0, and
+nothing is taken. (`at` is the CPU's total cycles when it was last at the
+loop. `z80_wait_loop` starts it far away, so the first visit is never a
+turn after it.)
+
+`z80_idle_skip(cpu, turn, r, max)` is the bare skip under
+`z80_idle_wait`, for a board that proves the loop its own way. It takes
+the whole turns the slice has room for, at most `max`, leaving 1 to
+`turn` cycles, counts R on by `r` a turn (its 7 bits, bit 7 kept), and
+returns the turns taken. It checks only the core's work at the
+instruction's start, so the caller must know that each turn leaves the
+registers as it found it (it takes down a count itself, by the turns
+returned). From the first visit to a loop that isn't so: a `JR` sets WZ.
+
+Skipped turns make no calls: no `Z80_REFRESH`, `Z80_OPCODE` or
+`Z80_TRACE`, and no reads or writes. `Z80_IDLE` may change the cycles
+left, R and the registers a loop counts, but not PC. `z80_wait_t`, the
+`Z80_WAIT_` names and the three calls exist only with `Z80_IDLE`, and only
+there may they be called from. Without `Z80_IDLE` the core is the same
+code as before: its preprocessed output didn't change.
+
+Jungle King (two Z80s) skips three loops this way: its main CPU's
+`NOP NOP NOP JR` and its sound CPU's `DEC A` / `JR NZ` from the ROM's
+bytes, and the sound CPU's command loop by hand. Its pictures, sound,
+dumps and AY writes are byte for byte those of its earlier skip, done
+inside `Z80_TRACE`, over 3600 frames of attract and 7200 of play, and
+the same as MAME's. On the cart's M33 (armcount, its bench and play
+script, lists 300 to 1500) a list took 11.81 ms against 11.97 ms with the
+earlier skip: behind `Z80_IDLE_IF`, only the loops' first instructions
+pay for the sync.
 
 ### The API
 
@@ -308,6 +420,16 @@ cycle of each refresh through `LD I,A`, `LD R,A` with R's bit 7 set and
 its count passing 7F, the CB, DD, ED and DD CB prefixes, HALT, and an
 interrupt, in one slice, in slices of 1 to 5 cycles, and with a handler
 that ends the slice. `lib/test.sh` runs it as `z80-refresh`.
+
+With `-DZ80_TEST_IDLE` it checks `Z80_IDLE` too, with the trace on. It
+checks the loops `z80_wait_loop` knows and some it doesn't. Then it runs
+each kind of loop 700 slices of 1 to 3000 cycles, with an interrupt
+every 61 slices, an NMI, and the byte it waits on changed between
+slices. Each slice must end with the same registers, memory and cycles
+as when the loop runs turn by turn. It also checks a byte read through a
+handler, the IRQ line held with interrupts off, and CPU 1's wait states,
+none of which may skip. Last come `z80_idle_skip`'s turns, cycles left,
+`max` and R. `lib/test.sh` runs it as `z80-idle`.
 
 ## Cost on the cart
 
