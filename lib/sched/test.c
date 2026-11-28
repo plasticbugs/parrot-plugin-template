@@ -8,6 +8,8 @@
 // until the timeslice after it ends), an IRQ line set with HOLD_LINE and
 // let go at the acknowledge, a RESET line (the CPU's cycles eaten while
 // held, then its reset), the epoch moving on, and a time the board keeps.
+// Then 20 s, past the 9 s where a time left behind (a timer's start, a
+// kept time) once ran off int64's end, with the checker watching for it.
 //
 //   cc -std=c11 -O1 -g -fsanitize=address,undefined -Wall -Wextra -Wno-missing-field-initializers lib/sched/test.c -o schedtest && ./schedtest
 #include <stdio.h>
@@ -75,6 +77,13 @@ static int n50;
 static sched_time_t vbl;                // kept: the last 50 Hz tick
 
 static void set_irq_b(int state) { toy[B].irq = state; }
+static int once_n;                      // the one-shots' firings, and the last one's time in us
+static uint64_t once_us;
+static void cb_once(int param) {
+	(void)param;
+	once_n++;
+	once_us = sched_ticks(sched_now(), 1000000);
+}
 static void cb_latch(int param) {       // the latch's write, synchronized
 	latch = param;
 	latch_at = sched_now();
@@ -155,6 +164,41 @@ int main(void) {
 	CHECK(sched_ticks(sched_now(), 1000) == 2500, "now: %llu ms", (unsigned long long)sched_ticks(sched_now(), 1000));
 	CHECK(sched_ticks(vbl, 50) == 125 && n50 == 125, "the kept time: tick %llu of 50 Hz (%d ticks)",
 	      (unsigned long long)sched_ticks(vbl, 50), n50);
+
+	// On to 20 s with times left behind for good: a timer never set, a
+	// one-shot that fired at 3 s, one turned off at 3.5 s while due at 4 s,
+	// and a kept time last set at 2.5 s. Each stops at SCHED_LONG_AGO, 8 s
+	// before the epoch, instead of running off int64's end at about 9 s
+	// (UBSan stops the test there if it does).
+	static sched_time_t kept_old;
+	kept_old = sched_now();
+	sched_keep(&kept_old);
+	const int t_idle = sched_timer_alloc(cb_once);
+	const int t_once = sched_timer_alloc(cb_once);
+	const int t_off = sched_timer_alloc(cb_once);
+	sched_timer_adjust(t_once, SCHED_MSEC(500), 1, SCHED_NEVER);
+	sched_timer_adjust(t_off, SCHED_MSEC(1500), 2, SCHED_NEVER);
+	sched_run_to(3500000, 1000000);
+	CHECK(once_n == 1 && once_us == 3000000, "the one-shot: %d at %llu us", once_n, (unsigned long long)once_us);
+	sched_timer_enable(t_off, false);
+	sched_run_to(20000000, 1000000);
+	CHECK(sched_ticks(sched_base(), 1000000) == 20000000, "the base at 20 s: %llu us",
+	      (unsigned long long)sched_ticks(sched_base(), 1000000));
+	CHECK(sched_total_cycles(A) == 20000000, "A at 20 s: %llu", (unsigned long long)sched_total_cycles(A));
+	CHECK(sched_total_cycles(B) == 39920000, "B at 20 s: %llu", (unsigned long long)sched_total_cycles(B));
+	CHECK(n50 == 1000 && sched_ticks(vbl, 50) == 1000, "the 50 Hz timer at 20 s: %d ticks, the kept time tick %llu", n50,
+	      (unsigned long long)sched_ticks(vbl, 50));
+	CHECK(once_n == 1, "the one-shot turned off fired: %d", once_n);
+	CHECK(kept_old == SCHED_LONG_AGO, "a kept time left alone: %lld", (long long)kept_old);
+	CHECK(sched_timer_elapsed(t_idle) >= 8 * SCHED_SEC && sched_timer_elapsed(t_once) >= 8 * SCHED_SEC,
+	      "elapsed, left alone: %lld, %lld", (long long)sched_timer_elapsed(t_idle), (long long)sched_timer_elapsed(t_once));
+	sched_timer_adjust(t_once, SCHED_MSEC(1), 3, SCHED_NEVER);
+	sched_run_to(20002000, 1000000);
+	CHECK(once_n == 2 && once_us == 20001000, "the one-shot set again at 20 s: %d at %llu us", once_n,
+	      (unsigned long long)once_us);
+	sched_timer_enable(t_off, true);     // long overdue: it fires at once
+	sched_run_to(20003000, 1000000);
+	CHECK(once_n == 3, "the one turned off, back on: %d", once_n);
 
 	if (fails) {
 		printf("lib/sched: %d failed\n", fails);

@@ -72,7 +72,12 @@
 // a second at a time, between timeslices, and every time the scheduler
 // holds moves with it; a time the board keeps (a VBLANK's start, say) moves
 // too if the board hands it to sched_keep(). So a time is good for about 8
-// seconds past the epoch: a delay must be shorter than that (or never).
+// seconds past the epoch: a delay must be shorter than that (or never). A
+// time more than 8 seconds in the past stays at SCHED_LONG_AGO, 8 seconds
+// before the epoch, however long it's left: a timer's start once it no
+// longer fires, a kept time the board stopped updating. So the board can
+// run for hours, and sched_timer_elapsed() of a timer left alone for good
+// stops at about 8 seconds.
 #ifndef SCHED_H
 #define SCHED_H
 
@@ -82,6 +87,7 @@
 typedef int64_t sched_time_t;                       // attoseconds from the epoch
 #define SCHED_SEC 1000000000000000000LL             // ATTOSECONDS_PER_SECOND
 #define SCHED_NEVER INT64_MAX                       // attotime::never
+#define SCHED_LONG_AGO (-8 * SCHED_SEC)             // the oldest time held: older ones stop here
 #define SCHED_HZ(hz) (SCHED_SEC / (hz))             // HZ_TO_ATTOSECONDS: a period
 #define SCHED_MSEC(n) ((sched_time_t)(n) * 1000000000000000LL)
 #define SCHED_USEC(n) ((sched_time_t)(n) * 1000000000000LL)

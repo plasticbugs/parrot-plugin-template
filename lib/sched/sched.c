@@ -449,17 +449,30 @@ void sched_keep(sched_time_t *t) {
 	s_keep[s_nkeep++] = t;
 }
 
+// A time a second earlier, for the epoch's move. A time can be left
+// behind for good: a timer's start once it no longer fires (a one-shot
+// that has, one never set, one turned off), its expiry while it's off, a
+// kept time the board stopped updating, the local time of a CPU suspended
+// without eating its cycles. Taking a second off those every second would
+// run them past int64's end after about 9 s, so a time stops at
+// SCHED_LONG_AGO, 8 s before the epoch. Anything older reads as 8 s ago
+// (sched_timer_elapsed, for one), which every sum here still holds.
+static inline void s_back(sched_time_t *t) {
+	if (*t == SCHED_NEVER) return;
+	*t = *t >= SCHED_LONG_AGO + SCHED_SEC ? *t - SCHED_SEC : SCHED_LONG_AGO;
+}
+
 static void s_rebase(void) {            // a second on: every time less 1e18
 	s_epoch++;
 	s_base -= SCHED_SEC;
-	for (int d = 0; d < SCHED_CPUS; d++) s_ex[d].local -= SCHED_SEC;
+	for (int d = 0; d < SCHED_CPUS; d++) s_back(&s_ex[d].local);
 	for (int i = 0; i < SCHED_TIMERS; i++) {
 		if (!s_tm[i].used) continue;
-		if (s_tm[i].expire != SCHED_NEVER) s_tm[i].expire -= SCHED_SEC;
-		s_tm[i].start -= SCHED_SEC;
+		s_back(&s_tm[i].expire);
+		s_back(&s_tm[i].start);
 	}
-	for (int i = 0; i < s_nq; i++) if (s_q[i].expire != SCHED_NEVER) s_q[i].expire -= SCHED_SEC;
-	for (int i = 0; i < s_nkeep; i++) if (*s_keep[i] != SCHED_NEVER) *s_keep[i] -= SCHED_SEC;
+	for (int i = 0; i < s_nq; i++) s_back(&s_q[i].expire);
+	for (int i = 0; i < s_nkeep; i++) s_back(s_keep[i]);
 }
 
 // ---- the timeslice -------------------------------------------------------------------------

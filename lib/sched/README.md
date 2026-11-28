@@ -98,7 +98,12 @@ since power on. The epoch moves on a second at a time, between
 timeslices. Every time the scheduler holds moves with it, and so does any
 time the board hands to `sched_keep()`, such as a VBLANK's start. A delay
 must be under about 8 seconds, or `SCHED_NEVER`. `sched_ticks(t, hz)`
-turns a time into ticks from power on.
+turns a time into ticks from power on. A time left behind for good (the
+start of a timer that no longer fires, a kept time the board stopped
+updating) stops at `SCHED_LONG_AGO`, 8 seconds before the epoch, so a
+board runs for as long as it likes. Before, such a time ran past int64's
+end after about 9 seconds (Mappy found it). `sched_timer_elapsed()` of a
+timer left alone that long reads about 8 seconds.
 
 What's in `sched.h`:
 
@@ -157,9 +162,12 @@ It uses two toy CPUs (1 MHz and 2 MHz, one cycle an instruction), a
 writing CPU's cycle, with the other CPU caught up; the slice lengths
 before, during and after a perfect quantum; a HOLD_LINE IRQ acknowledged
 with its vector and let go; a RESET line held for 20 ms (cycles eaten,
-one reset, the CPU resumed); and 2.5 s of running across two epochs, with
-a kept time moved along. It prints `lib/sched: ok` and exits 0, or lists
-what failed and exits 1.
+one reset, the CPU resumed); 2.5 s of running across two epochs, with
+a kept time moved along; and then on to 20 s with a timer never set, a
+one-shot that fired, one turned off and a kept time left alone, each held
+at `SCHED_LONG_AGO` (the checker stops the test if one runs off int64's
+end), and the one-shot and the one turned off firing again when set. It
+prints `lib/sched: ok` and exits 0, or lists what failed and exits 1.
 
 ## Cost on the cart
 
