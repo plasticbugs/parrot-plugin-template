@@ -224,9 +224,24 @@ tools/armcount/build.sh /tmp/bench.elf test/bench.c src/game.c -- -O2
 run it once as it is, with the SDK's scaler:
 `tools/armcount/build.sh /tmp/bench.elf tools/armcount/bench.c
 sdk/firmware/revc/sdk/cvscale.c`. `build.sh` builds with the pico-sdk's flags,
-everything in SRAM; pass your plugin's own flags after `--`.
+everything in SRAM; pass your plugin's own flags after `--`. Build each
+file as the plugin's `CMakeLists.txt` does, or the count is another
+build's: an emulator's files, set there to `-O3 -fno-data-sections`, go
+after `--hot`:
+
+```sh
+tools/armcount/build.sh /tmp/bench.elf test/bench.c src/roms.c lib/arcade/arc*.c \
+    sdk/firmware/revc/sdk/swzip.c --hot src/board.c src/video.c -- -Isrc -DZ80_COMPACT=1
+~/armcount-venv/bin/python3 tools/armcount/armcount.py /tmp/bench.elf \
+    --load bench_data=$HOME/roms/game.zip --lists 1800 --from 400
+```
+
 `--load bench_data=FILE` fills a global from a file before the start,
-which is how a bench gets the user's ROMs without the card, and
+which is how a bench gets the user's ROMs without the card: make
+`bench_data` at least as big as the zip, find its end with
+`arc_zip_size()` and read the ROMs with `arc_roms_take_mem()`
+(`lib/arcade/arcroms.h`), as `tools/armcount/bench.c` shows. `--from`
+leaves out the lists before the game starts. And
 `--load 0x11000000=FILE` puts a file in the PSRAM, for a plugin that
 reads its ROM from there (`CVPSRAM_CACHED` is `0x11000000`; a bench
 can't include `cvpsram.h`, so write the address). The report gives the

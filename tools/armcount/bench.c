@@ -20,13 +20,27 @@
 //   tools/armcount/build.sh /tmp/bench.elf tools/armcount/bench.c sdk/firmware/revc/sdk/cvscale.c
 //   ARM_PY=~/armcount-venv/bin/python3
 //   $ARM_PY tools/armcount/armcount.py /tmp/bench.elf --lists 120
+//
+// An emulator's files go after --hot, so they're built as the plugin's
+// CMakeLists.txt builds them (-O3 -fno-data-sections), and a ROM set
+// after --load:
+//
+//   tools/armcount/build.sh /tmp/bench.elf test/bench.c src/roms.c lib/arcade/arc*.c \
+//       sdk/firmware/revc/sdk/swzip.c --hot src/board.c -- -Isrc
+//   $ARM_PY tools/armcount/armcount.py /tmp/bench.elf --load bench_data=$HOME/roms/game.zip
 #include <stdint.h>
 #include <string.h>
 
 #include "cvscale.h"
 
 // What armcount.py may fill from a file before the start (--load
-// bench_data=FILE): here, nothing needs it. A plugin puts its ROMs here.
+// bench_data=FILE): here, nothing needs it. A plugin puts its ROMs here:
+// make it as big as the user's zip (or bigger), and in main() read the
+// ROMs from it as the plugin reads them from the card (lib/arcade's
+// arcroms.h; build lib/arcade/arcroms.c and the SDK's swzip.c too):
+//
+//   uint32_t size = arc_zip_size(bench_data, sizeof bench_data);   // where the zip ends
+//   arc_roms_take_mem(bench_data, size, roms, n, 0, buf, sizeof buf);
 uint8_t bench_data[4];
 
 static uint8_t pens[256][224];          // the board's picture, a pen a pixel
