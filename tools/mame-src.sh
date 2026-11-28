@@ -9,15 +9,21 @@
 #   tools/mame-src.sh check            where the copy is, its version, and
 #                                      whether it is the MAME here's
 #
+# A set's name (junglek) as WORD or PATTERN stands for its driver's files
+# (src/mame/taito/taitosj*), from `mame -listsource junglek`.
+#
 # The copy is a sparse checkout of github.com/mamedev/mame at the tag of
 # the MAME here (`mame -version` 0.288 is the tag mame0288; MAME_TAG=
 # names another): only the paths asked for are on disk, as MAME's own
 # files. A pattern is git's: a file, a folder (ending in /), or a name
 # with *. For a driver, take its files and the devices it uses:
 #
-#   MAME_SRC=$HOME/mame-src tools/mame-src.sh get \
-#       'src/mame/nintendo/popeye*' 'src/mame/nintendo/nl_popeye*' \
-#       src/devices/cpu/z80/ 'src/devices/sound/ay8910*'
+#   MAME_SRC=$HOME/mame-src tools/mame-src.sh get popeye \
+#       'src/mame/nintendo/nl_popeye*' src/devices/cpu/z80/ 'src/devices/sound/ay8910*'
+#
+# Every copy has src/emu (the machine, the scheduler, devcb, the screen,
+# video/resnet) and src/lib/util's headers as well, which every driver
+# uses.
 #
 # Source only: MAME's repository has no ROMs. Nothing here needs a
 # GitHub account. The copy is read, never built.
@@ -33,6 +39,14 @@ ours() {
     [ "$top" = "$(cd "$src" && pwd -P)" ] || return 1
     case $(git -C "$src" config --get remote.origin.url) in *mame*) return 0 ;; esac
     return 1
+}
+
+# a set's driver: "taito/taitosj" for junglek, or nothing (not a set, or no mame)
+driver_of() {
+    case $1 in */* | *'*'* | *.* | -*) return 0 ;; esac
+    command -v mame >/dev/null 2>&1 || return 0
+    SDL_VIDEODRIVER=dummy mame -listsource "$1" 2>/dev/null |
+        awk -v s="$1" '$1 == s && $2 ~ /\.cpp$/ {sub(/\.cpp$/, "", $2); print $2; exit}'
 }
 
 # the tag of the MAME here: mame0288 for 0.288
@@ -78,8 +92,14 @@ get)
     [ "$have" = "$tag" ] || echo "mame-src.sh: the copy is $have, the MAME here $tag (MAME_TAG= to say which)" >&2
     # the patterns so far and the new ones, each once (README.md and
     # COPYING always: MAME's license is in them)
+    # (and src/emu and src/lib/util's headers always: every driver uses them)
     list=$src/.git/info/sparse-checkout
-    { cat "$list"; echo /README.md; echo /COPYING; for p in "$@"; do case $p in /*) echo "$p" ;; *) echo "/$p" ;; esac; done; } |
+    { cat "$list"; echo /README.md; echo /COPYING; echo /src/emu/; echo '/src/lib/util/*.h'
+      for p in "$@"; do
+          d=$(driver_of "$p")
+          if [ -n "$d" ]; then echo "mame-src.sh: $p is MAME's src/mame/$d.cpp" >&2; p="src/mame/$d*"; fi
+          case $p in /*) echo "$p" ;; *) echo "/$p" ;; esac
+      done; } |
         awk 'NF && !seen[$0]++' > "$list.new"
     git -C "$src" sparse-checkout set --no-cone --stdin < "$list.new"
     rm -f "$list.new"
@@ -89,7 +109,15 @@ get)
 find)
     ours || { echo "mame-src.sh: no copy at $src yet: tools/mame-src.sh get with a first path" >&2; exit 2; }
     # (the tree is there without the files: nothing is fetched)
-    git -C "$src" ls-tree -r --name-only HEAD | grep -i -- "${1:?usage: tools/mame-src.sh find WORD}"
+    word=${1:?usage: tools/mame-src.sh find WORD}
+    d=$(driver_of "$word")
+    if [ -n "$d" ]; then
+        echo "$word is MAME's src/mame/$d.cpp: its files are" >&2
+        git -C "$src" ls-tree -r --name-only HEAD -- "src/mame/$(dirname "$d")" | grep -- "^src/mame/$d"
+    else
+        git -C "$src" ls-tree -r --name-only HEAD | grep -i -- "$word" ||
+            { echo "mame-src.sh: no path in MAME's tree has \"$word\" in it, and it isn't a set's name" >&2; exit 1; }
+    fi
     ;;
 check)
     ours || { echo "MAME_SRC=$src: no copy yet (tools/mame-src.sh get PATTERN...)"; exit 1; }

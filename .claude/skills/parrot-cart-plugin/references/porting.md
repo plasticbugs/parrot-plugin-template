@@ -503,11 +503,16 @@ checkout of github.com/mamedev/mame at the tag of the MAME here
 
 ```sh
 export MAME_SRC=$HOME/mame-src
-tools/mame-src.sh find popeye             # which files and folder a driver is in
-tools/mame-src.sh get 'src/mame/nintendo/popeye*' 'src/mame/nintendo/nl_popeye*' \
-    src/devices/cpu/z80/ 'src/devices/sound/ay8910*'
+tools/mame-src.sh find junglek            # a set's driver: src/mame/taito/taitosj*
+tools/mame-src.sh get junglek src/devices/cpu/z80/ 'src/devices/sound/ay8910*'
 tools/mame-src.sh check                   # its version against the MAME here
 ```
+
+A set's name stands for its driver's files, which can have another name
+(`junglek` is `taito/taitosj`, as `mame -listsource junglek` says).
+`find` with any other word lists the paths that have it. Every copy also
+has `src/emu` and `src/lib/util`'s headers, which every driver uses:
+`devcb.h`, the machine, the scheduler, the screen and `video/resnet.cpp`.
 
 Take the driver's folder (`src/mame/<maker>/<driver>*`) and every device
 its `#include` lines name (`src/devices/cpu/...`, `src/devices/sound/...`,
