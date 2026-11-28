@@ -320,6 +320,7 @@ them, so don't go looking for them when the kit already shows the way.
 | samples through the DAC, lists back to back, MAME's costs for the kernel | `references/porting.md`, "Lists back to back"; `examples/samples` |
 | RAM: what takes it, the stack, packing tables, build flags | `references/porting.md`, "Memory and the build" |
 | an arcade board's CPUs (Z80, 8035, 6809, 6800), a small Z80 for a sound CPU (`z80lite`), the SP0250, MAME's scheduler, a dial, scaling to any size, a tile machine's picture encoder (`nescv`) | `lib/README.md` |
+| an arcade plugin's lists with samples, DAC, picture, loop, coin and ROMs from the card | `lib/arcade/README.md` |
 | how long the M33 takes over a list | `docs/testing.md`, "Fast enough on the cart" (`tools/armcount/`) |
 
 ## Release it and get it listed

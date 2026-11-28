@@ -307,6 +307,31 @@ if wanted release-check; then
         echo "  the kit's own: the two-sample loop"
     else echo "  FAIL: check-release.py didn't pass the kit's own parrotcart_frames()"; status=1; fi
 fi
+if wanted arcade; then
+    # lib/arcade as an arcade plugin uses it (test/arcade/main.c): three
+    # made-up ROMs (bytes by a formula, the plugin's own) from a zip and a
+    # file in the plugin's folder on the card, a picture drawn 8 pixels at a time, a tone as
+    # samples in lists back to back, the coin; then, with a ROM short, the
+    # screen that says which are missing. MAME checks the lists as usual.
+    tree=$out/arcade-tree
+    rm -rf "$tree"; mkdir -p "$tree/ARCTEST"
+    # (two in /ARCTEST.ZIP under other names, deflated; one in /ARCTEST)
+    python3 -I -c '
+import sys, zipfile
+d = sys.argv[1]
+with zipfile.ZipFile(d + "/ARCTEST.ZIP", "w", zipfile.ZIP_DEFLATED) as z:
+    z.writestr("one", bytes(((i * 7) ^ (i >> 3)) & 255 for i in range(256)))
+    z.writestr("two", bytes((i * 13 + 1) & 255 for i in range(64)))
+open(d + "/ARCTEST/c.3", "wb").write(bytes(0xA0 + i for i in range(16)))' "$tree"
+    "$kit/tools/mkcard.sh" "$tree" "$out/arcade.cdr" fat32 >/dev/null
+    PC_BACK_TO_BACK=1 PC_END=3000 PC_CARD=$out/arcade.cdr PC_SCRIPT="1000:key=* 1100:key=" \
+        run arcade "$kit/test/arcade" --src '../../lib/arcade/arc*.c' \
+        'note "ARC 3 ROMs 1 coin [0-9]+/s' 'lists back to back, .* 0 run again'
+    rm "$tree/ARCTEST/c.3"
+    "$kit/tools/mkcard.sh" "$tree" "$out/arcade-short.cdr" fat32 >/dev/null
+    PC_END=1000 PC_CARD=$out/arcade-short.cdr run arcade-missing "$kit/test/arcade" --src '../../lib/arcade/arc*.c' \
+        'note "ARC: 1 of 3 ROMs missing: c.3"'
+fi
 if wanted two-controllers; then
     PC_END=3000 PC_SCRIPT="$(cat "$kit/examples/two-controllers/test.script")" \
         run two-controllers "$kit/examples/two-controllers" 'note "C1 JE F2 K3, C2 J3 F1 K6"' 'note "C1 JF F3 KF, C2 JF F3 KF"'

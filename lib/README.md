@@ -18,6 +18,7 @@ to the plugin's sources, or include it where its README says.
 | `m6809/` | the 6809 | BSD 3-Clause (MAME) |
 | `m6800/` | the 6800, 6802 and 6808 | BSD 3-Clause (MAME) |
 | `nescv/` | a frame plugin's picture encoder: an emulator's picture as the frame kernel's lists, a band at a time | LGPL 2.1 (the NES plugin) |
+| `arcade/` | an arcade plugin's lists with samples, DAC, picture, loop, coin, and ROMs from the card | MIT |
 
 The MAME cores came from the cart's arcade plugins (Time Pilot, Star
 Trek, Donkey Kong Jr., Robotron). Each was checked by building its
@@ -29,6 +30,9 @@ and includes the core, so they run inline. Build that file with `-O3
 
 `nescv/` came from the NES plugin, and the Neo Geo Pocket Color plugin
 runs on it too. Its README says how it was checked.
+
+`arcade/` is what the cart's Donkey Kong, Time Pilot and Mappy plugins
+share around their boards. Its README shows the loop.
 
 `z80lite/` came from the Neo Geo Pocket Color plugin's sound CPU. It is
 a third the size of `z80/`, but it runs whole instructions, so it can't

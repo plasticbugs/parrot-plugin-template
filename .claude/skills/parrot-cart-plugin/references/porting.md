@@ -258,7 +258,9 @@ differ little (the console hears a sample's three writes one at a time).
 The cart's Q*bert, Pac-Man, Donkey Kong and Time Pilot plugins play their
 sound that way, about 6,000 samples a second, with their lists back to
 back (above, "Lists back to back"). `examples/samples` is the small
-version to start from. It's more work than tones, so try tones first.
+version to start from, and `lib/arcade/arcdac.h` is theirs, with the soft
+knee and the fade-in after silence. It's more work than tones, so try
+tones first.
 
 ### How loud
 
@@ -319,7 +321,12 @@ its own: the left fire and `GP_SOUTH`, the right fire and `GP_EAST`. Make
 a coin a pulse of about 6 frames from the press, however long the key is
 held, and need the key up for 3 frames before the next one. Some games
 ignore a coin switch held shut for long, and a key that bounces should
-still give one coin.
+still give one coin. `lib/arcade/arcrun.h`'s `arc_coin()` does this.
+
+`lib/arcade` (its README) is what the cart's Donkey Kong, Time Pilot and
+Mappy plugins share around their boards: the lists with samples, the
+DAC, the picture 8 pixels at a time, the loop that runs the board a list
+at a time, the coin and the ROMs. Start from it.
 
 Read the pad yourself, as below, and not through `cvin_update()`. That
 one presses * and # with the pad's top and left buttons, which in an
@@ -407,9 +414,12 @@ as the zip MAME uses (`/DKONG/dkong.zip`) or as its loose files. The SDK
 reads the zip: `swzip.h` lists its entries and inflates them (add
 `${PARROTCART_SDK}/sdk/swzip.c` to the sources). Find each file by its
 CRC from MAME's driver, not by its name, since sets name them
-differently, and say on the screen which one is missing or wrong. Decode
-the PROMs (palette, colour lookup) when the plugin starts. Never commit a
-ROM; tests read the user's set from a folder they name.
+differently, and say on the screen which one is missing or wrong.
+`lib/arcade/arcroms.h` does that: list the ROMs by MAME's name, size and
+CRC, and `arc_roms_load()` finds them, loose or zipped, and says which
+are missing. Decode the PROMs (palette, colour lookup) when the plugin
+starts. Never commit a ROM; tests read the user's set from a folder they
+name.
 
 ### High scores and settings
 
@@ -439,7 +449,7 @@ either way. Robotron keeps MAME's `nvram` file as `/ROBOTRON/NVRAM`.
   picture the next one only if the console has had all of the last one.
   Otherwise skip that frame's picture and let the game run on. It shows
   about 36 a second that way, and the sound, which is in every list,
-  never waits for the picture.
+  never waits for the picture. `lib/arcade/arcrun.h` does this.
 - **Vector games.** Draw each vector as a line one pixel wide into a
   bitmap the size of the TV. On two colours per 8 pixels, the colour
   drawn last wins. Give way where it matters, as Star Trek's stars' grey
