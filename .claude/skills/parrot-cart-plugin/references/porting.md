@@ -787,8 +787,14 @@ for the board, its sound and the picture. The simulator can't say: it
 runs far faster than the M33. `tools/armcount/` can: put a list's work in
 a copy of its `bench.c`, build it with `build.sh` and the plugin's flags,
 and `armcount.py` runs it in Unicorn and charges the M33's book times per
-instruction (`docs/testing.md`, "Fast enough on the cart"). Time Pilot averages 12.8 ms a list this way, worst
-15.5, and Donkey Kong about 14. Keep one CPU core for both
+instruction (`docs/testing.md`, "Fast enough on the cart"). armcount
+keeps the cart's microsecond timer and cycle counter too, so a plugin
+that stops its picture at a time budget benches the same way: read the
+clock through a function of the plugin's own, `time_us_32()` on the
+cart and `bench_us()` (`tools/armcount/benchclock.h`) in the bench.
+`tools/armcount/host.sh` builds the same bench for the Mac or Linux.
+Time Pilot averages 12.8 ms a list this way, worst 15.5, and Donkey
+Kong about 14. Keep one CPU core for both
 of a board's Z80s (`lib/z80` and `lib/z80lite` do), so it fits in RAM once. If a busy picture can't keep
 up, send part of it now and the rest next list (Donkey Kong caps a
 picture at 96 changed tiles) rather than slow the game. Count late lists
@@ -819,7 +825,27 @@ The picture is usually the biggest cost, more than the CPUs:
 
 An arcade plugin runs out of RAM before it runs out of time. All of it,
 code included, runs from the 507 KB of SRAM, and `.bss` must end below
-`0x2007EC00` (the build says so when it doesn't).
+`0x2007EC00`. Each link prints how much is left:
+
+```
+jungle_king: RAM to 0x2007ea60: code 220,148, constants 22,072, data 340, .bss 276,184; 416 bytes free below 0x2007EC00
+```
+
+When it doesn't fit, the build says by how much and lists the biggest
+variables and functions. For the rest, read the map file the build
+writes beside the ELF (`build/NAME.elf.map`). Skip the "Discarded input
+sections" at the top. After "Linker script and memory map", each line
+under `.text`, `.rodata`, `.data` and `.bss` is one input section, with
+its address, its size and the object file it came from.
+`arm-none-eabi-nm -S --size-sort build/NAME.elf | tail -20` gives the
+biggest symbols.
+
+In a plugin that runs from RAM, `.time_critical` is part of `.text`, so
+moving code there costs nothing and saves nothing. It matters only with
+`XIP`, where everything outside it stays in flash. Put there only what
+runs while the console waits: the board's CPU core, and the picture's
+and sound's hot loops. Popeye marks its board, picture and sound that
+way (`PP_HOT`, `PPCV_HOT`, `PPSND_HOT`).
 
 | What | Size |
 |---|---|
@@ -879,6 +905,21 @@ the chips, before the board's own tables. What got it under:
   pixel (`lib/scalen/scfit.h`'s `scfit_sprite_half2()` does it for
   sprites drawn at half size), or decode each one as it's drawn.
 - **`-DZ80_COMPACT`**, for 15 KB at 2% of the speed (above).
+
+Jungle King's 0.1.0 was 856 bytes over, and these got it 416 bytes
+under:
+
+- It works the DAC's volume out when the port changes, instead of
+  keeping a 1 KB table.
+- It keeps the lines' change marks in the card's file system RAM, which
+  the game doesn't use while it runs.
+
+Its first build fitted by having no canvas (its messages are spans),
+using the board's state as the ROM loader's scratch before `jk_init()`,
+sharing the file system's RAM with the game's buffers, building the Z80
+core with `Z80_COMPACT=1`, and having the collision pass read the live
+tile maps instead of a copy. A board with single-output AYs can also
+take 15 KB off with `AY8910_SMALL_3D` (above).
 
 ## Testing on the Mac first
 
