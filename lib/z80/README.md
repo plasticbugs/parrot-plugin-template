@@ -43,8 +43,9 @@ What changed on the way here:
   argument.
 
 Left out: the NSC800, R800, Z80N and T6A84 variants, the WAIT line, the
-refresh and no-MREQ callbacks, and the daisy chain. A board can build a
-daisy chain from `Z80_IRQ_VECTOR` and `Z80_RETI`.
+no-MREQ callback, and the daisy chain. A board can build a daisy chain
+from `Z80_IRQ_VECTOR` and `Z80_RETI`. The refresh callback is there when
+the board asks for it (`Z80_REFRESH`, below).
 
 ## Using it
 
@@ -97,6 +98,8 @@ Handlers. These are called with the cycle count synced, so they may call
 | `Z80_RETI(cpu)` | none | RETI (`daisy_call_reti_device`) |
 | `Z80_BUSACK(cpu, state)` | none | `busack_cb` |
 | `Z80_TRACE(cpu)` | none | before each instruction (`debugger_instruction_hook`); `z80_regs` and `z80_total` read as MAME's trace shows them |
+| `Z80_REFRESH(cpu, a)` | none | each opcode fetch's refresh cycle (`refresh_cb`), with the refresh address ("The refresh callback") |
+| `Z80_REFRESH_IF(cpu, a)` | 1 | not synced: whether `Z80_REFRESH` has anything to do this time |
 
 Inline, with no sync. These must not call the cycle functions:
 
@@ -114,6 +117,64 @@ Inline, with no sync. These must not call the cycle functions:
 
 The waits work like MAME's taps that call `adjust_icount(-n)`: they are
 taken after the access. A wait that is 0 at compile time costs nothing.
+
+### The refresh callback
+
+Some boards take a signal from the Z80's refresh cycle. Popeye's takes
+the NMI's and the watchdog's enables from the address bus while the
+refresh puts I there. MAME's driver does it in `refresh_cb`, and
+`Z80_REFRESH(cpu, a)` is the same callback:
+
+```c
+// MAME's tnx1_state::refresh_w and tpp2_state::refresh_w
+static uint8_t last_i;
+static void board_refresh(uint16_t a) {
+    last_i = (uint8_t)(a >> 8);
+    const bool nmi = a >> 8 & 1;
+    if (nmi != nmi_enabled) {
+        nmi_enabled = nmi;
+        if (!nmi) z80_set_nmi(0, 0);
+    }
+    watchdog_enabled = a >> 9 & 1;
+}
+#define Z80_REFRESH_IF(cpu, a) ((uint8_t)((a) >> 8) != last_i)   // only I matters here
+#define Z80_REFRESH(cpu, a) board_refresh(a)
+#include "z80/z80.c"
+```
+
+It is called where MAME calls it, in z80.lst's opcode fetch:
+
+- In every opcode fetch: each instruction's first byte, each prefix
+  (CB, DD, ED, FD and the byte after it), and each of HALT's fetches,
+  every 4 cycles while halted. DD CB's offset and operation bytes aren't
+  opcode fetches, so DD CB d op makes two calls, as R counts two.
+- Not in the interrupt or NMI acknowledge. R counts there with no call.
+- `Z80_M1_CYCLES - 2` cycles into the fetch, after its M1 wait. The
+  handler is synced, so `z80_total` and `z80_done` give that cycle,
+  and `sched_now()` the machine time MAME's callback sees.
+- `a` is `I << 8 | (R2 & 0x80) | (R & 0x7f)`: I, bit 7 of R as `LD R,A`
+  last set it, and R's count before this fetch counts itself (MAME's
+  comment says the real chip puts out the counted value, but MAME puts
+  out this one, and this matches MAME). MAME's data argument is always
+  0, so it isn't passed.
+
+The handler may do what any synced handler does: set a line, read the
+registers, `z80_abort` (the slice ends after the fetch's last 2 cycles,
+and the next carries on from there) or `z80_adjust_icount`. The opcode
+has been read by then, so it can't change it.
+
+It runs at every fetch, the core's busiest path. `Z80_REFRESH_IF`, when
+the board defines it, is asked first, inline and without the sync, and
+only a yes calls `Z80_REFRESH`. A board that cares only about some of
+the address (Popeye: I) can skip the rest with a compare. On the cart's
+M33 (armcount, Popeye's bench, lists 300 to 600), Popeye with its own
+stand-in (`Z80_OPCODE` watching I) took 8.82 ms a list, with the
+callback at every fetch 9.45 ms, and with the callback behind
+`Z80_REFRESH_IF` 8.88 ms.
+
+Without `Z80_REFRESH` the core is the same code as before, byte for
+byte: Arm GCC 9.2.1's output at -O2 and -O3, at each `Z80_COMPACT` level,
+with and without `Z80_OPCODES` and handlers, didn't change.
 
 ### The API
 
@@ -242,6 +303,12 @@ resetting the other mid-run, and a CPU run in slices of 1 to 5 cycles
 giving the same trace as one long slice. It prints `lib/z80: ok` and
 exits 0, or lists what failed and exits 1.
 
+With `-DZ80_TEST_REFRESH` it checks `Z80_REFRESH` too: the address and
+cycle of each refresh through `LD I,A`, `LD R,A` with R's bit 7 set and
+its count passing 7F, the CB, DD, ED and DD CB prefixes, HALT, and an
+interrupt, in one slice, in slices of 1 to 5 cycles, and with a handler
+that ends the slice. `lib/test.sh` runs it as `z80-refresh`.
+
 ## Cost on the cart
 
 Measured with Time Pilot's and Star Trek's `armcount.sh`: the plugin built
@@ -314,6 +381,16 @@ Star Trek works the same way: `src/stz80.c` becomes the glue above, and
 | Star Trek | `compare.sh attract` | 4000 frames: RAM, vector RAM, all three CPUs' registers and RAM | all identical |
 | Star Trek | `compare.sh game` | 8000 frames of play | all identical |
 | Star Trek | `trace.sh main 4` | 898,999 instructions from cycle 0 | all the same |
+
+`Z80_REFRESH` was checked on the Popeye plugin, in a scratch copy with
+its `Z80_OPCODE` stand-in (which watched I at each fetch) replaced by the
+callback above:
+
+| Test | Compared | Result |
+|---|---|---|
+| Popeye on `Z80_REFRESH` against MAME 0.288, attract | 3600 frames: RAM, video and colour RAM, the CPU's registers, every AY, background and protection write with its machine time | all identical |
+| the same, played | 7200 frames of a game | all identical |
+| `Z80_REFRESH`, alone and behind `Z80_REFRESH_IF`, against the plugin's stand-in | the same runs: dumps, pictures and write logs | the same bytes |
 
 The Donkey Kong Jr. plugin has its own core, which runs whole
 instructions and has stall and after-instruction hooks. Its board timing

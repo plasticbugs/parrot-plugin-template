@@ -9,6 +9,10 @@
 // stopping inside instructions and swapped with the other, runs exactly as
 // in one long slice.
 //
+// Built with -DZ80_TEST_REFRESH, it checks Z80_REFRESH too (MAME's
+// refresh_cb): the address and cycle of each opcode fetch's refresh,
+// through prefixes, LD I,A and LD R,A, R's bit 7, HALT and an interrupt.
+//
 //   cc -std=c11 -O1 -g -fsanitize=address,undefined -Wall -Wextra -Wno-missing-field-initializers lib/z80/test.c -o z80test && ./z80test
 #include <stdio.h>
 #include <stdlib.h>
@@ -76,6 +80,20 @@ static int irq_vector(int cpu) {
 #define Z80_WR_WAIT(cpu, a) ((cpu) == 1 && (a) >= 0x8000 ? 2 : 0)
 #define Z80_OPCODE(cpu, a, op) (fetches[cpu]++)
 #define Z80_WR_PAGED(cpu, a) ((cpu) != 0 || (a) != 0x8000)
+#ifdef Z80_TEST_REFRESH
+// each refresh: its address and the CPU's total cycles at it (synced)
+typedef struct { uint16_t a; uint64_t at; } refresh_t;
+static refresh_t refs[2][64];
+static int nrefs[2];
+static int abort_at_refresh = -1;       // this refresh address ends the timeslice
+static void on_refresh(int cpu, uint16_t a) {
+	if (nrefs[cpu] < 64) refs[cpu][nrefs[cpu]++] = (refresh_t){a, z80_total(cpu)};
+	if (a == abort_at_refresh) z80_abort(cpu);
+}
+#define Z80_REFRESH(cpu, a) on_refresh(cpu, a)
+static int refresh_only_i = -1;         // Z80_REFRESH_IF passes only this I
+#define Z80_REFRESH_IF(cpu, a) (refresh_only_i < 0 || (a) >> 8 == refresh_only_i)
+#endif
 #include "z80.c"
 
 // ---- the programs --------------------------------------------------------------------------
@@ -143,6 +161,120 @@ static void check_steps(int cpu, const step_t *want, int n, const char *what) {
 		      "%s: instruction %d at %04X, %llu cycles; want %04X, %llu", what, i, steps[cpu][i].pc,
 		      (unsigned long long)steps[cpu][i].total, want[i].pc, (unsigned long long)want[i].total);
 }
+
+#ifdef Z80_TEST_REFRESH
+// MAME's refresh_cb (z80.lst's rop): in each opcode fetch, M1 - 2 cycles
+// in (after the M1's wait), the address (I << 8) | (R2 & 0x80) | (R & 0x7f)
+// with R not yet counted for this fetch. Prefixes are fetches; DD CB's
+// offset and operation bytes aren't. HALT fetches again every 4 cycles.
+// The interrupt acknowledge counts R but calls nothing.
+static const uint8_t prog_r[] = {
+	0x31, 0x00, 0xf0,       // 0000 LD SP,F000h     10
+	0x3e, 0x81,             // 0003 LD A,81h         7
+	0xed, 0x47,             // 0005 LD I,A           9
+	0x3e, 0xfe,             // 0007 LD A,FEh         7
+	0xed, 0x4f,             // 0009 LD R,A           9   R = FE, its bit 7 kept apart
+	0x00,                   // 000B NOP              4
+	0x00,                   // 000C NOP              4   R counts past 7F: bit 7 stays 1
+	0xdd, 0x21, 0x34, 0x12, // 000D LD IX,1234h     14
+	0xdd, 0xcb, 0x05, 0x06, // 0011 RLC (IX+5)      23
+	0xcb, 0x00,             // 0015 RLC B            8
+	0xed, 0x56,             // 0017 IM 1             8
+	0xfb,                   // 0019 EI               4
+	0x76,                   // 001A HALT             4, then a fetch every 4
+};
+static const refresh_t want_r[] = {
+	{0x0000, 2}, {0x0001, 12}, {0x0002, 19}, {0x0003, 23},  // LD SP; LD A; LD I,A's ED and 47 (I still 00)
+	{0x8104, 28}, {0x8105, 35}, {0x8106, 39},                // LD A; LD R,A's ED and 47
+	{0x81fe, 44}, {0x81ff, 48},                               // the NOPs: R = FE, FF
+	{0x8180, 52}, {0x8181, 56},                               // DD 21: R's count is 00, its bit 7 still 1
+	{0x8182, 66}, {0x8183, 70},                               // DD CB: two fetches, the d and op bytes none
+	{0x8184, 89}, {0x8185, 93},                               // CB 00
+	{0x8186, 97}, {0x8187, 101},                              // ED 56
+	{0x8188, 105}, {0x8189, 109},                             // EI; HALT
+	{0x818a, 113}, {0x818b, 117},                             // halted: a fetch every 4 cycles
+	{0x818d, 134},                                            // the interrupt at 119 counts R (0C) with no
+	                                                          // refresh; IM 1's 13 cycles; INC A at 0038
+};
+#define WANT_R ((int)(sizeof want_r / sizeof want_r[0]))
+
+static void setup_refresh(void) {
+	setup();
+	memset(mem[0], 0, 0x100);
+	memcpy(mem[0], prog_r, sizeof prog_r);
+	memcpy(mem[0] + 0x38, isr0, sizeof isr0);
+	memset(nrefs, 0, sizeof nrefs);
+}
+
+// from want_r[from]
+static void check_refresh_from(const char *what, int from) {
+	const int n = WANT_R - from;
+	CHECK(nrefs[0] == n, "%s: %d refreshes, want %d", what, nrefs[0], n);
+	for (int i = 0; i < n && i < nrefs[0]; i++) {
+		const refresh_t *w = &want_r[from + i];
+		CHECK(refs[0][i].a == w->a && refs[0][i].at == w->at, "%s: refresh %d at %04X, %llu cycles; want %04X, %llu", what, i,
+		      refs[0][i].a, (unsigned long long)refs[0][i].at, w->a, (unsigned long long)w->at);
+	}
+}
+static void check_refresh(const char *what) { check_refresh_from(what, 0); }
+
+static void test_refresh(void) {
+	int ran;
+	// into the second halted fetch (115-119), then the interrupt, taken as
+	// that fetch ends
+	setup_refresh();
+	z80_run(0, 117);
+	z80_set_irq(0, 1);
+	z80_run(0, 135 - 117);
+	check_refresh("refresh");
+	z80_regs_t r;
+	z80_regs(0, &r);
+	CHECK(r.i == 0x81, "I %02X, want 81", r.i);
+
+	// the same in slices of 1 to 5 cycles, stopping inside fetches: each
+	// refresh once, at its cycle
+	setup_refresh();
+	int k = 0;
+	while (z80_total(0) <= 115) z80_run(0, 1 + k++ % 5);
+	CHECK(z80_total(0) <= 119, "slices: %llu cycles, past the halted fetch", (unsigned long long)z80_total(0));
+	z80_set_irq(0, 1);
+	while (z80_total(0) < 135) {
+		int n = 1 + k++ % 5;
+		if (z80_total(0) + (uint64_t)n > 135) n = (int)(135 - z80_total(0));
+		z80_run(0, n);
+	}
+	check_refresh("refresh, slices of 1-5");
+
+	// a refresh handler that ends the timeslice: the slice ends with the
+	// fetch's last 2 cycles, and the next one carries on from there
+	setup_refresh();
+	abort_at_refresh = 0x8180;          // DD at 50, its refresh at 52
+	ran = z80_run(0, 1000);
+	abort_at_refresh = -1;
+	CHECK(ran == 54, "a refresh's abort: ran %d, want 54", ran);
+	z80_run(0, 117 - 54);
+	z80_set_irq(0, 1);
+	z80_run(0, 135 - 117);
+	check_refresh("refresh, ended by its handler");
+
+	// Z80_REFRESH_IF: only the refreshes it passes reach the handler (here
+	// those with I = 81: all but the first 4), at the same cycles
+	setup_refresh();
+	refresh_only_i = 0x81;
+	z80_run(0, 117);
+	z80_set_irq(0, 1);
+	z80_run(0, 135 - 117);
+	refresh_only_i = -1;
+	check_refresh_from("refresh, Z80_REFRESH_IF", 4);
+
+	// CPU 1's M1 wait comes before the refresh: LD HL's fetch at 0, refresh at 1 + 2
+	setup();
+	memset(nrefs, 0, sizeof nrefs);
+	z80_run(1, 11);
+	CHECK(nrefs[1] == 1 && refs[1][0].a == 0x0000 && refs[1][0].at == 3, "CPU 1's refresh: %d, at %llu", nrefs[1],
+	      nrefs[1] ? (unsigned long long)refs[1][0].at : 0ull);
+}
+#endif
 
 int main(void) {
 	// CPU 0: the handlers, an interrupt and an NMI
@@ -219,6 +351,9 @@ int main(void) {
 	      (unsigned long long)total_long);
 	CHECK(fetches[1] == fetches_long, "CPU 1 in slices: %d opcode fetches, want %d", fetches[1], fetches_long);
 
+#ifdef Z80_TEST_REFRESH
+	test_refresh();
+#endif
 	if (fails) {
 		printf("lib/z80: %d failed\n", fails);
 		return 1;

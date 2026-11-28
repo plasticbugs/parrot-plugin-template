@@ -24,6 +24,8 @@ the plain Z80 (no prefixed variants: r800:, z80n:, nsc800:, t6a84:):
     BUSACK (BUSACK_CB)
   - every opcode fetch (M1), the fast one at the instruction boundary
     too, is RD_OP, so a board's M1 wait states and opcode hooks see each
+  - the refresh callback (refresh_cb) is REFRESH_CB, z80.c's Z80_REFRESH
+    when the board defines it; the no-MREQ one is NOCB, which does nothing
 
 The output is #included by z80.c inside its execute function.
 
@@ -120,7 +122,7 @@ SUBS = [
     (r'\bm_icount\b', 'ic'),
     (r'TDAT8 = m_io\.read_interruptible\((.*)\);', r'TDAT8 = IO_IN(\1);'),
     (r'm_io\.write_interruptible\((.*), TDAT8\);', r'IO_OUT(\1, TDAT8);'),
-    (r'\bm_(refresh|nomreq)_cb\(', 'NOCB('),
+    (r'\bm_refresh_cb\(', 'REFRESH_CB('), (r'\bm_nomreq_cb\(', 'NOCB('),
     (r'\bm_(\w+)', r'Z.\1'),
     (r'\bu8\(', '(u8)('), (r'\bu16\(', '(u16)('),
     (r'\bdata_read\(', 'RD('), (r'\bstack_read\(', 'RD('),
@@ -208,7 +210,11 @@ def main():
             # (Z.ref is left: every stop sets its own, and nothing else reads it)
             out += ['\tif (__builtin_expect(ic > Z80_M1 && !Z.service_attention, 1)) {',
                     '\t\tu16 pc_ = PC;', '\t\tPRVPC = pc_;', '\t\tZ80_HOOK();', '\t\tTDAT8 = RD_OP_AT(pc_);', '\t\tic -= Z80_M1-2;',
-                    '\t\tif (__builtin_expect(ic <= 2, 0)) goto F_fetch;', '\t\tic -= 2;',
+                    '\t\tif (__builtin_expect(ic <= 2, 0)) goto F_fetch;',
+                    # (the refresh, as the plain fetch has it, when the board
+                    # has one; a refresh that took the cycles goes on as below)
+                    '#ifdef Z80_REFRESH', '\t\tREFRESH_FAST((I << 8) | (R2 & 0x80) | (R & 0x7f), F_refreshed);', '#endif',
+                    '\t\tic -= 2;',
                     '\t\tPC = (u16)(pc_ + 1);', '\t\tR++;', '\t\tQ = QT;', '\t\tQT = YXF;',
                     '\t\tgoto T_00;', '\t}']
             out.append('/* ffff: the instruction boundary: cycles, interrupts, HALT, the opcode fetch */')
@@ -219,6 +225,9 @@ def main():
             fetch = [i for i in range(start, len(out)) if out[i].strip() == 'TDAT8 = RD_OP();'][-1]
             assert out[fetch + 1].strip() == 'ic -= Z80_M1-2;' and out[fetch + 2].strip().startswith('if (ic <= 0)'), out[fetch:fetch + 3]
             out.insert(fetch + 2, 'F_fetch:;')
+            # F_refreshed: after its refresh (the fast path's, when it took the cycles)
+            ref = [i for i in range(fetch, len(out)) if out[i].strip().startswith('REFRESH_CB(')][0]
+            out[ref + 1:ref + 1] = ['#ifdef Z80_REFRESH', 'F_refreshed:;', '#endif']
             resume += ['%s%02x' % (key, s) for s in range(1, n + 1)]
             out.append('\tcontinue;')
             continue

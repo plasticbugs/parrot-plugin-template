@@ -1527,6 +1527,9 @@ for (;;) {
 		TDAT8 = RD_OP_AT(pc_);
 		ic -= Z80_M1-2;
 		if (__builtin_expect(ic <= 2, 0)) goto F_fetch;
+#ifdef Z80_REFRESH
+		REFRESH_FAST((I << 8) | (R2 & 0x80) | (R & 0x7f), F_refreshed);
+#endif
 		ic -= 2;
 		PC = (u16)(pc_ + 1);
 		R++;
@@ -1709,7 +1712,7 @@ S_ffff20:;
 S_ffff22:;
 		// TODO based on ULA contention analyzes refresh must send already incremented R.
 		if (refresh_en)
-			NOCB((I << 8) | (R2 & 0x80) | (R & 0x7f), 0x00, 0xff);
+			REFRESH_CB((I << 8) | (R2 & 0x80) | (R & 0x7f), 0x00, 0xff);
 		ic -= 2;
 		if (ic <= 0) { Z.ref = 22; goto suspend; }
 S_ffff23:;
@@ -1730,7 +1733,10 @@ F_fetch:;
 S_ffff25:;
 		// TODO based on ULA contention analyzes refresh must send already incremented R.
 		if (refresh_en)
-			NOCB((I << 8) | (R2 & 0x80) | (R & 0x7f), 0x00, 0xff);
+			REFRESH_CB((I << 8) | (R2 & 0x80) | (R & 0x7f), 0x00, 0xff);
+#ifdef Z80_REFRESH
+F_refreshed:;
+#endif
 		ic -= 2;
 		if (ic <= 0) { Z.ref = 24; goto suspend; }
 S_ffff26:;
@@ -3347,7 +3353,7 @@ S_00ca08:;
 S_00cb02:;
 		// TODO based on ULA contention analyzes refresh must send already incremented R.
 		if (refresh_en)
-			NOCB((I << 8) | (R2 & 0x80) | (R & 0x7f), 0x00, 0xff);
+			REFRESH_CB((I << 8) | (R2 & 0x80) | (R & 0x7f), 0x00, 0xff);
 		ic -= 2;
 		if (ic <= 0) { Z.ref = 198; goto suspend; }
 S_00cb03:;
@@ -3741,7 +3747,7 @@ S_00dc0d:;
 S_00dd02:;
 		// TODO based on ULA contention analyzes refresh must send already incremented R.
 		if (refresh_en)
-			NOCB((I << 8) | (R2 & 0x80) | (R & 0x7f), 0x00, 0xff);
+			REFRESH_CB((I << 8) | (R2 & 0x80) | (R & 0x7f), 0x00, 0xff);
 		ic -= 2;
 		if (ic <= 0) { Z.ref = 256; goto suspend; }
 S_00dd03:;
@@ -4074,7 +4080,7 @@ S_00ec0d:;
 S_00ed02:;
 		// TODO based on ULA contention analyzes refresh must send already incremented R.
 		if (refresh_en)
-			NOCB((I << 8) | (R2 & 0x80) | (R & 0x7f), 0x00, 0xff);
+			REFRESH_CB((I << 8) | (R2 & 0x80) | (R & 0x7f), 0x00, 0xff);
 		ic -= 2;
 		if (ic <= 0) { Z.ref = 305; goto suspend; }
 S_00ed03:;
@@ -4382,7 +4388,7 @@ S_00fc0d:;
 S_00fd02:;
 		// TODO based on ULA contention analyzes refresh must send already incremented R.
 		if (refresh_en)
-			NOCB((I << 8) | (R2 & 0x80) | (R & 0x7f), 0x00, 0xff);
+			REFRESH_CB((I << 8) | (R2 & 0x80) | (R & 0x7f), 0x00, 0xff);
 		ic -= 2;
 		if (ic <= 0) { Z.ref = 349; goto suspend; }
 S_00fd03:;

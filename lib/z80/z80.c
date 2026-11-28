@@ -5,9 +5,9 @@
 // in C: its registers, the helpers z80.lst calls, device_start,
 // device_reset, execute_set_input and execute_run. The instructions are
 // z80_ops.h, made from z80.lst by z80gen.py. Left out: the variants
-// (NSC800, R800, Z80N, T6A84), the WAIT line, the refresh and no-MREQ
-// callbacks, and the daisy chain (a board can make one with Z80_IRQ_VECTOR
-// and Z80_RETI). From the Time Pilot and Star Trek plugins (Parrot Cart's
+// (NSC800, R800, Z80N, T6A84), the WAIT line, the no-MREQ callback, and
+// the daisy chain (a board can make one with Z80_IRQ_VECTOR and Z80_RETI).
+// The refresh callback is Z80_REFRESH, when the board defines it. From the Time Pilot and Star Trek plugins (Parrot Cart's
 // timeplt and startrek), which had it from Donkey Kong's.
 //
 // A template: the board's .c file defines Z80_CPUS and its connections and
@@ -48,7 +48,10 @@
 // Z80_RETI(cpu) (RETI's daisy_call_reti_device), Z80_BUSACK(cpu, state)
 // (busack_cb), Z80_TRACE(cpu) (before each instruction:
 // debugger_instruction_hook; z80_regs and z80_total are as MAME's trace
-// shows them). Z80_HALT(cpu, state) (halt_cb) isn't synced.
+// shows them), Z80_REFRESH(cpu, a) (refresh_cb: each opcode fetch's
+// refresh, a = I << 8 | R, README.md; Z80_REFRESH_IF(cpu, a), not synced,
+// may say first whether it has anything to do). Z80_HALT(cpu, state)
+// (halt_cb) isn't synced.
 //
 // inline, not synced
 #ifndef Z80_M1_CYCLES
@@ -245,8 +248,24 @@ static inline void z_select(int cpu) { (void)cpu; }
 #define Z80_MREQ (Z80_MREQ_CYCLES)
 #define Z80_IORQ (Z80_IORQ_CYCLES)
 
-// no refresh or no-MREQ callback, so nothing is called
+// MAME's refresh_cb, in each opcode fetch (M1) after its first M1 - 2
+// cycles, with the refresh address: I, then R's bit 7 as last loaded and
+// its count (before the fetch counts itself). Not in the interrupt
+// acknowledge, where R counts on with no callback, as in MAME. No no-MREQ
+// callback: nothing is called.
+#ifdef Z80_REFRESH
+#ifndef Z80_REFRESH_IF
+#define Z80_REFRESH_IF(cpu, a) 1            // the board's test, not synced: is there anything to do?
+#endif
+#define refresh_en 1
+#define REFRESH_CB(a, d, mask) do { const u16 ra_ = (u16)(a); if (Z80_REFRESH_IF(zc, ra_)) Z80_SYNCED(Z80_REFRESH(zc, ra_)); } while (0)
+// the fast fetch's: the same, then to `took` if the handler took the cycles left
+#define REFRESH_FAST(a, took) do { const u16 ra_ = (u16)(a); \
+	if (Z80_REFRESH_IF(zc, ra_)) { Z80_SYNCED(Z80_REFRESH(zc, ra_)); if (__builtin_expect(ic <= 2, 0)) goto took; } } while (0)
+#else
 #define refresh_en 0
+#define REFRESH_CB(...) ((void)0)
+#endif
 #define nomreq_en 0
 #define NOCB(...) ((void)0)
 
@@ -841,6 +860,8 @@ void z80_set_regs(int cpu, const z80_regs_t *r) {
 #undef Z80_MREQ
 #undef Z80_IORQ
 #undef refresh_en
+#undef REFRESH_CB
+#undef REFRESH_FAST
 #undef nomreq_en
 #undef NOCB
 #undef z80i_swap
