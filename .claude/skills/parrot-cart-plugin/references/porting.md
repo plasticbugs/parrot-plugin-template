@@ -465,20 +465,28 @@ one copy of the code (one Z80 core for both of Time Pilot's Z80s fits in
 RAM once). The board's `.c` file sets each CPU's memory map and ports as
 macros and includes the core, so its reads and writes are inlined.
 
+For a 6809 board, `lib/m6809`'s `M6809_RESET_IN_RUN` gives MAME's reset
+timing, `M6809_WRITE_CYCLES` with `m6809_write_cycles()` gives each
+write's time, and `M6809_IDLE` with `m6809_idle_skip()` skips a wait
+loop's turns without changing any frame (`lib/m6809/README.md`).
 
 - **Trace**: MAME's debugger, headless (`-debug -debugger none` with a
   `-debugscript` that turns on `trace` for each CPU), logs every
   instruction with its registers. Write the same lines from the model and
   compare them from the second frame on, for a couple of seconds of the
   attract mode. The first different line is the bug.
-- **Compare**: a Lua script (`-autoboot_script`) applies a script of
-  inputs at each VBLANK and dumps the board's state: video, colour, work
-  and sprite RAM, each CPU's registers, the sound CPU's RAM. The model
-  dumps the same, and they must match at every frame: a minute of
-  attract mode, then a played game, where the model's own bot plays,
-  its inputs go into the script, and MAME plays the same script. MAME runs
-  an autoboot script again on a soft reset, so guard its setup with a
-  global (`if not _G.done then _G.done = true ... end`).
+- **Compare**: `tools/mame-compare` (its README). A description file
+  names the CPUs' registers, the memory ranges and shares to dump at
+  each VBLANK, the inputs a script can press, and the addresses whose
+  writes to log (a sound chip's registers). `mame-dump.sh` runs MAME
+  headless with its `dump.lua`, the model writes the same records with
+  `mame_compare.h`, and `compare.py` gives each part's matching frames
+  and first difference. Run a minute of attract mode, then a played
+  game: the model's own bot plays, its inputs go into the script, and
+  MAME plays the same script. `compare.py --taps` checks that the
+  model's writes land at MAME's machine time, and `tapcheck.py` checks a
+  write log against its dump. `dump.lua` handles MAME's quirks below: a
+  soft reset runs it again, and `-debug` adds a `frame_done` at time 0.
 - **Pictures**: every 60th frame, MAME's `screen:pixels()` beside the
   model's picture before scaling, and the console's picture from
   `tools/mame-replay.sh`.
@@ -516,8 +524,10 @@ MAME's own tools have pitfalls:
 | The debugger's `tracelog` traces only the CPU the debugger shows, and starting the debugger shows the main CPU | trace the other CPUs from the second frame on, or start a run per CPU |
 | `tracelog` prints nothing before the first frame | compare from frame 2 |
 | The MCS-48's Lua state has no PSW | read it from the debugger's trace, or leave it out of the dump |
-| Lua's `frame_done` runs before the inputs are updated | key the input script to machine time, not to frame callbacks |
-| Lua has no `read_range` | read memory a byte at a time with `read_u8` |
+| An input set in frame n's `frame_done` is first read in frame n+1 | apply frame n's events after the model runs frame n (`mame_compare.h`); `frames_by_time` numbers frames by machine time when the script starts late |
+| With `-debug`, `frame_done` runs once more, at time 0, before the first frame | don't count it (`dump.lua` doesn't) |
+| An `-autoboot_script` runs again on a soft reset | guard its setup with a global (`if not _G.done then _G.done = true ... end`); `dump.lua` does |
+| Not every address space or share has `read_range` | use it where there is one (the same bytes as `read_u8`), and `read_u8` otherwise, as `dump.lua` does |
 | MAME stops in the middle of an instruction at a frame's end, so two dumps can differ for one frame | fail a compare only when a difference lasts two frames or more |
 | Some coin circuits ignore the first coin after power-on | tap the coin once at the start of the script, as the Star Trek tests do |
 

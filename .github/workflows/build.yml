@@ -42,6 +42,9 @@ jobs:
       - name: lib/'s smoke tests (the MAME cores and helpers)
         run: lib/test.sh
 
+      - name: tools/mame-compare's self-test (no MAME, no ROMs)
+        run: tools/mame-compare/selftest.sh
+
       - name: The Lua plugin, and scripts on the console's model
         run: |
           cmake -S lua -B build-lua -G Ninja -DPICO_SDK_PATH="$HOME/pico-sdk"
