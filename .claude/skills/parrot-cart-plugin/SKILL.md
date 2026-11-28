@@ -261,8 +261,11 @@ won't forgive. Each one has a reason.
   so keep text and controls at least 8 pixels from the left and right
   edges.
 - `cvs_line()` and `canvas_text()` use an 8x8 font (`font8.h`) that has
-  upper case, digits and some punctuation. For lower case and 40 columns,
-  use `cvfont` (`cvfont_use()`, a 6x8 font).
+  upper case, digits and some punctuation, ASCII 32 to 95. These aren't
+  in it and draw as `?`: `" $ % ; < = > @ [ \ ] ^`. Write `'` for a
+  quote (`THE 'POPEYE' SET`). The font is the cart menu's, from the
+  cart's SDK, so the kit's copy isn't changed. For lower case, those
+  characters and 40 columns, use `cvfont` (`cvfont_use()`, a 6x8 font).
 - The colours are `C_BLACK C_MGREEN C_LGREEN C_DBLUE C_LBLUE C_DRED
   C_CYAN C_MRED C_LRED C_DYELLOW C_LYELLOW C_DGREEN C_MAGENTA C_GRAY
   C_WHITE` (`midihello/vdp.h`). There are no dark greys or browns, so
