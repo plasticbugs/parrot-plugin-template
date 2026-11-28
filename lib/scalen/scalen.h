@@ -54,3 +54,14 @@ void scalen_row(const uint8_t *src, int sstride, int w, int h, const scalen_map_
 // dst[k0] to dst[k1 - 1]. The columns either side are read as neighbours,
 // so a piece comes out as the whole line would have it.
 void scalen_line(const uint8_t *line, const scalen_map_t *cols, int k0, int k1, uint8_t *dst);
+
+// Half size, a line at a time, for a board that draws 512 x 448 (or any
+// picture twice the size wanted) without keeping it all: source lines u
+// and v (2y and 2y + 1, w pens, w even and up to SCALEN_LINE_MAX) made one
+// output line of w / 2 pens, as scalen() does with maps of n = 2m. above
+// and below are lines 2y - 1 and 2y + 2, NULL past the picture's edge: the
+// rule for a stroke one pixel wide reads them. A 2x2 block of one pen
+// stays that pen, so a picture drawn at twice its pixels' size comes back
+// exactly.
+void scalen_half_line(const uint8_t *above, const uint8_t *u, const uint8_t *v, const uint8_t *below, int w,
+                      uint8_t *out);

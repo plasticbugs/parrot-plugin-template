@@ -28,15 +28,10 @@ int scalen_map(scalen_map_t *map, int n, int m) {
     return 1;
 }
 
-SCALEN_HOT void scalen_row(const uint8_t *src, int sstride, int w, int h, const scalen_map_t *rows, int r, uint8_t *line) {
-    const int y = rows->pos[r];
-    const uint8_t *u = src + y * sstride;
-    if (!rows->pair[r]) {
-        memcpy(line, u, (size_t)w);
-        return;
-    }
-    const uint8_t *v = u + sstride;
-    const uint8_t *b = y > 0 ? u - sstride : NULL, *a = y + 2 < h ? v + sstride : NULL;
+// lines u and v made one (b and a: the lines before and after them, NULL
+// past the picture's edge)
+static inline __attribute__((always_inline)) void merge_rows(const uint8_t *u, const uint8_t *v, const uint8_t *b, const uint8_t *a, int w,
+                              uint8_t *line) {
     for (int x = 0; x < w; x++) {
         const uint8_t before = b ? b[x] : 0, after = a ? a[x] : 0;
         const uint8_t m = cvscale_pick(u[x], v[x], before, after);
@@ -47,6 +42,43 @@ SCALEN_HOT void scalen_row(const uint8_t *src, int sstride, int w, int h, const 
         } else {
             line[x] = m;
         }
+    }
+}
+
+SCALEN_HOT void scalen_row(const uint8_t *src, int sstride, int w, int h, const scalen_map_t *rows, int r, uint8_t *line) {
+    const int y = rows->pos[r];
+    const uint8_t *u = src + y * sstride;
+    if (!rows->pair[r]) {
+        memcpy(line, u, (size_t)w);
+        return;
+    }
+    const uint8_t *v = u + sstride;
+    merge_rows(u, v, y > 0 ? u - sstride : NULL, y + 2 < h ? v + sstride : NULL, w, line);
+}
+
+// merge_rows' pen at column x alone (0 outside the line)
+static inline __attribute__((always_inline)) uint8_t merge_px(const uint8_t *u, const uint8_t *v, const uint8_t *b,
+                                                             const uint8_t *a, int w, int x) {
+    if (x < 0 || x >= w) return 0;
+    const uint8_t before = b ? b[x] : 0, after = a ? a[x] : 0;
+    const uint8_t m = cvscale_pick(u[x], v[x], before, after);
+    if (!cvscale_mid_asks(m, u[x], v[x], before, after)) return m;
+    const uint8_t ub = x ? u[x - 1] : 0, ua = x + 1 < w ? u[x + 1] : 0;
+    const uint8_t vb = x ? v[x - 1] : 0, va = x + 1 < w ? v[x + 1] : 0;
+    return cvscale_mid_then(u[x], v[x], ub, ua, vb, va);
+}
+
+// (the merged line's pens made as the columns need them, each once: no
+// buffer for it)
+SCALEN_HOT void scalen_half_line(const uint8_t *above, const uint8_t *u, const uint8_t *v, const uint8_t *below, int w,
+                                 uint8_t *out) {
+    uint8_t before = 0, here = merge_px(u, v, above, below, w, 0);
+    for (int k = 0; k < w / 2; k++) {
+        const int x = 2 * k;
+        const uint8_t next = merge_px(u, v, above, below, w, x + 1), after = merge_px(u, v, above, below, w, x + 2);
+        out[k] = cvscale_pick(here, next, before, after);
+        before = next;
+        here = after;
     }
 }
 

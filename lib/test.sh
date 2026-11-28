@@ -15,7 +15,7 @@ for t in z80 z80-compact z80-compact2 z80lite sched mcs48 sp0250 ay8910 m6809 m6
     case $t in
         z80-compact) src=z80 extra=-DZ80_COMPACT ;;
         z80-compact2) src=z80 extra=-DZ80_COMPACT=2 ;;
-        scalen) extra="$kit/lib/scalen/scalen.c $sdk/cvscale.c" ;;
+        scalen) extra="$kit/lib/scalen/scalen.c $kit/lib/scalen/scfit.c $sdk/cvscale.c" ;;
         wsg) extra=-lm ;;
         nescv) extra="$kit/lib/nescv/nescv.c" ;;
         nescv-fast) src=nescv extra="-DNESCV_FAST_KEYS $kit/lib/nescv/nescv.c" ;;
