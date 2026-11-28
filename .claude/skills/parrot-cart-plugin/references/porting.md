@@ -414,6 +414,8 @@ last wins.
 
 ### The ROM set
 
+On the card, the plugin goes in `/PLUGINS/ARCADE` with the cart's other
+arcade games (one row on Home), and its README says so.
 The user's own MAME set goes in the plugin's `HOME` folder on the card,
 as the zip MAME uses (`/DKONG/dkong.zip`) or as its loose files. The SDK
 reads the zip: `swzip.h` lists its entries and inflates them (add

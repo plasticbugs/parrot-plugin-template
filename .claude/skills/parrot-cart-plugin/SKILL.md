@@ -174,7 +174,12 @@ Never copy it into the repository.
 
 When it works in the simulator, give the user `sim/run.sh src` (or
 `sim/lua.sh src/main.lua --run`) to play it themselves with the keyboard
-or a pad, and the `.CVP` to copy into `/PLUGINS` on the card.
+or a pad, and the `.CVP` to copy into `/PLUGINS` on the card. An arcade
+game goes in `/PLUGINS/ARCADE`, where the cart's other arcade plugins
+are, so they share the ARCADE row on Home. To hand over a build, lay it
+out like the card in a folder of its own: `PLUGINS/ARCADE/GAME.CVP`, the
+files it reads in its `HOME` folder if the user gave you theirs, a
+`SHA256SUMS`, and a short text of what to copy and what to try.
 
 ## The rules the cart depends on
 

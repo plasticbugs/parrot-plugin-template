@@ -89,7 +89,8 @@ The **Plugin Manager** on Home lists everything in `/PLUGINS` with its
 icon, name and version. Press A on a plugin there to see its details:
 the version, developer, ID and the files it opens. `*` shows its README.
 A folder in `/PLUGINS`, such as `/PLUGINS/GAMES`, gets a row on Home
-with the apps in it.
+with the apps in it. The cart's arcade games go in `/PLUGINS/ARCADE`, so
+put an arcade plugin there too.
 
 If your plugin opens files (`OPENS .txt`), it starts when you pick one
 of those files in the card's folders and press A. It's listed in Apps
