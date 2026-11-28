@@ -7,7 +7,8 @@
 # the console's 256x192, in OUT_DIR/mame-256x192.png.
 #
 # Needs mame, sjasmplus, python3 and the ColecoVision BIOS where MAME looks
-# for it (MAME_ROMPATH=dir, holding coleco.zip).
+# for it (MAME_ROMPATH=dir, holding coleco.zip; tools/mame/bios.sh says what
+# it is). Without it, this says what's missing and exits 1.
 #
 # MAME_WAV=FILE.wav records the sound as well (MAME's -wavwrite, which works
 # with -sound none), for tools/wavlevel.py to measure against a cartridge's.
@@ -26,6 +27,7 @@ mkdir -p "$out/mame"
 out=$(cd "$out" && pwd)
 lists=$(cd "$(dirname "$lists")" && pwd)/$(basename "$lists")
 sdk=$kit/sdk
+command -v sjasmplus >/dev/null 2>&1 || { echo "mame-replay: sjasmplus isn't installed (it builds the kernel MAME runs)" >&2; exit 1; }
 
 # the kernel the lists are for: its first record says ('K' the screen kernel, 'F' the frame kernel,
 # and for 'F' a second byte of 1 when the plugin has CONTROLLER2: the kernel that reads controller 2)
@@ -41,13 +43,17 @@ else
     [ -n "$MAME_WAV" ] && [ -f "$(dirname "$lists")/sound.bin" ] && sound=$(dirname "$lists")/sound.bin
 fi
 rm -f "$out/mame/snap.png"
-# (if MAME stops, as it does without the BIOS, the check after it says why)
 PC_LISTS=$lists PC_SOUND=${sound:-} SDL_VIDEODRIVER=dummy mame coleco ${MAME_ROMPATH:+-rompath "$MAME_ROMPATH"} -cart "$cart" \
     -video none -videodriver dummy -window -nomaximize -sound none \
     -nothrottle -frameskip 0 -skip_gameinfo -seconds_to_run "${3:-60}" \
     -snapshot_directory "$out/mame" -snapname snap \
     -cfg_directory "$out/mame/cfg" -nvram_directory "$out/mame/nvram" ${MAME_WAV:+-wavwrite "$MAME_WAV"} \
     -autoboot_script "$kit/tools/mame/replay.lua" | grep '^replay:' || true
-[ -f "$out/mame/snap.png" ] || { echo "mame-replay: MAME took no snapshot. Is the ColecoVision BIOS, coleco.zip, in the folder MAME_ROMPATH names, or in MAME's own rompath?" >&2; exit 1; }
+if [ ! -f "$out/mame/snap.png" ]; then       # (the BIOS asked about only now, so a good run doesn't wait for it)
+    . "$kit/tools/mame/bios.sh"
+    if bios_check; then echo "mame-replay: MAME took no snapshot (it has the BIOS: what it printed above says why)" >&2
+    else printf 'mame-replay: %s\n' "$bios_why" >&2; fi
+    exit 1
+fi
 cp "$out/mame/snap.png" "$out/mame.png"
 python3 -I "$kit/tools/png256.py" crop "$out/mame.png" "$out/mame-256x192.png"

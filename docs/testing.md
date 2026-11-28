@@ -49,7 +49,12 @@ MAME_ROMPATH=$HOME/mame/roms test/run.sh
 You can also put it where MAME already looks: the `rompath` in its
 `mame.ini`, or, with no `mame.ini`, a `roms` folder in the folder you run
 the test from. If MAME can't find it, `test/run.sh` says so and skips the
-MAME step, as `NO_MAME=1` does.
+MAME step, as `NO_MAME=1` does. It says what's missing: no
+`MAME_ROMPATH`, a folder that isn't there, no `coleco.zip` in it, or a
+`coleco.zip` without the BIOS in it (MAME wants
+`313_10031-4005_73108a.u2`, 8,192 bytes, CRC 3aa93ef3).
+`tools/loudness.sh`, `tools/mame-replay.sh` and
+`tools/mame-controllers.sh` say the same (`tools/mame/bios.sh`).
 
 To test your plugin this way, add a block for it to `test/run.sh` by
 copying the `hello` one. A plugin made by `tools/new-plugin.py` already

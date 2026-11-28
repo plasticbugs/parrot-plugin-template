@@ -52,10 +52,12 @@ have_mame=1
 [ -n "$NO_MAME" ] && have_mame=0
 command -v mame >/dev/null 2>&1 && command -v sjasmplus >/dev/null 2>&1 || have_mame=0
 # (MAME is headless, always, as tools/mame-replay.sh runs it)
-if [ $have_mame = 1 ] && ! SDL_VIDEODRIVER=dummy mame -verifyroms coleco ${MAME_ROMPATH:+-rompath "$MAME_ROMPATH"} \
-        -video none -videodriver dummy -window -nomaximize -sound none \
-        -nothrottle -skip_gameinfo -seconds_to_run 10 >/dev/null 2>&1; then
+. "$kit/tools/mame/bios.sh"
+if [ $have_mame = 1 ] && ! bios_check; then
     have_mame=0
+    echo "(no recording in MAME:"
+    printf '%s\n' "$bios_why" | sed 's/^/  /'
+    echo "  So the level is worked out from the run instead.)"
 fi
 
 rm -f "$run/plugin.wav"
@@ -66,5 +68,5 @@ if [ $have_mame = 1 ] &&
     exec python3 -I "$kit/tools/wavlevel.py" --check "$run/plugin.wav"
 fi
 [ $have_mame = 1 ] && { echo "(MAME's recording failed: $run/loudness-mame.log. Working it out instead.)"; }
-[ $have_mame = 1 ] || echo "(no MAME, or no BIOS where it looks: worked out from the run, not recorded)"
+[ $have_mame = 1 ] || [ -n "$bios_why" ] || echo "(no MAME or sjasmplus, or NO_MAME is set: worked out from the run, not recorded)"
 exec python3 -I "$kit/tools/listlevel.py" --check "$run/lists.bin"

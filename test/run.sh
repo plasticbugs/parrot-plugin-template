@@ -35,13 +35,12 @@ have_mame=1
 command -v mame >/dev/null 2>&1 && command -v sjasmplus >/dev/null 2>&1 || have_mame=0
 [ $have_mame = 1 ] || echo "(no MAME step: NO_MAME is set, or mame or sjasmplus isn't installed)"
 # is the BIOS where MAME looks? (asked headless, as tools/mame-replay.sh runs MAME)
-if [ $have_mame = 1 ] && ! SDL_VIDEODRIVER=dummy mame -verifyroms coleco ${MAME_ROMPATH:+-rompath "$MAME_ROMPATH"} \
-        -video none -videodriver dummy -window -nomaximize -sound none \
-        -nothrottle -skip_gameinfo -seconds_to_run 10 >/dev/null 2>&1; then
+. "$kit/tools/mame/bios.sh"
+if [ $have_mame = 1 ] && ! bios_check; then
     have_mame=0
-    echo "(no MAME step: MAME can't find the ColecoVision BIOS, coleco.zip, which isn't in the kit."
-    echo " Put it in a folder and run MAME_ROMPATH=/path/to/that/folder test/run.sh, or put it in"
-    echo " MAME's own rompath. docs/testing.md has more.)"
+    echo "(no MAME step, so the lists aren't played to the real kernel:"
+    printf '%s\n' "$bios_why" | sed 's/^/  /'
+    echo "  docs/testing.md has more.)"
 fi
 
 # run NAME DIR [build options] [patterns] -- with PC_* in the environment;

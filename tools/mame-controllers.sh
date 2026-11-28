@@ -13,12 +13,16 @@
 # reported where controller 2's go).
 #
 # Needs mame, sjasmplus and the ColecoVision BIOS (MAME_ROMPATH=dir, holding
-# coleco.zip). MAME runs headless: no window, no sound, a time limit.
+# coleco.zip; tools/mame/bios.sh says what it is, and this says what's
+# missing). MAME runs headless: no window, no sound, a time limit.
 set -e
 kit=$(cd "$(dirname "$0")/.." && pwd)
 out=${1:?usage: tools/mame-controllers.sh OUT_DIR [plain]}
 mkdir -p "$out/mame"
 out=$(cd "$out" && pwd)
+command -v sjasmplus >/dev/null 2>&1 || { echo "controllers: sjasmplus isn't installed (it builds the kernel MAME runs)"; exit 1; }
+. "$kit/tools/mame/bios.sh"
+bios_check || { printf 'controllers: %s\n' "$bios_why"; exit 1; }
 if [ "$2" = plain ]; then define= ctrl2=0; else define=-DCONTROLLER2 ctrl2=1; fi
 (cd "$out/mame" && sjasmplus --nologo $define "$kit/sdk/gbcv/kernel/gbkernel.asm" >/dev/null 2>&1)
 PC_CTRL2=$ctrl2 SDL_VIDEODRIVER=dummy mame coleco ${MAME_ROMPATH:+-rompath "$MAME_ROMPATH"} -cart "$out/mame/gbkernel.bin" \

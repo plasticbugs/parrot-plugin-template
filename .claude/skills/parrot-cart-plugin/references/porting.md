@@ -658,6 +658,23 @@ Put the same options on the plugin's `run` lines in `test/run.sh` and
 - add a block to `test/run.sh` so the encoder's lists are checked
   against the real kernel in MAME.
 
+Every MAME step needs the ColecoVision BIOS. MAME calls it `coleco.zip`,
+a zip holding `313_10031-4005_73108a.u2` (8,192 bytes, CRC 3aa93ef3).
+The kit can't include it, so ask the user which folder has theirs, and
+pass it as `MAME_ROMPATH`:
+
+```sh
+MAME_ROMPATH=/path/to/folder/with/coleco.zip test/run.sh
+```
+
+Without it, `test/run.sh` skips the MAME steps, and it, `loudness.sh`,
+`mame-replay.sh` and `mame-controllers.sh` all say what's missing: no
+`MAME_ROMPATH`, a folder that isn't there, no `coleco.zip` in it, or a
+`coleco.zip` without the BIOS in it (`tools/mame/bios.sh`). The game's
+own ROMs work the same way: the plugin's tests read them from a path in
+the environment (Time Pilot's `TP_ROMS` names MAME's `timeplt.zip`), skip
+those runs without it, and say so.
+
 Never commit or attach a game, a BIOS or a ROM. Tests read them from the
 user's own folders, and README files tell users where to put their games
 on the card (`HOME`) and which files the plugin opens (`OPENS`).
