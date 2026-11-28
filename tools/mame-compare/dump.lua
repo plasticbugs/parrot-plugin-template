@@ -3,8 +3,9 @@
 -- frame's end (frame_done, at the VBLANK start) it writes, as the
 -- description file says:
 --   MC_OUT/mame.dump  a record a frame: the magic (4 bytes), the frame
---                     (u32), then each range, share and regs part in the
---                     description's order (registers little-endian)
+--                     (u32), then each range, share, regs, item, palette
+--                     and rebuilt part in the description's order
+--                     (registers and items little-endian, colours R G B)
 --   MC_OUT/mame.pix   every Nth frame's screen:pixels(): the frame (u32),
 --                     width and height (u16), then B G R A a pixel
 --   MC_OUT/mame.taps  each write to a tap's addresses as it is made: its
@@ -22,6 +23,12 @@
 --
 -- MAME runs an autoboot script again on a soft reset, and its taps and
 -- frame_done callback are still there, so all of it is set up once.
+--
+-- MAME drops a tap, or a subscription from emu.add_machine_frame_notifier,
+-- when Lua's garbage collector takes the object that stands for it: a
+-- local that goes out of scope stops the callbacks a while later, at no
+-- particular frame. Everything is kept in the global _G.mc_keep.
+-- (emu.register_frame_done keeps its function itself.)
 if not _G.mc_dump then
   _G.mc_dump = true
 
@@ -91,6 +98,33 @@ if not _G.mc_dump then
         -- tap NAME CPU SPACE FIRST LAST (NAME one word: it starts each line of the log)
         if not a[5] then fail(at .. ": tap NAME CPU SPACE FIRST LAST") end
         desc.taps[#desc.taps + 1] = { name = a[1], cpu = a[2], space = a[3], first = int(a[4], "first"), last = int(a[5], "last") }
+      elseif word == "item" then
+        -- item "name" TAG ITEM FIRST LAST [BYTES]: entries of a save-state item
+        if not a[4] then fail(at .. ": item \"name\" TAG ITEM FIRST LAST [BYTES]") end
+        local p = { kind = "item", name = name or ("item " .. a[2]), tag = a[1], item = a[2],
+                    first = int(a[3], "first"), last = int(a[4], "last"), bytes = int(a[5] or "1", "bytes") }
+        if p.bytes ~= 1 and p.bytes ~= 2 and p.bytes ~= 4 and p.bytes ~= 8 then fail(at .. ": an entry is 1, 2, 4 or 8 bytes") end
+        if p.last < p.first then fail(at .. ": last before first") end
+        p.n = p.last - p.first + 1
+        p.size = p.n * p.bytes
+        desc.parts[#desc.parts + 1] = p
+      elseif word == "palette" then
+        -- palette "name" TAG FIRST LAST [indirect]: pens' colours, R G B each
+        if not a[3] then fail(at .. ": palette \"name\" TAG FIRST LAST [indirect]") end
+        if a[4] and a[4] ~= "indirect" then fail(at .. ": what is " .. a[4] .. "?") end
+        local p = { kind = "palette", name = name or ("palette " .. a[1]), tag = a[1],
+                    first = int(a[2], "first"), last = int(a[3], "last"), indirect = a[4] == "indirect" }
+        if p.last < p.first then fail(at .. ": last before first") end
+        p.size = 3 * (p.last - p.first + 1)
+        desc.parts[#desc.parts + 1] = p
+      elseif word == "rebuilt" then
+        -- rebuilt "name" TAP FIRST LAST [FILL]: the last byte the tap saw written to each address
+        if not a[3] then fail(at .. ": rebuilt \"name\" TAP FIRST LAST [FILL]") end
+        local p = { kind = "rebuilt", name = name or ("rebuilt " .. a[1]), tap = a[1],
+                    first = int(a[2], "first"), last = int(a[3], "last"), fill = int(a[4] or "0", "the fill") }
+        if p.last < p.first then fail(at .. ": last before first") end
+        p.size = p.last - p.first + 1
+        desc.parts[#desc.parts + 1] = p
       else fail(at .. ": what is " .. word .. "?") end
     end
   end
@@ -99,6 +133,7 @@ if not _G.mc_dump then
 
   local machine = manager.machine
   local devices = machine.devices
+  _G.mc_keep = {}                       -- (every tap and subscription: see the top)
   local function device(tag) return devices[tag] or fail("no device " .. tostring(tag)) end
   local function space_of(cpu, name)
     local s = device(cpu).spaces[name]
@@ -127,6 +162,57 @@ if not _G.mc_dump then
       readers[i] = function()
         local t = {}
         for a = p.first, p.last do t[#t + 1] = string.char(sh:read_u8(a)) end
+        return table.concat(t)
+      end
+    elseif p.kind == "item" then
+      -- a save-state item (what the driver or device keeps with save_item):
+      -- the device's items table names them ("0/m_scroll"), emu.item reads
+      -- them. Looked up once: the items table is slow to build.
+      local items = device(p.tag).items
+      local index = items[p.item] or items["0/" .. p.item]
+      if not index then
+        local names = {}
+        for k in pairs(items) do names[#names + 1] = k end
+        table.sort(names)
+        fail("no item " .. p.item .. " on " .. p.tag .. " (it has " .. table.concat(names, " ") .. ")")
+      end
+      local it = emu.item(index)
+      if it.size ~= p.bytes then
+        fail(string.format("%s on %s is %d bytes an entry: item \"%s\" %s %s %d %d %d", p.item, p.tag, it.size,
+                           p.name, p.tag, p.item, p.first, p.last, it.size))
+      end
+      if p.last >= it.count then fail(string.format("%s on %s has %d entries, not %d", p.item, p.tag, it.count, p.last + 1)) end
+      if p.bytes == 1 then
+        readers[i] = function() return it:read_block(p.first, p.n) end
+      else
+        local fmt = "<I" .. p.bytes
+        readers[i] = function()
+          local t = {}
+          for e = p.first, p.last do t[#t + 1] = string.pack(fmt, it:read(e)) end
+          return table.concat(t)
+        end
+      end
+    elseif p.kind == "palette" then
+      -- a palette is machine.palettes[TAG], not the device of that tag (no
+      -- pen_color there) and not the screen's
+      local pal = machine.palettes[p.tag] or fail("no palette " .. p.tag .. " in manager.machine.palettes")
+      local n = p.indirect and pal.indirect_entries or pal.entries
+      if p.last >= n then fail(string.format("%s has %d %s, not %d", p.tag, n, p.indirect and "indirect colours" or "pens", p.last + 1)) end
+      readers[i] = function()
+        local t = {}
+        for e = p.first, p.last do
+          local c = p.indirect and pal:indirect_color(e) or pal:pen_color(e)
+          t[#t + 1] = string.pack(">I3", c & 0xffffff)
+        end
+        return table.concat(t)
+      end
+    elseif p.kind == "rebuilt" then
+      -- the image the tap's writes make (filled in below, as they come)
+      p.img = {}
+      for a = 1, p.size do p.img[a] = p.fill & 0xff end
+      readers[i] = function()
+        local t = {}
+        for a = 1, p.size, 4096 do t[#t + 1] = string.char(table.unpack(p.img, a, math.min(a + 4095, p.size))) end
         return table.concat(t)
       end
     else
@@ -185,17 +271,35 @@ if not _G.mc_dump then
   local done = false                    -- (MAME runs on a little after exit: nothing more is written)
 
   -- ---- the taps: every write to their addresses, with the machine time
-  -- inside the write (MAME's CPU counts each bus cycle as it makes it). The
-  -- callback returns nothing: MAME would write what it returned.
-  _G.mc_taps = {}
+  -- inside the write (MAME's CPU counts each bus cycle as it makes it), and
+  -- the rebuilt parts' images. The callback returns nothing: MAME would
+  -- write what it returned.
+  local images = {}                     -- tap name -> its rebuilt parts
+  for _, p in ipairs(desc.parts) do
+    if p.kind == "rebuilt" then
+      local t
+      for _, x in ipairs(desc.taps) do if x.name == p.tap then t = x end end
+      if not t then fail("rebuilt \"" .. p.name .. "\" names no tap " .. p.tap) end
+      if p.first < t.first or p.last > t.last then
+        fail(string.format("rebuilt \"%s\": %04X-%04X isn't inside the tap %s's %04X-%04X", p.name, p.first, p.last, t.name, t.first, t.last))
+      end
+      images[p.tap] = images[p.tap] or {}
+      table.insert(images[p.tap], p)
+    end
+  end
   local taplog = #desc.taps > 0 and open("mame.taps")
+  _G.mc_keep.taps = {}
   for _, t in ipairs(desc.taps) do
     local s = space_of(t.cpu, t.space)
-    local tname = t.name
-    _G.mc_taps[#_G.mc_taps + 1] = s:install_write_tap(t.first, t.last, "mc_" .. tname, function(offset, data, mask)
+    local tname, img = t.name, images[t.name] or {}
+    _G.mc_keep.taps[#_G.mc_keep.taps + 1] = s:install_write_tap(t.first, t.last, "mc_" .. tname, function(offset, data, mask)
       if done then return end
+      local d = data & mask & 0xff
+      for _, p in ipairs(img) do
+        if offset >= p.first and offset <= p.last then p.img[offset - p.first + 1] = d end
+      end
       local tm = machine.time
-      taplog:write(string.format("%s %d %04X %02X %d %d\n", tname, n, offset, data & mask & 0xff, tm.seconds, tm.attoseconds))
+      taplog:write(string.format("%s %d %04X %02X %d %d\n", tname, n, offset, d, tm.seconds, tm.attoseconds))
     end)
   end
 
@@ -214,7 +318,7 @@ if not _G.mc_dump then
     return n + 1
   end
 
-  _G.mc_sub = emu.register_frame_done(function()
+  local function on_frame()
     if done then return end
     local k = next_frame()
     if not k then return end
@@ -237,5 +341,12 @@ if not _G.mc_dump then
       d:close()
       machine:exit()
     end
-  end)
+  end
+  -- (register_frame_done keeps its function; a frame notifier's
+  -- subscription is kept here, or the collector ends it)
+  if emu.register_frame_done then
+    emu.register_frame_done(on_frame)
+  else
+    _G.mc_keep.frame = emu.add_machine_frame_notifier(on_frame)
+  end
 end

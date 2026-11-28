@@ -7,12 +7,19 @@ how many frames match and the first frame and place where it differs.
 
 MAME can stop a CPU in the middle of an instruction at a frame's end, so
 one or two bytes that differ for one frame are counted but don't fail. A
-range or share fails when more than two of its bytes differ in a frame, or
-when a byte still differs a frame later. Registers are shown but never fail
+range, share, item or rebuilt part fails when more than two of its bytes
+(entries, for an item) differ in a frame, or when one still differs a frame
+later; a palette the same, by pens. Registers are shown but never fail
 (MAME's PC can be inside an instruction). Any picture difference fails.
 
   --taps A.taps B.taps  the two write logs too: the same writes in the same
                         order, each at the same machine time (--slack-us)
+  --rebuild TAP FIRST LAST [--fill X]
+                        rebuild an image of FIRST..LAST from each log's
+                        writes by TAP (the last byte written to each
+                        address, X before any: default 0) and compare them
+                        frame by frame as a part (needs --taps; more than
+                        one --rebuild is fine)
   --slack-us X          how far a write's time may be off, in microseconds
                         (default 0: exactly)
   --strict              any difference fails, registers too
@@ -88,6 +95,33 @@ def parse_desc(name):
             if len(a) < 5:
                 die(at + ': tap NAME CPU SPACE FIRST LAST')
             d['taps'].append(a[0])
+        elif word == 'item':
+            if len(a) < 4:
+                die(at + ': item "name" TAG ITEM FIRST LAST [BYTES]')
+            first, last = num(a[2]), num(a[3])
+            nb = num(a[4]) if len(a) > 4 else 1
+            if nb not in (1, 2, 4, 8):
+                die(at + ': an entry is 1, 2, 4 or 8 bytes')
+            if last < first:
+                die(at + ': last before first')
+            d['parts'].append({'kind': 'item', 'name': pname or 'item ' + a[1], 'size': (last - first + 1) * nb,
+                               'base': first, 'unit': nb})
+        elif word == 'palette':
+            if len(a) < 3 or (len(a) > 3 and a[3] != 'indirect'):
+                die(at + ': palette "name" TAG FIRST LAST [indirect]')
+            first, last = num(a[1]), num(a[2])
+            if last < first:
+                die(at + ': last before first')
+            d['parts'].append({'kind': 'palette', 'name': pname or 'palette ' + a[0], 'size': 3 * (last - first + 1),
+                               'base': first, 'unit': 3})
+        elif word == 'rebuilt':
+            if len(a) < 3:
+                die(at + ': rebuilt "name" TAP FIRST LAST [FILL]')
+            first, last = num(a[1]), num(a[2])
+            if last < first:
+                die(at + ': last before first')
+            d['parts'].append({'kind': 'rebuilt', 'name': pname or 'rebuilt ' + a[0], 'size': last - first + 1,
+                               'base': first, 'tap': a[0], 'fill': num(a[3]) if len(a) > 3 else 0})
         else:
             die('%s: what is %s?' % (at, word))
     return d
@@ -147,6 +181,24 @@ def taps(name):
     return out
 
 
+def rebuild(log, tap, first, last, fill, upto):
+    """Frames 1..upto of an image of first..last made from a write log's writes
+    by tap: at frame k, the last byte written to each address in the frames
+    before k ended (the log's FRAME is the frames done before the write), as
+    dump.lua's rebuilt parts and mame_compare.h's mc_written_t keep it."""
+    img = bytearray([fill & 0xFF]) * (last - first + 1)
+    by_frame = {}
+    for name, done, addr, data, _ in log:
+        if name == tap and first <= addr <= last:
+            by_frame.setdefault(done, []).append((addr - first, data))
+    out = {}
+    for k in range(1, upto + 1):
+        for a, v in by_frame.get(k - 1, []):
+            img[a] = v
+        out[k] = bytes(img)
+    return out
+
+
 def compare_taps(a_name, b_name, slack_as, from_frame):
     a = [t for t in taps(a_name) if t[1] + 1 >= from_frame]
     b = [t for t in taps(b_name) if t[1] + 1 >= from_frame]
@@ -182,7 +234,7 @@ def compare_taps(a_name, b_name, slack_as, from_frame):
 
 def main():
     args = sys.argv[1:]
-    opts = {'taps': None, 'slack': 0.0, 'strict': False, 'from': 0, 'show': 0}
+    opts = {'taps': None, 'slack': 0.0, 'strict': False, 'from': 0, 'show': 0, 'rebuild': []}
     pos = []
     i = 0
     while i < len(args):
@@ -195,6 +247,22 @@ def main():
         elif x == '--slack-us':
             opts['slack'] = float(args[i + 1])
             i += 2
+        elif x == '--rebuild':
+            r = args[i + 1:i + 4]
+            if len(r) != 3:
+                die('--rebuild TAP FIRST LAST [--fill X]')
+            try:
+                first, last = int(r[1], 0), int(r[2], 0)
+            except ValueError:
+                die('--rebuild TAP FIRST LAST: not whole numbers: %s %s' % (r[1], r[2]))
+            if last < first:
+                die('--rebuild: last before first')
+            i += 4
+            fill = 0
+            if i < len(args) and args[i] == '--fill':
+                fill = int(args[i + 1], 0)
+                i += 2
+            opts['rebuild'].append((r[0], first, last, fill))
         elif x == '--strict':
             opts['strict'] = True
             i += 1
@@ -217,6 +285,19 @@ def main():
     rec = 8 + sum(p['size'] for p in parts)
     magic = desc['magic'].encode('latin-1')
     a, b = frames(pos[1], magic, rec), frames(pos[2], magic, rec)
+    if opts['rebuild']:
+        # each rebuilt image is one more part, after the record's own
+        if not opts['taps']:
+            die('--rebuild needs --taps A.taps B.taps')
+        la, lb = taps(opts['taps'][0]), taps(opts['taps'][1])
+        upto = max(max(a, default=0), max(b, default=0))
+        for tap, first, last, fill in opts['rebuild']:
+            ra, rb = rebuild(la, tap, first, last, fill, upto), rebuild(lb, tap, first, last, fill, upto)
+            for f in a:
+                a[f] += ra[f]
+            for f in b:
+                b[f] += rb[f]
+            parts = parts + [{'kind': 'rebuilt', 'name': '%s writes' % tap, 'size': last - first + 1, 'base': first}]
     common = sorted(f for f in set(a) & set(b) if f >= opts['from'])
     if not common:
         print('no frames in common')
@@ -226,34 +307,47 @@ def main():
     off = 0
     for p in parts:
         n, base = p['size'], p['base']
+        unit = p.get('unit', 1)            # bytes an entry: an item's size, a pen's 3
         diff = [f for f in common if a[f][off:off + n] != b[f][off:off + n]]
 
-        def bytes_of(f):
+        def units_of(f):
             x, y = a[f][off:off + n], b[f][off:off + n]
-            return {k for k in range(n) if x[k] != y[k]}
+            return {k // unit for k in range(n) if x[k] != y[k]}
 
-        # a real difference: more than two bytes in a frame, or a byte that
-        # still differs a frame later (an instruction MAME stopped in the
-        # middle of leaves one or two bytes of one frame)
-        lasting = [f for f in diff if len(bytes_of(f)) > 2 or
-                   (f + 1 in a and f + 1 in b and bytes_of(f) & bytes_of(f + 1))]
+        def show(f, u):
+            """unit u of frame f: where it is and its two values"""
+            x, y = a[f][off + u * unit:off + (u + 1) * unit], b[f][off + u * unit:off + (u + 1) * unit]
+            if p['kind'] == 'palette':
+                return 'pen %d' % (base + u), x.hex().upper(), y.hex().upper()
+            if p['kind'] == 'item':
+                return 'entry %d' % (base + u), x[::-1].hex().upper(), y[::-1].hex().upper()
+            if base is None:
+                return 'byte %d' % u, '%02X' % x[0], '%02X' % y[0]
+            return '%04X' % (base + u), '%02X' % x[0], '%02X' % y[0]
+
+        # a real difference: more than two bytes (entries, pens) in a frame,
+        # or one that still differs a frame later (an instruction MAME
+        # stopped in the middle of leaves one or two bytes of one frame)
+        lasting = [f for f in diff if len(units_of(f)) > 2 or
+                   (f + 1 in a and f + 1 in b and units_of(f) & units_of(f + 1))]
         line = '  %-20s %d/%d frames identical' % (p['name'], len(common) - len(diff), len(common))
         if diff:
             f = (lasting or diff)[0]
-            x, y = a[f][off:off + n], b[f][off:off + n]
-            j = next(k for k in range(n) if x[k] != y[k])
-            where = '%04X' % (base + j) if base is not None else 'byte %d' % j
-            line += ', first%s difference frame %d at %s (%02X vs %02X)' % (' lasting' if lasting else '', f, where, x[j], y[j])
+            j = min(units_of(f))
+            where, vx, vy = show(f, j)
+            line += ', first%s difference frame %d at %s (%s vs %s)' % (' lasting' if lasting else '', f, where, vx, vy)
             if base is None:
                 line += ' [%s]' % reg_at(p, j)
             if opts['strict'] or (base is not None and lasting):
                 bad = 1
         print(line)
         for f in diff[:opts['show']]:
-            ks = sorted(bytes_of(f))
-            print('      frame %d: %s' % (f, ' '.join(
-                ('%04X' % (base + k) if base is not None else reg_at(p, k)) + ' %02X/%02X' % (a[f][off + k], b[f][off + k])
-                for k in ks[:8])) + (' ...' if len(ks) > 8 else ''))
+            ks = sorted(units_of(f))
+            items = []
+            for k in ks[:8]:
+                where, vx, vy = show(f, k)
+                items.append((reg_at(p, k) if base is None else where) + ' %s/%s' % (vx, vy))
+            print('      frame %d: %s' % (f, ' '.join(items)) + (' ...' if len(ks) > 8 else ''))
         off += n
     if len(pos) == 5:
         pa, pb = pix(pos[3]), pix(pos[4])

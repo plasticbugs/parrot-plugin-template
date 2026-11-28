@@ -5,8 +5,22 @@
 -- Like MAME it calls frame_done once at time 0 first (as -debug does), runs
 -- the autoboot script twice (as a soft reset does), and goes on for a frame
 -- after exit (as MAME runs on a little), so dump.lua's guards are tested.
+--
+-- Like MAME it drops a write tap, or a frame notifier's subscription, once
+-- Lua's collector takes the object that stands for it, and it collects
+-- after every frame: a script that doesn't keep them loses them at once
+-- (in MAME, a while later). register_frame_done keeps its function, as
+-- MAME's does.
+--
+-- FAKE_MODE in the environment:
+--   notifier  no emu.register_frame_done: dump.lua must use
+--             emu.add_machine_frame_notifier (and keep its subscription)
+--   gc        run the script once and 12 frames, then print how many calls
+--             its kept and its dropped taps and notifiers got
 local dumplua = arg[1]
-local frame_cbs = {}
+local mode = os.getenv("FAKE_MODE")
+local frame_fns = {}                    -- register_frame_done's, kept
+local subs = setmetatable({}, { __mode = "k" })   -- notifier subscriptions, held weakly
 local exited = false
 local now = { seconds = 0, attoseconds = 0 }
 local function time_of(s, a)
@@ -14,7 +28,8 @@ local function time_of(s, a)
 end
 
 local function space(with_range)
-  local mem, taps = {}, {}
+  local mem = {}
+  local taps = setmetatable({}, { __mode = "k" })  -- tap handles, held weakly
   local s = { mem = mem }
   function s:read_u8(a) return mem[a] or 0 end
   if with_range then
@@ -27,11 +42,15 @@ local function space(with_range)
   end
   function s:install_write_tap(first, last, name, cb)
     local h = { first = first, last = last, name = name, cb = cb }
-    taps[#taps + 1] = h
+    function h:remove() taps[self] = nil end
+    taps[h] = true
     return h
   end
   function s:write_u8(a, v)             -- a CPU's write: the taps see it
-    for _, h in ipairs(taps) do
+    local live = {}
+    for h in pairs(taps) do live[#live + 1] = h end
+    table.sort(live, function(x, y) return x.name < y.name end)
+    for _, h in ipairs(live) do
       if a >= h.first and a <= h.last then
         local r = h.cb(a, v, 0xff)
         assert(r == nil, "a tap returned a value (MAME would write it)")
@@ -66,11 +85,47 @@ end
 local W, H = 6, 4
 local cur = 0                           -- the frame running
 
+-- the driver's save-state items, as MAME has them: the device's items
+-- table gives each one's index ("0/" and the member's name), emu.item(index)
+-- reads it
+local items = {
+  { name = "0/m_bank", size = 4, v = { 0 } },
+  { name = "0/m_scroll", size = 1, v = { 0, 0, 0 } },
+  { name = "0/m_words", size = 2, v = { 0, 0, 0, 0, 0 } },
+}
+local driver_items = {}
+for i, it in ipairs(items) do driver_items[it.name] = 100 + i end
+local item_type = {}
+item_type.__index = item_type
+function item_type:read(e) return self.it.v[e + 1] end
+function item_type:read_block(offset, len)
+  assert(self.it.size == 1, "read_block counts bytes: this fake only does 1-byte items")
+  local t = {}
+  for e = offset, offset + len - 1 do t[#t + 1] = string.char(self.it.v[e + 1]) end
+  return table.concat(t)
+end
+local function emu_item(index)
+  local it = items[index - 100]
+  return setmetatable({ it = it, size = it.size, count = #it.v }, item_type)
+end
+
+-- the palette: 8 pens and 4 indirect colours, 0xAARRGGBB as MAME's rgb_t
+-- (the alpha is 0xFF; 32-bit Lua wraps it, and dump.lua masks it off)
+local pens, indirect = {}, {}
+local palette = {
+  entries = 8, indirect_entries = 4,
+  pen_color = function(_, i) return 0xff000000 | pens[i + 1] end,
+  indirect_color = function(_, i) return 0xff000000 | indirect[i + 1] end,
+}
+
 manager = { machine = {
   devices = {
-    [":maincpu"] = { spaces = { program = main_space }, state = state(regs.main) },
-    [":audiocpu"] = { spaces = { program = snd_space }, state = state(regs.snd) },
+    [":maincpu"] = { spaces = { program = main_space }, state = state(regs.main), items = {} },
+    [":audiocpu"] = { spaces = { program = snd_space }, state = state(regs.snd), items = {} },
+    [":"] = { items = driver_items },
+    [":palette"] = { items = { ["0/m_save_pen"] = 99 } },   -- (the device: no pen_color on it)
   },
+  palettes = { [":palette"] = palette },
   memory = { shares = { [":palette"] = { read_u8 = function(_, a) return pal[a] or 0 end } } },
   ioport = { ports = { [":IN0"] = { fields = in0_fields } } },
   screens = { [":screen"] = { pixels = function()
@@ -85,24 +140,39 @@ manager = { machine = {
   exit = function() exited = true end,
 } }
 setmetatable(manager.machine, { __index = function(_, k) if k == "time" then return time_of(now.seconds, now.attoseconds) end end })
-emu = { register_frame_done = function(cb) frame_cbs[#frame_cbs + 1] = cb return { cb = cb } end }
+emu = {
+  item = emu_item,
+  add_machine_frame_notifier = function(cb)
+    local sub = { cb = cb }
+    function sub:unsubscribe() subs[self] = nil end
+    subs[sub] = true
+    return sub
+  end,
+}
+if mode ~= "notifier" then
+  emu.register_frame_done = function(cb) frame_fns[#frame_fns + 1] = cb end
+end
 
-dofile(dumplua)
-dofile(dumplua)                         -- (a soft reset: the guard keeps it to one set-up)
-assert(#frame_cbs == 1, "dump.lua set up " .. #frame_cbs .. " times")
-local function frame_done() for _, cb in ipairs(frame_cbs) do cb() end end
+local function frame_done()
+  local live = {}
+  for _, cb in ipairs(frame_fns) do live[#live + 1] = cb end
+  for sub in pairs(subs) do live[#live + 1] = sub.cb end
+  for _, cb in ipairs(live) do cb() end
+  collectgarbage("collect")             -- (MAME's collector runs when it likes: here, every frame)
+end
 
-frame_done()                            -- (-debug's call at time 0)
-local f = 0
-local after_exit = 0
-while after_exit < 2 do
-  f = f + 1
+-- the board's frame: the sound CPU's writes and the main CPU's background
+-- writes, then the state at its end
+local function run_frame(f)
   cur = f
-  -- the frame runs: the sound CPU's writes, then the state at its end
   for k = 0, 4 do
     now.seconds, now.attoseconds = f - 1, (k + 1) * 1000 + f
     local a = k < 4 and 0x4000 + k or 0x4010
     snd_space:write_u8(a, (f * 11 + k) & 0xff)
+  end
+  for k = 0, 2 do
+    now.seconds, now.attoseconds = f - 1, (k + 1) * 2000 + f
+    main_space:write_u8(0xc000 + ((f * 13 + k * 7) & 0x3f), (f * 29 + k) & 0xff)
   end
   for i = 0, 255 do main_space.mem[i] = (f * 7 + i * 13 + in0()) & 0xff end
   for i = 0, 15 do main_space.mem[0x8000 + i] = ((f + i) ~ 0x5a) & 0xff end
@@ -110,7 +180,34 @@ while after_exit < 2 do
   for i = 0, 15 do pal[i] = (f * 5 + i * 17) & 0xff end
   regs.main.PC, regs.main.A, regs.main.CC = (0x1000 + f * 3) & 0xffff, f & 0xff, 0x50 | (f & 0x0f)
   regs.snd.PC, regs.snd.SP = 0x2000 + f, 0x83ff - (f & 0xff)
+  items[1].v[1] = f & 7
+  for i = 0, 2 do items[2].v[i + 1] = (f * 3 + i) & 0xff end
+  for i = 0, 4 do items[3].v[i + 1] = (f * 257 + i * 1000) & 0xffff end
+  for i = 0, 7 do pens[i + 1] = ((f * 16 + i * 32) & 0xff) << 16 | ((i * 40) & 0xff) << 8 | ((f + i) & 0xff) end
+  for i = 0, 3 do indirect[i + 1] = (i * 0x111111 + f) & 0xffffff end
   now.seconds, now.attoseconds = f, 0
+end
+
+if mode == "gc" then
+  dofile(dumplua)
+  for f = 1, 12 do run_frame(f) frame_done() end
+  print(string.format("gc: kept tap %d, kept notifier %d, dropped tap %d, dropped notifier %d",
+                      _G.kept_tap or 0, _G.kept_frame or 0, _G.dropped_tap or 0, _G.dropped_frame or 0))
+  return
+end
+
+dofile(dumplua)
+dofile(dumplua)                         -- (a soft reset: the guard keeps it to one set-up)
+local n_set = #frame_fns
+for _ in pairs(subs) do n_set = n_set + 1 end
+assert(n_set == 1, "dump.lua set up " .. n_set .. " frame callbacks")
+
+frame_done()                            -- (-debug's call at time 0)
+local f = 0
+local after_exit = 0
+while after_exit < 2 do
+  f = f + 1
+  run_frame(f)
   frame_done()
   if f == 3 then frame_done() end       -- (a second call at the same time is no frame)
   if exited then after_exit = after_exit + 1 end

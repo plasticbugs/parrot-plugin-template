@@ -5,12 +5,19 @@
 //
 //   model OUTDIR [-script FILE] [-glitch F] [-lasting F] [-burst F] [-reg F]
 //         [-pixel F] [-tapdata K] [-taptime K] [-early]
+//         [-video] [-pen F] [-entry F] [-bgdata K]
 //
 // -glitch: one RAM byte wrong in frame F only; -lasting: in F and F+1;
 // -burst: three bytes in F; -reg: the main CPU's PC in F; -pixel: a pixel
 // in frame F's picture; -tapdata, -taptime: the Kth write's data or time;
 // -early: the script's events applied before their frame runs (the pitfall
 // README.md describes), not after.
+//
+// -video: the record of selftest.desc with video.desc's lines after it (the
+// save-state items, the palette, the background writes' tap and the image
+// rebuilt from them). -pen: a pen's colour wrong in frames F and F+1;
+// -entry: an item's entry wrong in frame F only; -bgdata: the Kth
+// background write's data.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -36,6 +43,7 @@ int main(int argc, char **argv) {
     }
     const char *dir = argv[1], *script = NULL;
     int glitch = 0, lasting = 0, burst = 0, reg = 0, pixel = 0, tapdata = 0, taptime = 0, early = 0;
+    int video = 0, pen = 0, entry = 0, bgdata = 0;
     for (int i = 2; i < argc; i++) {
         int *opt = !strcmp(argv[i], "-glitch")    ? &glitch
                    : !strcmp(argv[i], "-lasting") ? &lasting
@@ -44,10 +52,14 @@ int main(int argc, char **argv) {
                    : !strcmp(argv[i], "-pixel")   ? &pixel
                    : !strcmp(argv[i], "-tapdata") ? &tapdata
                    : !strcmp(argv[i], "-taptime") ? &taptime
+                   : !strcmp(argv[i], "-pen")     ? &pen
+                   : !strcmp(argv[i], "-entry")   ? &entry
+                   : !strcmp(argv[i], "-bgdata")  ? &bgdata
                                                   : NULL;
         if (opt && i + 1 < argc) *opt = atoi(argv[++i]);
         else if (!strcmp(argv[i], "-script") && i + 1 < argc) script = argv[++i];
         else if (!strcmp(argv[i], "-early")) early = 1;
+        else if (!strcmp(argv[i], "-video")) video = 1;
         else {
             fprintf(stderr, "model: what is %s?\n", argv[i]);
             return 2;
@@ -70,7 +82,14 @@ int main(int argc, char **argv) {
         return 1;
     }
     uint8_t ram[256], io[16], snd[64], pal[16], regs[4] = {0, 0, 0, 0};
-    int nwrite = 0;
+    int nwrite = 0, nbg = 0;
+    // the video parts: the driver's items, the palette, the background's writes
+    uint8_t scroll[3];
+    uint16_t words[5];
+    uint32_t pens[8], indirect[4];
+    static uint8_t bg_img[0x40];
+    mc_written_t bg = {0xC000, 0xC03F, bg_img};
+    mc_written_fill(&bg, 0x55);
     for (uint32_t f = 1; f <= FRAMES; f++) {
         if (early)
             for (int i = 0; i < s.n; i++)
@@ -87,6 +106,19 @@ int main(int argc, char **argv) {
             mc_tap_at(taps, "sound", f - 1, a, d, (int64_t)f - 1, at);
             regs[a - 0x4000] = (uint8_t)d;
         }
+        for (unsigned k = 0; video && k < 3; k++) {                    // the background's writes
+            const unsigned a = 0xC000 + ((f * 13 + k * 7) & 0x3F);
+            unsigned d = (f * 29 + k) & 0xFF;
+            if (++nbg == bgdata) d ^= 0x10;
+            mc_tap_at(taps, "bg", f - 1, a, d, (int64_t)f - 1, (int64_t)(k + 1) * 2000 + f);
+            mc_written_put(&bg, a, d);
+        }
+        for (int i = 0; i < 3; i++) scroll[i] = (uint8_t)(f * 3 + i);
+        for (int i = 0; i < 5; i++) words[i] = (uint16_t)(f * 257 + i * 1000);
+        for (int i = 0; i < 8; i++) pens[i] = ((f * 16 + i * 32) & 0xFF) << 16 | ((uint32_t)(i * 40) & 0xFF) << 8 | ((f + i) & 0xFF);
+        for (int i = 0; i < 4; i++) indirect[i] = (i * 0x111111u + f) & 0xFFFFFF;
+        if (f == (uint32_t)pen || (pen && f == (uint32_t)pen + 1)) pens[2] ^= 0x010000;
+        if (f == (uint32_t)entry) words[2] ^= 0x0100;
         for (int i = 0; i < 256; i++) ram[i] = (uint8_t)(f * 7 + i * 13 + in0);
         for (int i = 0; i < 16; i++) io[i] = (uint8_t)((f + i) ^ 0x5A);
         for (int i = 0; i < 64; i++) snd[i] = (uint8_t)(f * 3 + i);
@@ -118,6 +150,13 @@ int main(int argc, char **argv) {
         mc_u8(dump, 0x50 | (f & 0x0F));
         mc_u16(dump, 0x2000 + f);
         mc_u16(dump, 0x83FF - (f & 0xFF));
+        if (video) {                    // video.desc's parts, in its order
+            mc_entries(dump, scroll, 1, 3);
+            mc_entries(dump, words + 1, 2, 3);
+            mc_palette(dump, pens, 8);
+            mc_palette(dump, indirect, 4);
+            mc_written_dump(dump, &bg);
+        }
     }
     fclose(dump);
     fclose(pix);

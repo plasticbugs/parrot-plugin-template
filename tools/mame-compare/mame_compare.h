@@ -33,6 +33,45 @@ static inline void mc_begin(FILE *f, const char *magic, uint32_t frame) {
     fwrite(magic, 1, 4, f);
     mc_u32(f, frame);
 }
+// an item part (a save-state item, "item" in the description): n entries of
+// `bytes` bytes each (1, 2, 4 or 8), little-endian, from an array of
+// uint8_t, uint16_t, uint32_t or uint64_t
+static inline void mc_entries(FILE *f, const void *p, unsigned bytes, size_t n) {
+    for (size_t i = 0; i < n; i++) {
+        uint64_t v = bytes == 1 ? ((const uint8_t *)p)[i]
+                     : bytes == 2 ? ((const uint16_t *)p)[i]
+                     : bytes == 4 ? ((const uint32_t *)p)[i]
+                                  : ((const uint64_t *)p)[i];
+        for (unsigned k = 0; k < bytes; k++) mc_u8(f, (unsigned)(v >> (8 * k)));
+    }
+}
+// a palette part: n pens' colours, 0xRRGGBB each, as R G B (pen_color's)
+static inline void mc_palette(FILE *f, const uint32_t *rgb, size_t n) {
+    for (size_t i = 0; i < n; i++) {
+        mc_u8(f, rgb[i] >> 16);
+        mc_u8(f, rgb[i] >> 8);
+        mc_u8(f, rgb[i]);
+    }
+}
+
+// a rebuilt part: the last byte written to each address of first..last, as
+// a tap sees the writes (fill before any). Put every write the tap would
+// log, and dump it with the record's other parts.
+//
+//   static uint8_t bg_img[0x2000];
+//   static mc_written_t bg = {0xC000, 0xDFFF, bg_img};
+//   mc_written_fill(&bg, 0);                      // at power on
+//   mc_written_put(&bg, addr, data);              // in the board's write handler
+//   mc_written_dump(dump, &bg);                   // in the record, in the description's place
+typedef struct {
+    uint32_t first, last;
+    uint8_t *img;                       // last - first + 1 bytes
+} mc_written_t;
+static inline void mc_written_fill(mc_written_t *w, unsigned fill) { memset(w->img, (int)(fill & 0xFF), w->last - w->first + 1); }
+static inline void mc_written_put(mc_written_t *w, uint32_t addr, unsigned data) {
+    if (addr >= w->first && addr <= w->last) w->img[addr - w->first] = (uint8_t)data;
+}
+static inline void mc_written_dump(FILE *f, const mc_written_t *w) { mc_bytes(f, w->img, w->last - w->first + 1); }
 
 // ---- the pictures: the frame, width and height, then B G R A a pixel.
 // rgb is 0xRRGGBB a pixel, row by row (MAME's rgb_t without its alpha).
