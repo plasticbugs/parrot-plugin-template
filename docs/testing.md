@@ -284,6 +284,66 @@ Leave a few milliseconds to spare: it can't count what the bus costs
 when the other core or the DMA uses the same RAM, so the plugin's own
 count of late lists on the cart is the last word.
 
+### A plugin that times itself
+
+Some plugins spend a list's time by the clock: the board runs to the
+list's end, then the picture is drawn a band at a time until the list's
+budget is spent, and the rest waits for the next list. armcount keeps
+the cart's two clocks from the cycles it counts, so a bench of such a
+plugin counts what the cart would do. `tools/armcount/benchclock.h` reads
+them: `bench_us()` the microseconds, where the pico-sdk's `time_us_32()`
+reads them (TIMER0's `TIMERAWL`, at 150 MHz), and `bench_cycles()` the
+M33's cycle counter (the DWT's `CYCCNT`). A file the bench builds can't
+include the pico-sdk's headers, so read the clock through a function of
+your own: in the plugin it returns `time_us_32()`, and in the bench
+`bench_us()`.
+
+```c
+// src/game.c
+uint32_t game_us(void);                         // the plugin's clock (main.c: return time_us_32();)
+...
+const uint32_t t0 = game_us();
+board_run_to(arc_run_next(&run));
+while (bands_left() && game_us() - t0 < BUDGET_US) draw_band();
+
+// test/bench.c
+#include "benchclock.h"
+uint32_t game_us(void) { return bench_us(); }
+```
+
+The clocks move with the counted cycles, to within the block of code
+being run. In the lists before `--from`, which run without counting,
+they move on a whole list at each list and a microsecond at each read, so
+a loop that waits on them still ends, but the work done there isn't the
+cart's. Tried on Jungle King's picture with a 13 ms budget, its lists
+averaged 13.08 ms over 1,000 lists of a played game.
+
+Without a clock, estimate the time from what the list has done so far:
+the board's cycles run (less any idle loops skipped) times a cost a
+cycle, and each band drawn at its own cost, all measured in armcount
+(`--each`) and fitted over a played game. Jungle King's first build did
+it that way (its `jkcart.h`). The estimate is the same on the cart and
+in the bench, but it drifts when the game does something the fit didn't
+see, and the clock doesn't.
+
+### The same bench on your computer
+
+`tools/armcount/host.sh` builds the same bench, with the same files and
+options as `build.sh`, for your computer, with `BENCH_HOST` defined, so a
+bench can print its own numbers each list (how many bands it drew, the
+board's cycles) to set against armcount's `--each`. `bench.c` shows where.
+
+```sh
+tools/armcount/host.sh /tmp/bench tools/armcount/bench.c sdk/firmware/revc/sdk/cvscale.c
+BENCH_LISTS=120 /tmp/bench
+```
+
+It leaves out the functions the bench never calls at the link, with
+`-dead_strip` on a Mac and `--gc-sections` on Linux, so a file such as
+`lib/arcade/arcroms.c`, whose `arc_roms_load()` wants the card, links
+without the card's code. `tools/armcount/selftest.sh` checks the clocks
+and this build.
+
 `build.sh` links the C library a plugin links, the pico-sdk's newlib in
 full. Don't add `--specs=nano.specs`: newlib-nano's `memset` and
 `memcmp` go a byte at a time. In armcount, with the plugin's newlib:

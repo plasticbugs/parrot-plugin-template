@@ -28,9 +28,20 @@
 //   tools/armcount/build.sh /tmp/bench.elf test/bench.c src/roms.c lib/arcade/arc*.c \
 //       sdk/firmware/revc/sdk/swzip.c --hot src/board.c -- -Isrc
 //   $ARM_PY tools/armcount/armcount.py /tmp/bench.elf --load bench_data=$HOME/roms/game.zip
+//
+// The same bench builds for the computer too, with tools/armcount/host.sh
+// and the same files, to print each list's own numbers (BENCH_HOST below)
+// as fast as the computer goes:
+//
+//   tools/armcount/host.sh /tmp/bench tools/armcount/bench.c sdk/firmware/revc/sdk/cvscale.c
+//   BENCH_LISTS=120 /tmp/bench
+//
+// A plugin that times its own work reads the cart's clock in the bench
+// with bench_us() or bench_cycles() (benchclock.h).
 #include <stdint.h>
 #include <string.h>
 
+#include "benchclock.h"
 #include "cvscale.h"
 
 // What armcount.py may fill from a file before the start (--load
@@ -56,8 +67,27 @@ static void bench_list(void) {
     cvscale34(&pens[0][0], 224, 224, 256, 0, 224, &scaled[0][0], 168);
 }
 
+#ifdef BENCH_HOST
+// on the computer: BENCH_LISTS lists (600), then the time they took. Print
+// a list's own numbers here to see them a list at a time.
+#include <stdio.h>
+#include <stdlib.h>
+void bench_mark(void) {
+    static uint32_t lists, limit, t0;
+    if (!limit) {
+        const char *n = getenv("BENCH_LISTS");
+        limit = n && atoi(n) > 0 ? (uint32_t)atoi(n) : 600;
+        t0 = bench_us();
+    }
+    if (++lists >= limit) {
+        printf("%u lists in %u ms on this computer\n", (unsigned)lists, (unsigned)((bench_us() - t0) / 1000));
+        exit(0);
+    }
+}
+#else
 // armcount.py stops at each call: the cycles since the last are one list's
 void __attribute__((noinline)) bench_mark(void) { __asm volatile("" ::: "memory"); }
+#endif
 
 int main(void) {
     // YOUR CODE: the plugin's start (decode the ROMs from bench_data, reset the board)
@@ -67,9 +97,11 @@ int main(void) {
     }
 }
 
+#ifndef BENCH_HOST
 extern uint32_t __stack_top;
 void __attribute__((naked, noreturn)) _start(void) {
     __asm volatile("ldr sp, =__stack_top\n bl main\n b .");
 }
 // what newlib asks of a system without one
 void *_sbrk(int n) { (void)n; return (void *)-1; }
+#endif

@@ -25,6 +25,16 @@ the QMI adds a few); an access through the uncached alias costs the
 same, every time. The cache starts empty at the first counted list. The
 PSRAM Example's times on the cart (docs/testing.md) are the real speed.
 
+The cart's clocks are there for code that times itself, such as a
+picture drawn a band at a time until the list's budget is spent. Both
+count the cycles counted so far: the RP2350's TIMER0 in microseconds at
+150 MHz (TIMERAWL at 0x400b0028, which the pico-sdk's time_us_32()
+reads, and TIMERAWH at 0x400b0024), and the M33's DWT cycle counter
+(CYCCNT at 0xE0001004). They move with the counted cycles, to within the
+block being run. In the lists before --from, which run without counting,
+they move on a whole list's cycles at each list and a microsecond at
+each read, so a loop that waits on them still ends.
+
 A list is 16.77 ms of the console's time, 2.52 million cycles. The
 plugin makes each list as soon as the last is published, and the SDK
 holds one more, so a slow list is fine if those before it were quick.
@@ -70,6 +80,10 @@ MHZ = 150
 SRAM, SRAM_SIZE = 0x20000000, 0x80000
 PSRAM, PSRAM_UNCACHED, PSRAM_SIZE = 0x11000000, 0x15000000, 0x800000   # cvpsram.h's CVPSRAM_CACHED, _UNCACHED
 CACHE_SETS = 1024               # the XIP cache: 1024 sets of two 8-byte lines, 16 KB
+# the clocks (benchclock.h's bench_us() and bench_cycles()): TIMER0's raw time
+# in microseconds, and the DWT's cycle counter
+TIMER0, TIMERAWH, TIMERAWL = 0x400b0000, 0x400b0024, 0x400b0028
+DWT, DWT_CYCCNT = 0xE0001000, 0xE0001004
 
 
 def options(argv):
@@ -247,7 +261,26 @@ def main():
         return funcs[i][2] if i >= 0 else "?"
 
     per_func, per_block = {}, {}
-    state = {"cycles": 0, "fall": None, "cond": False}
+    # cycles: the list's so far; before: the lists' before it (the clocks' time)
+    state = {"cycles": 0, "fall": None, "cond": False, "before": 0, "counting": False}
+
+    # the clocks: each read gets the time the cycles counted so far make
+    uc.mem_map(TIMER0, 0x1000)
+    uc.mem_map(DWT, 0x1000)
+
+    def on_clock(uc, access, addr, size, value, _):
+        if not state["counting"]:
+            state["before"] += MHZ                      # (uncounted: a microsecond a read)
+        now = state["before"] + state["cycles"]
+        if addr & ~3 == DWT_CYCCNT:
+            v = now
+        else:
+            us = now // MHZ
+            v = us >> 32 if addr & ~3 == TIMERAWH else us
+        uc.mem_write(addr & ~3, (v & 0xFFFFFFFF).to_bytes(4, "little"))
+
+    for a in (TIMERAWH, TIMERAWL, DWT_CYCCNT):
+        uc.hook_add(UC_HOOK_MEM_READ, on_clock, begin=a, end=a + 3)
 
     def on_block(uc, addr, size, _):
         t, end, cond = block_cost(addr, size)
@@ -273,9 +306,10 @@ def main():
             for base in (PSRAM, PSRAM_UNCACHED):
                 uc.hook_add(UC_HOOK_MEM_READ | UC_HOOK_MEM_WRITE, psram.hook, begin=base, end=base + PSRAM_SIZE - 1)
             uc.ctl_flush_tb()                   # (code translated before the hooks wouldn't call them)
-        state.update(cycles=0, fall=None, cond=False)
+        state.update(cycles=0, fall=None, cond=False, counting=counted)
         uc.emu_start(pc, mark)
         pc = uc.reg_read(UC_ARM_REG_LR) | 1     # where bench_mark() returns to
+        state["before"] += state["cycles"] if counted else LIST_CYCLES
         if counted:
             res.append((n, state["cycles"]))
             if o["each"]:
