@@ -334,7 +334,15 @@ open(d + "/ARCTEST/c.3", "wb").write(bytes(0xA0 + i for i in range(16)))' "$tree
     "$kit/tools/mkcard.sh" "$tree" "$out/arcade.cdr" fat32 >/dev/null
     PC_BACK_TO_BACK=1 PC_END=3000 PC_CARD=$out/arcade.cdr PC_SCRIPT="1000:key=* 1100:key=" \
         run arcade "$kit/test/arcade" --src '../../lib/arcade/arc*.c' \
-        'note "ARC 3 ROMs 1 coin [0-9]+/s' 'lists back to back, .* 0 run again'
+        'note "ARC 3 ROMs 1 coin [0-9]+/s 0 late' 'lists back to back, .* 0 run again'
+    # stopping now and then (ARC_TEST_SLOW): the lists the console ran
+    # again, by arcrun.h's count in the note and by the model's
+    PC_BACK_TO_BACK=1 PC_END=3000 PC_CARD=$out/arcade.cdr \
+        run arcade-late "$kit/test/arcade" --src '../../lib/arcade/arc*.c' --define ARC_TEST_SLOW 'note "ARC 3 ROMs 0 coins'
+    late=$(sed -n 's/.*note "ARC .* \([0-9][0-9]*\) late".*/\1/p' "$out/arcade-late/log.txt" | tail -1)
+    again=$(sed -n 's/.* \([0-9][0-9]*\) run again.*/\1/p' "$out/arcade-late/log.txt" | tail -1)
+    if [ -n "$late" ] && [ "$late" = "$again" ] && [ "$late" -gt 0 ]; then echo "  the note's count is the model's: $late late"
+    else echo "  FAIL: the note says ${late:-nothing} late, the model ${again:-nothing} run again"; status=1; fi
     rm "$tree/ARCTEST/c.3"
     "$kit/tools/mkcard.sh" "$tree" "$out/arcade-short.cdr" fat32 >/dev/null
     PC_END=1000 PC_CARD=$out/arcade-short.cdr run arcade-missing "$kit/test/arcade" --src '../../lib/arcade/arc*.c' \

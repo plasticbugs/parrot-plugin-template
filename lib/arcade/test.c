@@ -428,6 +428,18 @@ static void test_run(void) {
     }
     CHECK(made >= 8 && made <= 11, "busy: %d pictures in 40 lists", made);
 
+    // lists run again: frames counted against lists published (test/run.sh's
+    // arcade-late checks it against the console's model)
+    arc_late_t late;
+    arc_late_start(&late, 1000, false);
+    for (int i = 0; i < 50; i++) arc_late_published(&late);
+    CHECK(arc_late(&late, 1049, true) == 0, "in step, the last waiting");
+    CHECK(arc_late(&late, 1050, false) == 0 && arc_late(&late, 1047, true) == 0, "in step");
+    CHECK(arc_late(&late, 1052, true) == 3, "3 run again: %u", (unsigned)arc_late(&late, 1052, true));
+    arc_late_start(&late, 0xFFFFFFF0u, true);           // one waiting at the start, and the count wrapping
+    for (int i = 0; i < 40; i++) arc_late_published(&late);
+    CHECK(arc_late(&late, 0xFFFFFFF0u + 40, true) == 0 && arc_late(&late, 0xFFFFFFF0u + 42, true) == 2, "across the wrap");
+
     // the coin: two quick presses are two coins, 6 lists each with 3 between
     arc_coin_t c = {0};
     char seen[40] = "";

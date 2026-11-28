@@ -13,8 +13,13 @@
 // through the DAC (arcdac.h), in lists that run back to back. Keypad *
 // is the coin (arcrun.h's switch).
 //
-//   note "ARC 3 ROMs 1 coin 60/s"     the ROMs, the coins, pictures a second
+//   note "ARC 3 ROMs 1 coin 60/s 0 late"   the ROMs, the coins, pictures a
+//                                          second, lists run again (arcrun.h)
 //   note "ARC: 2 of 3 ROMs missing: b.2"
+//
+// Built with ARC_TEST_SLOW, it stops for 40 ms after every 10th of its
+// first 100 lists, so the console runs some lists again, and its note's
+// count must be the model's.
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -64,8 +69,10 @@ static void make_roms(void) {
 // this the model's clock comes to the first list with 300 ms gone at once
 static void tick(void) { cvf_task(time_us_32()); }
 
+static arc_late_t late;
 static void send(size_t n) {
     while (!cvf_publish(list, n)) cvf_task(time_us_32());
+    arc_late_published(&late);
     cvf_task(time_us_32());
 }
 
@@ -152,6 +159,7 @@ int main(void) {
     arc_run_start(&run, board_t, ARC_CYCLES_Q16(BOARD_HZ), 2600, 4);
     uint32_t coins = 0, pics = 0, t_note = time_us_32();
     bool was = false;
+    arc_late_start(&late, cvf_frames(), cvf_waiting());
     for (;;) {
         uint8_t joy, fire, lines;
         cvf_input(&joy, &fire, &lines);
@@ -166,10 +174,15 @@ int main(void) {
         for (int i = 0; i < ARC_PCM_N; i++, phase += step) s[i] = (int16_t)(9000 * sin(phase));
         phase = fmod(phase, 2 * 3.14159265358979);
         send(arc_screen_pcm_list(&screen, list, arc_dac_samples(&dac, s, ARC_PCM_N)));
+#ifdef ARC_TEST_SLOW
+        static uint32_t lists;
+        if (++lists <= 100 && lists % 10 == 0) busy_wait_us(40000);
+#endif
         if (time_us_32() - t_note >= 1000000) {
             static char note[80];
-            snprintf(note, sizeof note, "ARC 3 ROMs %lu coin%s %lu/s", (unsigned long)coins, coins == 1 ? "" : "s",
-                     (unsigned long)(run.pictures - pics));
+            // (the menu shows 32 characters of it)
+            snprintf(note, sizeof note, "ARC 3 ROMs %lu coin%s %lu/s %lu late", (unsigned long)coins, coins == 1 ? "" : "s",
+                     (unsigned long)(run.pictures - pics), (unsigned long)arc_late(&late, cvf_frames(), cvf_waiting()));
             cvf_note(note);
             pics = run.pictures;
             t_note += 1000000;

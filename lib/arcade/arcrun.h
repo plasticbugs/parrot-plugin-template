@@ -2,9 +2,10 @@
 // Copyright (c) 2026 Parrot Cart contributors
 //
 // arcrun.h -- an arcade plugin's loop, a list at a time: how far to run the
-// board for each list, which of its VBLANKs to make the picture from, and
-// the coin switch. Part of lib/arcade (README.md there). From the cart's
-// Time Pilot and Mappy plugins (tprun.c, mprun.c).
+// board for each list, which of its VBLANKs to make the picture from, the
+// lists the console ran again, and the coin switch. Part of lib/arcade
+// (README.md there). From the cart's Time Pilot, Mappy and Popeye plugins
+// (tprun.c, mprun.c, main.c).
 //
 // Each list runs the board for the list's time (ARC_PCM_PERIOD_T of the
 // console's cycles, 16.86 ms, a little more than most boards' frame), to a
@@ -87,6 +88,37 @@ static inline int arc_run_picture(arc_run_t *r, bool busy) {
     r->pictures++;
     r->since = 0;
     return r->cur;
+}
+
+// ---- lists the console ran again ---------------------------------------------------------
+// When the next list isn't there in time, the console runs the last one
+// again and its sound repeats: a "late" list. The SDK has no count of
+// them, but cvf_frames() counts every list the console starts, a repeat
+// too, and cvf_waiting() says whether the last list published is still
+// waiting to start. Count the lists published from the start of the
+// game's loop, and the difference is the lists run again:
+//
+//   arc_late_t late;
+//   arc_late_start(&late, cvf_frames(), cvf_waiting());     // before the loop's first list
+//   ... cvf_publish(list, n) succeeded: arc_late_published(&late);
+//   ... arc_late(&late, cvf_frames(), cvf_waiting())         // for the note
+//
+// (A list published is started once, unless it's run again; the one still
+// waiting hasn't been, and nor had the one waiting at the start, if any.)
+typedef struct {
+    uint32_t frames0;                   // cvf_frames() at the start
+    uint32_t published;                 // lists published since
+    bool waiting0;                      // one was waiting at the start
+} arc_late_t;
+static inline void arc_late_start(arc_late_t *l, uint32_t frames, bool waiting) {
+    l->frames0 = frames;
+    l->published = 0;
+    l->waiting0 = waiting;
+}
+static inline void arc_late_published(arc_late_t *l) { l->published++; }
+static inline uint32_t arc_late(const arc_late_t *l, uint32_t frames, bool waiting) {
+    const uint32_t ran = frames - l->frames0, started = l->published + l->waiting0 - waiting;
+    return ran > started ? ran - started : 0;
 }
 
 // ---- the coin switch ---------------------------------------------------------------------

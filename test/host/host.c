@@ -31,7 +31,8 @@
 // PC_OUT/sound.bin, which mame-replay.sh plays when it records a WAV and
 // tools/listlevel.py measures (tools/loudness.sh does both).
 //
-// PC_SCRIPT is "MS:WHAT=VALUE ..." in time order:
+// PC_SCRIPT is "MS:WHAT=VALUE ..." in time order, the words apart by spaces
+// or new lines (so a script file can be given as it is: "$(cat FILE)"):
 //   joy=up+fire        the stick and fire buttons held (up down left right fire fire2); joy= lets go
 //   key=5              the keypad key held (0-9 * #); key= lets go
 //   joy2=... key2=...  the same for controller 2 (the frame kernel reads it with CONTROLLER2)
@@ -77,6 +78,7 @@
 // pread, pwrite and strdup are POSIX. Under -std=c11, Linux's C library
 // declares them only when asked (macOS's always does).
 #define _DEFAULT_SOURCE
+#include <ctype.h>
 #include <fcntl.h>
 #include <setjmp.h>
 #include <stdarg.h>
@@ -358,11 +360,11 @@ static void script_step(uint64_t by) {
         if ((uint64_t)ms * 1000 > by) return;
         script_at += used;
         int n = 0;
-        while (script_at[n] && script_at[n] != ' ' && n < 127) n++;
+        while (script_at[n] && !isspace((unsigned char)script_at[n]) && n < 127) n++;
         memcpy(v, script_at, (size_t)n);
         v[n] = 0;
         script_at += n;
-        while (*script_at == ' ') script_at++;
+        while (isspace((unsigned char)*script_at)) script_at++;
         event(what, v);
     }
 }

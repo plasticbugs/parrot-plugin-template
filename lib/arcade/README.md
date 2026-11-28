@@ -15,7 +15,7 @@ The board itself (its CPUs, video and sound chips) stays in the plugin.
 | `arcdac.h`, `arcdac.c` | samples (int16_t) to the SN76489's writes, with a soft knee and a fade-in after silence |
 | `arcdac3.h` | the DAC's table, made by `tools/mkdac3.py` from `tools/ladder.json` |
 | `arcscreen.h`, `arcscreen.c` | the picture wanted and the console's video RAM, and the lists that bring one to the other |
-| `arcrun.h` | how far to run the board for each list, which VBLANK to draw, and the coin |
+| `arcrun.h` | how far to run the board for each list, which VBLANK to draw, the lists run again, and the coin |
 | `arcroms.h`, `arcroms.c` | the ROMs from the card by size and CRC-32, loose or zipped |
 | `test.c` | the smoke test (`lib/test.sh`) |
 
@@ -45,6 +45,7 @@ static arc_screen_t screen;
 static arc_dac_t dac;
 static arc_run_t run;
 static arc_coin_t coin;
+static arc_late_t late;
 static uint8_t list[CVF_LIST_MAX];
 
 // the ROMs: MAME's names, sizes and CRC-32s, and where each one goes
@@ -55,6 +56,7 @@ if (found != ARC_ROMS_ALL(n)) { arc_roms_missing(roms, n, found, &first); ... sa
 arc_screen_init(&screen);
 arc_dac_init(&dac);
 arc_run_start(&run, board_time(), ARC_CYCLES_Q16(BOARD_HZ), 2600, 4);
+arc_late_start(&late, cvf_frames(), cvf_waiting());
 for (;;) {
     coin_switch = arc_coin(&coin, coin_key_down);       // once a list
     board_run_to(arc_run_next(&run));                    // the board's VBLANKs call arc_run_vblank
@@ -63,11 +65,16 @@ for (;;) {
     const arc_pcm_t *p = arc_dac_samples(&dac, samples, ARC_PCM_N);
     size_t len = arc_screen_pcm_list(&screen, list, p);
     while (!cvf_publish(list, len)) cvf_task(time_us_32());
+    arc_late_published(&late);
+    // once a second, the note (32 characters at most): pictures a second,
+    // and arc_late(&late, cvf_frames(), cvf_waiting()), the lists the
+    // console ran again because the next wasn't there in time
 }
 ```
 
 `test/arcade` is this loop with a made-up board, and `test/run.sh
-arcade` runs it on the console's model and in MAME.
+arcade` runs it on the console's model and in MAME. `arcade-late` makes
+it late now and then, and checks the note's count against the model's.
 
 ## The numbers
 

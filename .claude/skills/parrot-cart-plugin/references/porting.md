@@ -82,13 +82,18 @@ and leave the clock at 150 MHz, which it is timed for.
   `cvf_frames()` counts every list the console starts, a repeated one
   too. Count the lists you publish. When `cvf_frames()` has gone up by
   more than that since the start, the difference is the lists the
-  console ran again. The arcade plugins put it in their note.
+  console ran again, less one if a list is still waiting
+  (`cvf_waiting()`). `lib/arcade/arcrun.h`'s `arc_late()` keeps the
+  count, and `test/run.sh`'s `arcade-late` checks it against the model's.
+  The arcade plugins put it in their note.
 - **The note.** The cart's arcade plugins leave one like
   `60/s 0L 8.7ms s0 h1`: pictures a second, lists the console ran again
   since the start, the slowest list lately, and from `cvf_bus_counts()`
   the addresses the bus loop refused (`s` looked like a select, `h` like
   the header). A few refusals are normal. They are addresses the old loop
-  would have acted on.
+  would have acted on. The menu shows the first 32 characters of a note
+  and drops the rest, so put what matters first and keep the plugin's
+  name short (`POPEYE 60/s 0 late 9.1ms` is 24).
 
 ### Lists back to back
 
@@ -531,6 +536,10 @@ loop's turns without changing any frame (`lib/m6809/README.md`).
 - **Pictures**: every 60th frame, MAME's `screen:pixels()` beside the
   model's picture before scaling, and the console's picture from
   `tools/mame-replay.sh`.
+
+A played game's inputs make a long `PC_SCRIPT`. Keep them in a file
+(`test/game.script`, words apart by spaces or new lines) and pass
+`PC_SCRIPT="$(cat test/game.script)"` (`docs/testing.md`).
 
 The Time Pilot and Mr. Do! plugins (under "Where to look") have these
 tests in `test/`: `trace.sh`, `compare.sh` with its Lua dump script,

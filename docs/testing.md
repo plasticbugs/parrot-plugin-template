@@ -73,6 +73,12 @@ PC_OUT=/tmp PC_END=3000 PC_SCRIPT="500:joy=up 900:key=5" /tmp/myplugin
 open /tmp/screen.png; cat /tmp/log.txt
 ```
 
+`PC_SCRIPT` is one string of words, each `MS:WHAT=VALUE`, in time order.
+Spaces or new lines both part them, so a long script can live in a file,
+a word or a few to a line, and go in as `PC_SCRIPT="$(cat
+test/game.script)"`. A word the models can't read stops the run with
+what it was.
+
 A plugin with sources outside `src/`, such as a vendored emulator, gives
 `test/host/build.sh` the simulator's options: `--src PATTERN` for more of
 its own files, `--vendor PATTERN` for someone else's (built without UBSan
