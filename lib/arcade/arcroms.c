@@ -118,6 +118,46 @@ int arc_roms_missing(const arc_rom_t *roms, int n, uint32_t found, const char **
     return missing;
 }
 
+// ---- a scratch buffer, and a set in memory ----------------------------------------------
+size_t arc_roms_place(arc_rom_t *roms, int n, uint8_t *scratch) {
+    size_t at = 0;
+    for (int i = 0; i < n && i < ARC_ROMS_MAX; i++) {
+        roms[i].to = scratch + at;
+        at += roms[i].size;
+    }
+    return at;
+}
+
+typedef struct {
+    const uint8_t *p;
+    uint32_t n;
+} mem_ctx_t;
+
+static bool mem_read(void *ctx, uint32_t pos, uint8_t *dst, uint32_t n) {
+    const mem_ctx_t *m = ctx;
+    if (pos > m->n || n > m->n - pos) return false;
+    memmove(dst, m->p + pos, n);
+    return true;
+}
+
+uint32_t arc_roms_take_mem(const uint8_t *file, uint32_t size, const arc_rom_t *roms, int n, uint32_t found,
+                           uint8_t *buf, uint32_t max) {
+    mem_ctx_t m = {file, size};
+    return arc_roms_take(mem_read, &m, size, roms, n, found, buf, max);
+}
+
+// (the last end record whose directory, as it says, ends where it starts:
+// a stray "PK\5\6" in the data or the padding isn't one)
+uint32_t arc_zip_size(const uint8_t *buf, uint32_t max) {
+    if (max < 22 || le32(buf) != 0x04034B50) return 0;
+    for (uint32_t i = max - 22 + 1; i-- > 0;) {
+        if (le32(buf + i) != 0x06054B50) continue;
+        const uint32_t cd_size = le32(buf + i + 12), cd_at = le32(buf + i + 16), comment = le16(buf + i + 20);
+        if (cd_at <= i && cd_size == i - cd_at && i + 22 + comment <= max) return i + 22 + comment;
+    }
+    return 0;
+}
+
 // ---- from the card -------------------------------------------------------------------
 typedef struct {
     fs_t *fs;

@@ -390,6 +390,30 @@ static void test_roms(void) {
     make_zip(e, 3);
     CHECK(arc_roms_take(mem_read, NULL, file_n, roms, 3, 0, buf, 200) == 0, "a zip bigger than its room");
     CHECK(arc_roms_missing(roms, 3, 0, &first) == 3 && !strcmp(first, "a.1"), "all missing");
+
+    // a zip in memory with other bytes after it, as armcount's --load leaves
+    // one: its size, then its ROMs, into a scratch buffer in two groups with
+    // the zip's pieces after each group's
+    make_zip(e, 3);
+    static uint8_t loaded[8192], scratch[1024];
+    memset(loaded, 0, sizeof loaded);
+    memcpy(loaded, file, file_n);
+    static const uint8_t fake[22] = {'P', 'K', 5, 6};     // an end record that isn't one
+    memcpy(loaded + 5000, fake, sizeof fake);
+    CHECK(arc_zip_size(loaded, sizeof loaded) == file_n, "the zip's size: %u", (unsigned)arc_zip_size(loaded, sizeof loaded));
+    CHECK(arc_zip_size(loaded + 1, sizeof loaded - 1) == 0 && arc_zip_size(loaded, 21) == 0, "no zip");
+    arc_rom_t group0[2] = {roms[1], roms[0]}, group1[1] = {roms[0]};
+    size_t used = arc_roms_place(group0, 2, scratch);
+    CHECK(used == 320 && group0[0].to == scratch && group0[1].to == scratch + 64, "placed one after another");
+    const uint32_t size = arc_zip_size(loaded, sizeof loaded);
+    found = arc_roms_take_mem(loaded, size, group0, 2, 0, scratch + used, (uint32_t)(sizeof scratch - used));
+    CHECK(found == 3 && !memcmp(scratch, stored_rom, 64) && !memcmp(scratch + 64, deflated_rom, 256),
+          "group 0 from memory, in the scratch");
+    memset(scratch, 0, sizeof scratch);
+    used = arc_roms_place(group1, 1, scratch);
+    found = arc_roms_take_mem(loaded, size, group1, 1, 0, scratch + used, (uint32_t)(sizeof scratch - used));
+    CHECK(found == 1 && used == 256 && !memcmp(scratch, deflated_rom, 256), "group 1 over it");
+    CHECK(arc_roms_take_mem(loaded, size, group1, 1, 0, scratch + used, 100) == 0, "too little room after the group");
 }
 
 // ---- the run loop and the coin ---------------------------------------------------------

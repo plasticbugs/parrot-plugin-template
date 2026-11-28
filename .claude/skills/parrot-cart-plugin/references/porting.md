@@ -721,6 +721,27 @@ code included, runs from the 507 KB of SRAM, and `.bss` must end below
   `XIP` (run from flash) is the last step, and the code that talks to the
   console still has to be in RAM (`cvxip.h`).
 
+Add it up before writing the board. Popeye's first build didn't fit:
+`lib/z80` (100 KB), the frame kernel's 64 KB, a 57 KB picture buffer,
+lib/arcade's 25 KB of screen copies, and 70 KB of ROMs as they are on
+the chips, before the board's own tables. What got it under:
+
+- **The ROMs through a scratch buffer.** Read the files into a big
+  buffer the game needs only later (the picture's), decode them into
+  the board's own arrays (decrypted, nibbles together, only the parts
+  it reads), and let the game have the buffer back. A set bigger than
+  the buffer goes in groups, each decoded before the next is read
+  (`lib/arcade/arcroms.h`: `arc_roms_place()`, then `arc_roms_load()`
+  with the room after the group).
+- **A pointer, not a copy.** A ROM the board reads as it is can stay
+  where it was loaded, if that place stays its own: keep a pointer to it
+  in the board's state instead of copying it out.
+- **Graphics at the bits they have.** Four-colour sprites decoded to a
+  byte a pixel take four times what they need. Keep them at 2 bits a
+  pixel (`lib/scalen/scfit.h`'s `scfit_sprite_half2()` does it for
+  sprites drawn at half size), or decode each one as it's drawn.
+- **`-DZ80_COMPACT`**, for 15 KB at 2% of the speed (above).
+
 ## Testing on the Mac first
 
 Compile the core and your encoder for the Mac against the kit's models.

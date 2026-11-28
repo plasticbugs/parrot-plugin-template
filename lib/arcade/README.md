@@ -16,7 +16,7 @@ The board itself (its CPUs, video and sound chips) stays in the plugin.
 | `arcdac3.h` | the DAC's table, made by `tools/mkdac3.py` from `tools/ladder.json` |
 | `arcscreen.h`, `arcscreen.c` | the picture wanted and the console's video RAM, and the lists that bring one to the other |
 | `arcrun.h` | how far to run the board for each list, which VBLANK to draw, the lists run again, and the coin |
-| `arcroms.h`, `arcroms.c` | the ROMs from the card by size and CRC-32, loose or zipped |
+| `arcroms.h`, `arcroms.c` | the ROMs from the card by size and CRC-32, loose or zipped, through a scratch buffer, or from memory |
 | `test.c` | the smoke test (`lib/test.sh`) |
 
 Add the four `.c` files to the plugin's sources, with the SDK's
@@ -75,6 +75,32 @@ for (;;) {
 `test/arcade` is this loop with a made-up board, and `test/run.sh
 arcade` runs it on the console's model and in MAME. `arcade-late` makes
 it late now and then, and checks the note's count against the model's.
+
+## RAM
+
+The ROMs as they are on the chips are often more than the board needs
+and more than the cart can keep beside everything else. Read them into a
+scratch buffer the game uses only later (the picture's), decode them
+into the board's own arrays, and give the buffer back:
+
+```c
+size_t used = arc_roms_place(group, n, scratch);       // each one's `to`, one after another
+uint32_t found = arc_roms_load(&fs, "/GAME", "/GAME.ZIP", group, n,
+                               scratch + used, room - used, tick);   // the zip's pieces after them
+decode(scratch);                                        // decrypt, interleave, nibbles together
+```
+
+A set too big for the buffer goes in groups, each decoded before the
+next is read over it. Popeye reads 70 KB that way through its 57 KB
+picture buffer: the program, text and PROMs, then the sprites. A ROM the
+board reads as it is can stay where it was loaded, with a pointer to it,
+if nothing else uses that place.
+
+A bench for `tools/armcount` has no card: it gets the user's zip with
+`--load bench_data=game.zip` into a fixed array. `arc_zip_size()` finds
+where the zip ends in it, and `arc_roms_take_mem()` reads the ROMs from
+it as `arc_roms_load()` does from the card (`docs/testing.md`, "Fast
+enough on the cart").
 
 ## The numbers
 

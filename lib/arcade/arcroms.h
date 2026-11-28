@@ -20,8 +20,21 @@
 //   };
 //   uint32_t found = arc_roms_load(fs, "/TIMEPLT", "/TIMEPLT.ZIP", roms, n, buf, max, tick);
 //   if (found != ARC_ROMS_ALL(n)) { ... arc_roms_missing(roms, n, found, &first) ... }
+//
+// When RAM is short, read the files into a scratch buffer (a big one the
+// game uses later, such as the picture's) and decode them from there into
+// the board's own arrays: decrypt, interleave, put nibbles together, or
+// keep a pointer to them instead of a copy if the scratch stays theirs. A
+// set too big for the scratch goes in groups, each found and decoded
+// before the next is read (README.md, "RAM"):
+//
+//   size_t used = arc_roms_place(group0, n0, scratch);     // their `to`s, one after another
+//   found = arc_roms_load(fs, home, zip, group0, n0, scratch + used, room - used, tick);
+//   decode_group0(scratch);                                 // into the board's arrays
+//   used = arc_roms_place(group1, n1, scratch); ...         // the next group over it
 #pragma once
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #include "cvsd.h"                       // fs_t (the SDK's sdplayer/fsro.h)
@@ -55,3 +68,15 @@ int arc_roms_missing(const arc_rom_t *roms, int n, uint32_t found, const char **
 typedef bool (*arc_read_fn)(void *ctx, uint32_t pos, uint8_t *dst, uint32_t n);
 uint32_t arc_roms_take(arc_read_fn read, void *ctx, uint32_t size, const arc_rom_t *roms, int n, uint32_t found,
                        uint8_t *buf, uint32_t max);
+
+// ---- a scratch buffer, and a set in memory ----------------------------------------------
+// Each ROM's `to` set to the next place in scratch, in the list's order;
+// returns the bytes they take (the room for the zip's pieces is after).
+size_t arc_roms_place(arc_rom_t *roms, int n, uint8_t *scratch);
+// A file already in memory (a zip, or one ROM), as arc_roms_take reads one.
+uint32_t arc_roms_take_mem(const uint8_t *file, uint32_t size, const arc_rom_t *roms, int n, uint32_t found,
+                           uint8_t *buf, uint32_t max);
+// A zip's size in a buffer bigger than it with anything after it, such as
+// armcount's --load into a fixed array (docs/testing.md): up to the end of
+// its last end record. 0: no zip in it.
+uint32_t arc_zip_size(const uint8_t *buf, uint32_t max);
