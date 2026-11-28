@@ -27,6 +27,14 @@ set -e
 kit=$(cd "$(dirname "$0")/.." && pwd)
 out=${TMPDIR:-/tmp}/parrotcart-test
 mkdir -p "$out"
+# a name that isn't a test here would run nothing and pass: say so instead
+names=$(sed -n 's/^if wanted \([A-Za-z0-9_-]*\);.*/\1/p' "$0" | sort -u)
+for want in "$@"; do
+    printf '%s\n' "$names" | grep -qx -- "$want" || {
+        echo "test/run.sh: no test called \"$want\". The tests:" $names >&2
+        exit 2
+    }
+done
 nl='
 '
 status=0
@@ -426,5 +434,7 @@ if wanted vendor; then
         echo "  FAIL: UBSan reported lib/, which --vendor builds without it"; status=1
     else echo "  lib/ (--vendor): no warnings, and nothing from UBSan"; fi
 fi
-[ $status = 0 ] && echo "all checks passed (pictures: $out/*/screen.png)"
+# (tools/new-plugin.py finds the end of the tests by this line's start)
+[ $status = 0 ] && if [ $have_mame = 1 ]; then echo "all checks passed (pictures: $out/*/screen.png)"
+else echo "all checks passed on the models, with no MAME step (above: why) (pictures: $out/*/screen.png)"; fi
 exit $status

@@ -8,6 +8,11 @@ test/run.sh hello sound        # some of them
 NO_MAME=1 test/run.sh          # without the MAME step
 ```
 
+A name that isn't one of its tests stops it with the list of them, so
+a typo can't pass by testing nothing. When the MAME step didn't run, the
+last line says so (`all checks passed on the models, with no MAME
+step`), and the first lines say why.
+
 `test/run.sh` compiles each plugin's `main.c` for your computer and runs
 it against models of everything on the cart (`test/host/host.c`):
 
