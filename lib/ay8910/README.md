@@ -13,12 +13,15 @@ list at a time, without losing a sample's worth of MAME's output.
 |---|---|
 | `ay8910.h` | the API, with an example |
 | `ay8910.c` | the chips |
+| `aycart.h` | the cart's samples from the chips: the bins of ticks, the resting level off, the DAC's int16 |
+| `aynet.h` | the outputs through the board's resistors, for `AY8910_RESISTOR_OUTPUT` (Popeye) |
 | `test.c` | the test: the tables against MAME's code, runs against ticks, and random streams against a tick-by-tick model of MAME's loop |
 | `proof/aytap.lua` | MAME's side of the proof: each AY write logged with its time, and each AY's stream saved |
 | `proof/replay.c` | the lib's side: the writes replayed, each sample and each run compared with MAME's |
 | `proof/compare.sh` | the two together, for Jungle King, Popeye or Time Pilot |
 | `proof/tpaycmp.c` | the lib beside the Time Pilot plugin's own AY code |
 | `proof/bench.c` | the cost on the cart, for `tools/armcount` |
+| `proof/ppnet.c` | the Popeye plugin's sound made with `aynet.h` and `aycart.h`, to check them against its own |
 
 ## Where it came from
 
@@ -146,42 +149,58 @@ calls of `ay8910_run` should make sound more often, or watch `early`.
 
 ### The cart's samples
 
-The cart plays samples through the console's DAC, 100 a list (5,962 a
-second). Each sample is the mean of a few runs (bins), each output's
-mean taken through its route's gain and the board's filter, then summed,
-the resting level taken off and scaled to the DAC's levels. This is the
-Time Pilot plugin's way (`src/tpsnd.c`):
+The cart plays samples through the console's DAC: `lib/arcade` sends 100
+a list, one list every 60,359 of the console's cycles
+(`ARC_PCM_PERIOD_T`), about 5,930 a second (`ARC_PCM_RATE_Q8`). The
+board's sound gets there in five steps:
+
+1. **Bins.** A sample is the mean of 2 bins, each a run of the chip's
+   ticks (`ay8910_run`), about 11,860 bins a second. The board's filters
+   and network run once a bin, so a bin must be short beside them, and 2
+   is as many as the cart's budget allows: Time Pilot's two AYs cost
+   1.4 ms a list that way (below). A bin's ticks come as a whole part
+   and a remainder, so over a whole game the ticks made are exactly the
+   ticks heard and nothing drifts against the board.
+2. **The mean.** A bin's sum over its ticks, divided by its ticks, is
+   each output's mean level. It's exact: `ay8910_run` gives what the
+   ticks would add up to.
+3. **The board.** Each output through its route's gain (MAME's
+   `add_route`), then its filters: an RC low-pass is `ay8910_rc_k(r, c,
+   bin_hz)`, worked out at the bins' rate, not the chip's as MAME's are,
+   which is close for filters in the audible range. Outputs through
+   resistors go through `aynet.h` instead (below). Sum what reaches the
+   speaker.
+4. **The resting level off.** MAME's output sits at a level (a DC
+   offset) that moves with the volumes. A high-pass with its pole at
+   15 Hz takes it off, as a coupling capacitor would, so
+   the DAC swings about its middle and has its whole range for the
+   sound. 15 Hz is under anything a game plays, and settles in a tenth
+   of a second.
+5. **The DAC.** Times the DAC's levels for 1.0 of the board's output
+   (its loudness: `tools/loudness.sh`), times 64, since `lib/arcade`
+   takes 64 to a level, clamped to +-32,767, and rounded to `int16_t`.
+   A list's `ARC_PCM_N` of them go to `arc_dac_samples()`.
+
+`aycart.h` does steps 1, 4 and 5:
 
 ```c
-#define PCM_N 100u                      // samples a list
-#define LIST_T 60036u                   // a list in the console's T
-#define CONSOLE_HZ 3579545u
-#define OVER 2u                         // bins a sample: 11,925 a second
-#define LEVELS 1900.0f                  // DAC levels for MAME's 1.0 (Time Pilot's)
+#include "arcade/arcdac.h"
+#include "ay8910/aycart.h"
 
-static uint64_t num, den, rem;          // the bins' ticks, a whole part and a remainder, so nothing drifts
-static float fk[3], fy[3], hp_a, hp_x, hp_y;
+static aycart_t snd;
+static float fk[3], fy[3];              // each output's RC filter
 
 void snd_init(void) {
-    num = (uint64_t)ay.rate * LIST_T;
-    den = (uint64_t)PCM_N * CONSOLE_HZ * OVER;
-    float bins = (float)PCM_N * CONSOLE_HZ * OVER / LIST_T;
-    for (int i = 0; i < 3; i++) fk[i] = ay8910_rc_k(1000.0 * 5100.0 / 6100.0, 220e-9, bins);   // 1 for no filter
-    hp_a = expf(-2.0f * 3.14159265f * 15.0f / ((float)PCM_N * CONSOLE_HZ / LIST_T));         // a pole at 15 Hz
+    aycart_init(&snd, ay.rate, ARC_PCM_PERIOD_T, ARC_PCM_N, ARC_CONSOLE_HZ, 2, 15.0f, 1900.0f);
+    for (int i = 0; i < 3; i++) fk[i] = ay8910_rc_k(1000.0 * 5100.0 / 6100.0, 220e-9, aycart_bin_hz(&snd));
 }
 
-static int next_bin(void) {
-    int n = (int)(num / den);
-    rem += num % den;
-    if (rem >= den) { rem -= den; n++; }
-    return n;
-}
-
-void snd_pcm(int16_t *out, int count) {
-    for (int k = 0; k < count; k++) {
+void snd_list(arc_dac_t *dac) {          // a list's samples
+    int16_t pcm[ARC_PCM_N];
+    for (int k = 0; k < ARC_PCM_N; k++) {
         float x = 0;
-        for (unsigned b = 0; b < OVER; b++) {
-            int n = next_bin();
+        for (int b = 0; b < snd.over; b++) {
+            const int n = aycart_ticks(&snd);
             float s[3] = {0, 0, 0};
             ay8910_run(&ay, n, s);
             for (int i = 0; i < 3; i++) {
@@ -189,26 +208,157 @@ void snd_pcm(int16_t *out, int count) {
                 x += fy[i];
             }
         }
-        x /= OVER;
-        hp_y = hp_a * (hp_y + x - hp_x);    // the resting level off
-        hp_x = x;
-        float v = hp_y * LEVELS * 64.0f;    // 64 to a DAC level
-        if (v > 32767.0f) v = 32767.0f;
-        if (v < -32767.0f) v = -32767.0f;
-        out[k] = (int16_t)lrintf(v);
+        pcm[k] = aycart_sample(&snd, x / snd.over);
     }
+    arc_dac_samples(dac, pcm, ARC_PCM_N);
 }
 ```
 
-The samples then go to the DAC: `lib/arcade`'s `arc_dac_samples()` takes
-a list's `ARC_PCM_N` of them, or the plugin's own list code does. The filters run at the
-bins' rate, not at the chip's as MAME's do, which is close at these
-cut-offs. A board whose AY drives something else has to model that part
-itself. Popeye's AY has `AY8910_RESISTOR_OUTPUT` with 2,000 ohm loads,
-so each output is the chip's resistance in ohms, and MAME's netlist
-turns the three into a voltage. That network is the board's. Jungle
-King's port writes drive its DAC through `port_w`, which the lib calls
-at once and never queues.
+That is the Time Pilot plugin's sound (`src/tpsnd.c`), its filter and
+gains as MAME's driver has them, with the list's length `lib/arcade`
+uses. Make the samples only from ticks the board has already queued
+writes for: a list's samples are a list behind the board (`lib/arcade`'s
+`arc_run_t` keeps a lead for this).
+
+A board whose AY drives something else has to model that part itself.
+Jungle King's port writes drive its DAC through `port_w`, which the lib
+calls at once and never queues.
+
+### Resistor output
+
+With `AY8910_RESISTOR_OUTPUT` each output is the chip's resistance, in
+ohms, from the supply, and MAME's netlist makes the sound from the
+board's resistors (Popeye's `nl_popeye.cpp`). A mean of resistances
+means nothing to the network, but a current does: seen from past its
+load, an output is a current I in parallel with a conductance G, and G
+is a straight line in I. So `aynet.h` puts each level's current in the
+chip's tables (`aynet_tables`), `ay8910_run` sums currents, and a bin's
+mean current gives the network what the ticks would.
+
+The network it solves is the one most such boards have. Each output is
+a leg:
+
+```
+supply v --[ the AY's r ]--+--[ r_series ]--+--[ r_mix ]--+-- output node
+                           |                |             |
+                        r_load           c (if any)     loads to ground
+```
+
+and the legs, up to 8 from any number of chips, meet at the output
+node. `r_load` 0 is no load, `r_series` 0 no resistor, and `r_mix` 0 ties
+the leg straight to the output node. A node without a capacitor settles
+at once; one with a capacitor moves a bin at a time towards where the
+rest of the network would hold it, exactly for a bin's inputs. The
+output node's own capacitor and what comes after it are left out but
+for its load: the coupling capacitor and the output stage go into the
+high-pass above. Popeye:
+
+```c
+#include "ay8910/aycart.h"
+#include "ay8910/aynet.h"
+
+static aynet_t net;
+static aycart_t snd;
+
+void snd_init(void) {                   // after ay8910_init, with AY8910_RESISTOR_OUTPUT
+    aycart_init(&snd, ay.rate, ARC_PCM_PERIOD_T, ARC_PCM_N, ARC_CONSOLE_HZ, 2, 15.0f, 1300.0f);
+    aynet_init(&net, aycart_bin_hz(&snd));
+    aynet_load(&net, 120000);                           // R61
+    aynet_load(&net, 255000);                           // R62 and R64, through C7
+    aynet_leg(&net, 5.0, 2000, 2000, 20000, 0.047e-6);  // A: R52, R53, R51 and C4
+    aynet_leg(&net, 5.0, 2000, 2000, 30000, 0);         // B: R55, R56, R57 (C5's 330 pF settles in a microsecond)
+    aynet_leg(&net, 5.0, 2000, 2000, 30000, 0);         // C: R58, R59, R60
+    for (int k = 0; k < 3; k++) aynet_tables(&net, k, &ay, k);
+}
+
+// a bin: the output node's voltage
+float snd_bin(int n) {
+    float s[3] = {0, 0, 0}, i[3];
+    ay8910_run(&ay, n, s);
+    for (int k = 0; k < 3; k++) i[k] = s[k] / (float)n;
+    return aynet_bin(&net, i);
+}
+```
+
+and its samples as above, with `snd_bin` for the board's step. What
+`aynet.h` has:
+
+- `aynet_init(net, bin_hz)`, `aynet_load(net, r)`: the network, and a
+  load from the output node to ground (as many as the board has).
+- `aynet_leg(net, v, r_load, r_series, r_mix, c)`: a leg, in the order
+  `aynet_bin` takes their currents. Returns its number, or -1 past 8.
+- `aynet_tables(net, leg, ay, output)`: the AY's output's levels become
+  the leg's currents. Once, after `ay8910_init`.
+- `aynet_current(net, leg, r)`: the leg's current for a resistance.
+- `aynet_bin(net, i)`: each leg's mean current over a bin to the output
+  node's voltage.
+
+It runs in float, a few dozen operations a bin. With several capacitors,
+each moves with the others held for the bin, which is close when their
+time constants are longer than a bin (85 us).
+
+How it was checked (`test.c`, every run of `lib/test.sh`):
+
+- A leg's current and conductance against the network worked out
+  directly, for loads, series resistors and supplies of every size: to
+  2e-7 and 2e-6.
+- Popeye's network against the Popeye plugin's own sums (its
+  `ppsnd.c`, copied into the test) over 300,000 bins of random
+  currents: within 2e-6 of its peak. The currents in the tables match
+  its `5 / (2R + 2000)`.
+- Popeye's network against all of MAME's netlist for it up to the
+  output node (every resistor and capacitor in `nl_popeye.cpp`, stepped
+  400 times a bin), with the AY's levels from the lib held for a bin at
+  a time: without the output node's 680 pF, 0.3 mV apart at worst in
+  1 V (77 dB under in RMS); with it, 12 mV (46 dB under), since that
+  capacitor is a pole near 28 kHz, above what the cart plays.
+- Legs tied straight to the output node, against their currents over
+  their conductances.
+
+And against the plugin itself: `proof/ppnet.c` is the Popeye plugin's
+sound with `aynet.h` and `aycart.h`, built into its Mac host in place of
+its `src/ppsnd.c`. Over 7,300 frames of its played game (MAME 0.288's
+board, its own test script), the cart's 722,205 samples are the same but
+for 760 that are 1 apart (rounding), and its 5.8 million samples at
+48 kHz are at most 1.2e-7 V apart.
+
+```sh
+PP=<parrot-plugin-popeye>; sdk=$PP/sdk/firmware/revc/sdk
+cc -std=c11 -O2 -I$PP/src -I$KIT/lib -I$sdk $PP/test/pp/pphost.c $PP/src/pp.c $PP/src/pproms.c $PP/src/ppvid.c \
+    $PP/src/ppcv.c $KIT/lib/ay8910/proof/ppnet.c $PP/lib/arcade/arcroms.c $PP/lib/arcade/arcscreen.c \
+    $PP/lib/arcade/arclist.c $PP/lib/scalen/scalen.c $KIT/lib/ay8910/ay8910.c $sdk/swzip.c $sdk/../sdplayer/fsro.c \
+    -lm -o $TMPDIR/ppnet
+$TMPDIR/ppnet -roms <your popeye.zip> -frames 7300 -script <a script> -cartsnd $TMPDIR/net.s16
+```
+
+(and the same with `$PP/src/ppsnd.c` for the plugin's own).
+
+### Against MAME's sound
+
+`tools/samplecmp.py` compares the cart's samples with MAME's sound
+(standard library only):
+
+```sh
+tools/samplecmp.py mame.wav cart.s16                    # MAME's -wavwrite, the cart's samples as raw int16
+tools/samplecmp.py mame.wav model.f32@48000 --at 12000  # a model's own output, raw float32 at 48 kHz
+tools/samplecmp.py --self-test
+```
+
+It reads WAV files (16-bit or float, channels averaged), raw `int16`
+(`.s16`, at the cart's rate unless `@RATE` says) and raw `float32`
+(`.f32@RATE`). It averages the faster one over each of the slower one's
+samples, takes both through a 20 Hz high-pass, finds how late the cart
+is (to one of MAME's samples), and prints each one's peak and RMS in
+dBFS, the correlation, the gain (MAME over the cart) and the
+difference's level under MAME's, leaving out MAME's clipped samples, and
+the worst second. `--min-corr` makes it exit 1 under a correlation, for
+a test.
+
+Popeye's played game, MAME 0.288's `-wavwrite` against the plugin's
+cart samples: correlation 0.977, the difference 13.4 dB under MAME's
+(lined up only to the nearest cart sample, 0.971 and 12.4 dB). Its 48 kHz model at 12 kHz: 0.9986 and 25.5 dB. The
+rest is MAME's netlist beyond the output node and what 5,930 samples a
+second can't carry.
 
 ## What it costs on the cart
 
@@ -263,7 +413,8 @@ It checks:
 - 20 million ticks of random writes into five chips (an AY and a YM
   with three outputs, an AY and a YM with one, an AY with resistances),
   against a model that follows MAME's loop line by line. Every tick
-  matches, and every run matches the sum of its ticks.
+  matches, and every run matches the sum of its ticks;
+- `aynet.h` and `aycart.h`, as "Resistor output" says.
 
 It prints `ay8910: all passed` and exits 0. It covers every line of
 `ay8910.c`.

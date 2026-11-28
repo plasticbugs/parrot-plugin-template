@@ -14,7 +14,10 @@
 //   - MAME's tables: the legacy levels, and every entry of the 3D table on
 //     both chips (built here as build_3D_table does it);
 //   - the bus: reads with MAME's masks, the latch, the ports and their
-//     callbacks, reset, and that a write of the same value isn't queued.
+//     callbacks, reset, and that a write of the same value isn't queued;
+//   - aynet.h against the network worked out directly, against the Popeye
+//     plugin's own sums, and against MAME's netlist for Popeye stepped
+//     finely; aycart.h's bins, high-pass, scale and clamp.
 // Exits 1 on a failure. Build and run (README.md):
 //   cc -std=c11 -O1 -g -fsanitize=address,undefined -Wall -Wextra -Ilib lib/ay8910/test.c -o /tmp/aytest -lm && /tmp/aytest
 #include <math.h>
@@ -23,6 +26,8 @@
 #include <string.h>
 
 #include "ay8910/ay8910.c"
+#include "ay8910/aycart.h"
+#include "ay8910/aynet.h"
 
 static int fails;
 #define CHECK(cond, ...) do { if (!(cond)) { fails++; if (fails < 40) { printf("FAIL line %d: ", __LINE__); printf(__VA_ARGS__); printf("\n"); } } } while (0)
@@ -646,6 +651,280 @@ static void test_owed_noise(void) {
     CHECK(same_state(&a, &b), "owed noise: state");
 }
 
+// ---------------------------------------------------------------------------
+// aynet.h: a leg's Norton source against the network worked out directly;
+// Popeye's network against the Popeye plugin's own sums (ppsnd.c, copied
+// here) and against the whole of MAME's netlist (nl_popeye.cpp's parts, up
+// to the output node) stepped finely; legs tied straight to the output
+
+// the leg worked out directly: the AY's r from v, r_load, then r_series
+static void norton(double v, double r, double rl, double rs, double *i, double *g) {
+    double vth = v, rth = r;
+    if (rl > 0) {
+        vth = v * rl / (r + rl);
+        rth = r * rl / (r + rl);
+    }
+    rth += rs;
+    *i = vth / rth;
+    *g = 1.0 / rth;
+}
+
+static void test_aynet_norton(void) {
+    static const double rls[] = {0, 470, 1000, 2000, 10000, 100000}, rss[] = {0, 100, 2000, 47000};
+    aynet_t net;
+    aynet_init(&net, 12000);
+    double worst_i = 0, worst_g = 0;
+    for (int t = 0; t < 4000; t++) {
+        const double v = 3 + rn(10), rl = rls[rn(6)], rs = rss[rn(4)], r = 50 * pow(2e4, rn(1000) / 1000.0);
+        net.n = 0;
+        aynet_leg(&net, v, rl, rs, 10000, 0);
+        double i, g;
+        norton(v, r, rl, rs, &i, &g);
+        const float ai = aynet_current(&net, 0, r), ag = net.leg[0].g0 + net.leg[0].gi * ai;
+        worst_i = fmax(worst_i, fabs(ai - i) / i);
+        worst_g = fmax(worst_g, fabs(ag - g) / g);
+    }
+    CHECK(worst_i < 2e-7 && worst_g < 2e-6, "aynet: a leg's current off by %g, its conductance by %g (relative)", worst_i, worst_g);
+}
+
+// the Popeye plugin's ppsnd_bin (ppsnd.c, 0.1.0), its arithmetic as it is
+typedef struct { float dt_c, va; } pp_ref_t;
+static float pp_ref_bin(pp_ref_t *r, float ia, float ib, float ic) {
+    const float G_OA = 1.0f / 20000.0f, G_OB = 1.0f / 30000.0f, G_OC = 1.0f / 30000.0f;
+    const float G_OUT = 1.0f / 120000.0f + 1.0f / 255000.0f;
+    const float kb = G_OB / (2.5e-4f + 0.1f * ib + G_OB);
+    const float kc = G_OC / (2.5e-4f + 0.1f * ic + G_OC);
+    const float d = 1.0f / (G_OA + G_OB + G_OC + G_OUT - kb * G_OB - kc * G_OC);
+    const float p = (kb * ib + kc * ic) * d;
+    const float g = 2.5e-4f + 0.1f * ia + G_OA - G_OA * G_OA * d;
+    const float target = (ia + G_OA * p) / g;
+    const float a = g * r->dt_c;
+    r->va += (target - r->va) * (1.0f - expf(-a));
+    return G_OA * r->va * d + p;
+}
+
+// Popeye's network (nl_popeye.cpp): R52, R53, R51 and C4 for A, 2k, 2k
+// and 30k for B and C (their 330 pF settle in a microsecond), R61 and the
+// output stage's bias through C7
+static void pp_net(aynet_t *net, double bin_hz) {
+    aynet_init(net, bin_hz);
+    aynet_load(net, 120000);
+    aynet_load(net, 255000);
+    aynet_leg(net, 5.0, 2000, 2000, 20000, (double)0.047e-6f);
+    aynet_leg(net, 5.0, 2000, 2000, 30000, 0);
+    aynet_leg(net, 5.0, 2000, 2000, 30000, 0);
+}
+
+// the currents an AY's levels give (its resistances from the lib, as Popeye's)
+static float pp_levels[16];
+static void pp_currents(const aynet_t *net) {
+    ay8910_t ay;
+    ay8910_config_t cfg = {2000000, AY8910_AY, AY8910_RESISTOR_OUTPUT, {2000, 2000, 2000}, NULL, NULL, NULL, NULL};
+    ay8910_init(&ay, &cfg);
+    for (int k = 0; k < 16; k++) pp_levels[k] = aynet_current(net, 0, ay.vol[0][k]);
+}
+
+// a bin's mean current: a level, or a mix of two (a tone in the bin)
+static float pp_mean(void) {
+    const float a = pp_levels[rn(16)], b = pp_levels[rn(16)];
+    const float f = (float)rn(1001) / 1000.0f;
+    return a * f + b * (1 - f);
+}
+
+static void test_aynet_popeye(void) {
+    const double bin_hz = 11861.0;
+    aynet_t net;
+    pp_net(&net, bin_hz);
+    pp_currents(&net);
+    pp_ref_t ref = {(float)(1.0 / bin_hz / 0.047e-6f), 0};
+    double worst = 0, peak = 0;
+    for (int b = 0; b < 300000; b++) {
+        float i[3] = {pp_mean(), pp_mean(), pp_mean()};
+        if (rn(64) == 0) i[0] = i[1] = i[2] = pp_levels[0];        // silence now and then
+        const float x = aynet_bin(&net, i), y = pp_ref_bin(&ref, i[0], i[1], i[2]);
+        worst = fmax(worst, fabs(x - y));
+        peak = fmax(peak, fabs(y));
+    }
+    CHECK(worst <= 2e-6 * peak, "aynet: Popeye's network off the plugin's by %g V (its peak %g V)", worst, peak);
+    // the currents Popeye's ppsnd.c puts in the tables: 5 / (2 R + 2000)
+    ay8910_t a, b;
+    ay8910_config_t cfg = {2000000, AY8910_AY, AY8910_RESISTOR_OUTPUT, {2000, 2000, 2000}, NULL, NULL, NULL, NULL};
+    ay8910_init(&a, &cfg);
+    ay8910_init(&b, &cfg);
+    for (int k = 0; k < 3; k++) aynet_tables(&net, k, &a, k);
+    double tw = 0;
+    for (int c = 0; c < 3; c++) {
+        for (int l = 0; l < 16; l++) tw = fmax(tw, fabs(a.vol[c][l] - 5.0 / (2.0 * b.vol[c][l] + 2000.0)) / a.vol[c][l]);
+        for (int l = 0; l < 32; l++) tw = fmax(tw, fabs(a.env[c][l] - 5.0 / (2.0 * b.env[c][l] + 2000.0)) / a.env[c][l]);
+    }
+    CHECK(tw < 2e-7, "aynet: the tables' currents off Popeye's by %g (relative)", tw);
+}
+
+// Gaussian elimination, n unknowns (in place)
+static void solve(int n, double a[][9], double *x) {
+    for (int c = 0; c < n; c++) {
+        int p = c;
+        for (int r = c + 1; r < n; r++)
+            if (fabs(a[r][c]) > fabs(a[p][c])) p = r;
+        for (int k = 0; k <= n; k++) {
+            const double t = a[c][k];
+            a[c][k] = a[p][k];
+            a[p][k] = t;
+        }
+        for (int r = c + 1; r < n; r++) {
+            const double f = a[r][c] / a[c][c];
+            for (int k = c; k <= n; k++) a[r][k] -= f * a[c][k];
+        }
+    }
+    for (int c = n - 1; c >= 0; c--) {
+        double t = a[c][n];
+        for (int k = c + 1; k < n; k++) t -= a[c][k] * x[k];
+        x[c] = t / a[c][c];
+    }
+}
+
+// MAME's netlist for Popeye up to its output node, every part as
+// nl_popeye.cpp has it, stepped by backward Euler: nodes 0-2 the AY's side
+// of R52/R55/R58, 3-5 C4/C5/C6, 6 the output node (C40, R61, and the
+// output stage's 255k through C7, a short at these rates)
+static double nl_v[7];
+static void nl_step(const double r_ay[3], double h, double c40) {
+    static const double r_load[3] = {2000, 2000, 2000}, r_ser[3] = {2000, 2000, 2000}, r_mix[3] = {20000, 30000, 30000};
+    static const double cap[3] = {0.047e-6, 330e-12, 330e-12};
+    double a[7][9];
+    memset(a, 0, sizeof a);
+    for (int k = 0; k < 3; k++) {
+        const double gay = 1 / r_ay[k], gl = 1 / r_load[k], gs = 1 / r_ser[k], gm = 1 / r_mix[k];
+        a[k][k] += gay + gl + gs;           // the AY's side: from 5 V, to ground, on to the capacitor's node
+        a[k][3 + k] -= gs;
+        a[k][7] += gay * 5.0;
+        a[3 + k][3 + k] += gs + gm + cap[k] / h;
+        a[3 + k][k] -= gs;
+        a[3 + k][6] -= gm;
+        a[3 + k][7] += cap[k] / h * nl_v[3 + k];
+        a[6][6] += gm;
+        a[6][3 + k] -= gm;
+    }
+    a[6][6] += 1 / 120000.0 + 1 / 255000.0 + c40 / h;
+    a[6][7] += c40 / h * nl_v[6];
+    double x[7];
+    double m[7][9];
+    for (int r = 0; r < 7; r++) {
+        for (int k = 0; k < 7; k++) m[r][k] = a[r][k];
+        m[r][7] = a[r][7];
+    }
+    // (solve wants the right side in column n: here 7)
+    solve(7, m, x);
+    memcpy(nl_v, x, sizeof x);
+}
+
+// c40: the output node's capacitor (aynet leaves it out: with Popeye's
+// 680 pF the output lags a bin's step by about 6 us, a pole near 28 kHz)
+static void netlist_run(double c40, double *worst, double *peak, double *db) {
+    const double bin_hz = 11861.0;
+    const int steps = 400;              // a bin, finely
+    aynet_t net;
+    pp_net(&net, bin_hz);
+    ay8910_t ay;
+    ay8910_config_t cfg = {2000000, AY8910_AY, AY8910_RESISTOR_OUTPUT, {2000, 2000, 2000}, NULL, NULL, NULL, NULL};
+    ay8910_init(&ay, &cfg);
+    memset(nl_v, 0, sizeof nl_v);
+    double err2 = 0, sig2 = 0;
+    *worst = *peak = 0;
+    int lv[3] = {0, 0, 0};
+    for (int b = 0; b < 6000; b++) {
+        // each output's level for the bin: held for a while, then another (a tone, slowly)
+        for (int k = 0; k < 3; k++)
+            if (rn(8) == 0) lv[k] = rn(16);
+        double r[3];
+        float i[3];
+        for (int k = 0; k < 3; k++) {
+            r[k] = ay.vol[k][lv[k]];
+            i[k] = aynet_current(&net, k, r[k]);
+        }
+        for (int s = 0; s < steps; s++) nl_step(r, 1.0 / bin_hz / steps, c40);
+        const float x = aynet_bin(&net, i);
+        if (b < 200) continue;          // (both from rest: the first bins settle)
+        const double e = x - nl_v[6];
+        *worst = fmax(*worst, fabs(e));
+        *peak = fmax(*peak, fabs(nl_v[6]));
+        err2 += e * e;
+        sig2 += nl_v[6] * nl_v[6];
+    }
+    *db = 10 * log10(sig2 / (err2 + 1e-30));
+}
+
+static void test_aynet_netlist(void) {
+    double worst, peak, db;
+    netlist_run(0, &worst, &peak, &db);
+    CHECK(worst < 1e-3 * peak, "aynet: Popeye's network off MAME's netlist by %g V at worst (its peak %g V)", worst, peak);
+    printf("aynet: Popeye's network against its netlist without C40: worst %.2g V of %.2g V, %.0f dB under\n", worst, peak, db);
+    netlist_run(680e-12, &worst, &peak, &db);
+    CHECK(worst < 2e-2 * peak && db > 40, "aynet: Popeye's network off MAME's netlist with C40 by %g V at worst (%.0f dB under)", worst, db);
+    printf("aynet: and with C40, which it leaves out: worst %.2g V, %.0f dB under\n", worst, db);
+}
+
+static void test_aynet_tied(void) {
+    aynet_t net;
+    aynet_init(&net, 12000);
+    aynet_load(&net, 10000);
+    aynet_leg(&net, 5.0, 1000, 0, 0, 0);       // tied straight to the output
+    aynet_leg(&net, 5.0, 0, 470, 0, 0);
+    aynet_leg(&net, 5.0, 2200, 1000, 0, 1e-6); // (a capacitor needs a mixing resistor: none here)
+    double worst = 0;
+    for (int t = 0; t < 1000; t++) {
+        const double r[3] = {100 + rn(100000), 100 + rn(100000), 100 + rn(100000)};
+        static const double rl[3] = {1000, 0, 2200}, rs[3] = {0, 470, 1000};
+        float i[3];
+        double si = 0, sg = 1 / 10000.0;
+        for (int k = 0; k < 3; k++) {
+            double ii, gg;
+            norton(5.0, r[k], rl[k], rs[k], &ii, &gg);
+            si += ii;
+            sg += gg;
+            i[k] = aynet_current(&net, k, r[k]);
+        }
+        worst = fmax(worst, fabs(aynet_bin(&net, i) - si / sg) / (si / sg));
+    }
+    CHECK(worst < 1e-5, "aynet: tied legs off by %g (relative)", worst);
+    CHECK(aynet_leg(&net, 5, 1, 1, 1, 0) == 3 && net.n == 4, "aynet: the fourth leg");
+    while (net.n < AYNET_LEGS) aynet_leg(&net, 5, 1, 1, 1, 0);
+    CHECK(aynet_leg(&net, 5, 1, 1, 1, 0) == -1, "aynet: a leg past AYNET_LEGS");
+}
+
+// aycart.h: the bins' ticks, the high-pass, the scale and the clamp
+static void test_aycart(void) {
+    aycart_t s;
+    aycart_init(&s, 250000, 60359, 100, 3579545, 2, 15.0f, 1300.0f);
+    uint64_t made = 0;
+    const uint64_t bins = 10000000;
+    int lo = 1 << 30, hi = 0;
+    for (uint64_t b = 0; b < bins; b++) {
+        const int n = aycart_ticks(&s);
+        made += (uint64_t)n;
+        if (n < lo) lo = n;
+        if (n > hi) hi = n;
+    }
+    CHECK(made == bins * s.num / s.den && hi - lo == 1, "aycart: %llu ticks in %llu bins, %llu wanted (bins of %d to %d)",
+          (unsigned long long)made, (unsigned long long)bins, (unsigned long long)(bins * s.num / s.den), lo, hi);
+    CHECK(fabs(aycart_bin_hz(&s) - 2 * 100.0 * 3579545 / 60359) < 1e-6, "aycart: bins a second");
+    // the resting level goes; a tone of 1 kHz stays, 64 to a level
+    aycart_init(&s, 250000, 60359, 100, 3579545, 2, 15.0f, 1300.0f);
+    int16_t last = 0;
+    int peak = 0;
+    for (int k = 0; k < (int)s.sample_hz * 2; k++) last = aycart_sample(&s, 0.4f);
+    for (int k = 0; k < (int)s.sample_hz; k++) {
+        const int16_t v = aycart_sample(&s, 0.4f + 0.1f * sinf(2 * 3.14159265f * 1000.0f * (float)k / (float)s.sample_hz));
+        if (k > (int)s.sample_hz / 2 && abs(v) > peak) peak = abs(v);
+    }
+    CHECK(abs(last) <= 1 && abs(peak - (int)(0.1 * 1300 * 64)) < 0.01 * 0.1 * 1300 * 64, "aycart: rest %d, a 1 kHz tone's peak %d of %d",
+          last, peak, (int)(0.1 * 1300 * 64));
+    aycart_init(&s, 250000, 60359, 100, 3579545, 2, 15.0f, 1300.0f);
+    CHECK(aycart_sample(&s, 1.0f) == 32767, "aycart: the clamp up");
+    aycart_init(&s, 250000, 60359, 100, 3579545, 2, 15.0f, 1300.0f);
+    CHECK(aycart_sample(&s, -1.0f) == -32767, "aycart: the clamp down");
+}
+
 int main(void) {
     test_tables();
     test_skips();
@@ -653,6 +932,11 @@ int main(void) {
     test_bus();
     test_owed_noise();
     test_streams();
+    test_aynet_norton();
+    test_aynet_popeye();
+    test_aynet_netlist();
+    test_aynet_tied();
+    test_aycart();
     if (fails) {
         printf("ay8910: %d FAILED\n", fails);
         return 1;

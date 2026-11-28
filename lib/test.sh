@@ -27,3 +27,5 @@ for t in z80 z80-compact z80-compact2 z80lite sched mcs48 sp0250 ay8910 m6809 m6
     $cc $flags -I"$kit/lib" -I"$sdk" "$kit/lib/$src/test.c" $extra -o "$out/$t"
     "$out/$t"
 done
+# tools/samplecmp.py, which lib/ay8910's README uses: on made-up sound
+python3 -I "$kit/tools/samplecmp.py" --self-test
