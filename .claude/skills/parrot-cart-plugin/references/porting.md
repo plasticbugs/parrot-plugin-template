@@ -567,6 +567,20 @@ with nothing to do, such as `(a >> 8) != last_i`: on Popeye that costs
 0.7% where calling it on every fetch costs 7%. Don't fake it with
 `Z80_OPCODE` (`lib/z80/README.md`, "The refresh callback").
 
+For a Z80 board, `lib/z80`'s `Z80_IDLE(cpu, pc)` skips a wait loop's
+turns without changing any frame, as `M6809_IDLE` does for the 6809.
+Define `Z80_IDLE_IF(cpu, pc)` to test the loops' first addresses, and
+call `z80_idle_wait(cpu, &w)` from `Z80_IDLE`. Fill `w` from the ROM's
+bytes with `z80_wait_loop()`, which knows NOP and JR loops, `DJNZ $`,
+`DEC` and `JR NZ` counts, and `LD A,(nn)`, `LD A,(HL)` and `BIT b,(HL)`
+polls. For a loop of the board's own, set `w.turn` and `w.r` by hand
+(Jungle King's sound CPU waits at `00BF` for 91 cycles a turn). It
+skips only when the CPU came round by itself, exactly one turn since it
+was last at the top, and never while an interrupt, a HALT or an EI's
+delay needs the core. Don't reach into `lib/z80`'s `PC` or
+`service_attention` from `Z80_TRACE` (`lib/z80/README.md`, "Wait
+loops").
+
 Some boards' video makes registers the game reads. Jungle King's
 `taitosj_v.cpp` works out which sprites touch each other and the layers
 in `screen_update`, into `m_collision_reg`, which the game reads at
