@@ -140,6 +140,10 @@ the sound mailbox, so the models write it to `sound.bin` beside
 `lists.bin`, and MAME plays it at its times. Give it the folder of a
 `test/run.sh` run instead (`tools/loudness.sh
 "${TMPDIR:-/tmp}/parrotcart-test/myplugin"`) and it measures that run.
+A plugin that needs more files or defines to build takes the same
+options as `test/run.sh`'s `run` and `test/host/build.sh`, after the
+folder: `tools/loudness.sh src 60 "$(cat test/game.script)" --src
+'../lib/arcade/arc*.c' --define Z80_COMPACT=1`.
 
 `-sound none` keeps MAME quiet on the computer, and `-wavwrite` still
 records. `wavlevel.py` gives each file's level in dBFS, leaving out its

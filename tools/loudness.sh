@@ -1,5 +1,5 @@
 #!/bin/sh
-# tools/loudness.sh PLUGIN_DIR [SECONDS] [SCRIPT]
+# tools/loudness.sh PLUGIN_DIR [SECONDS] [SCRIPT] [build options]
 # tools/loudness.sh RUN_DIR
 #
 # How loud a plugin is next to ordinary cartridges (docs/testing.md, "How
@@ -10,6 +10,12 @@
 # SECONDS (30 if not given). SCRIPT is the run's PC_SCRIPT, the controls
 # that make the plugin play (test/host/host.c says what it can hold).
 # Other PC_* settings come from the environment (PC_CARD, PC_OPEN ...).
+# A plugin that needs more to build takes the options test/host/build.sh
+# and test/run.sh take, anywhere after PLUGIN_DIR: --src PATTERN, --vendor
+# PATTERN, --include DIR and --define NAME[=V], as many as needed (an
+# arcade plugin on the kit's lib/, say:
+#   tools/loudness.sh src 60 "$(cat test/game.script)" --src '../lib/arcade/arc*.c' \
+#       --src ../lib/ay8910/ay8910.c --define Z80_COMPACT=1).
 # Given the folder of a run already made (one of test/run.sh's, with
 # lists.bin in it), it measures that run.
 #
@@ -28,11 +34,26 @@
 # The run and the recording (plugin.wav) are left in the run's folder.
 set -e
 kit=$(cd "$(dirname "$0")/.." && pwd)
-usage="usage: tools/loudness.sh PLUGIN_DIR [SECONDS] [SCRIPT], or tools/loudness.sh RUN_DIR"
+usage="usage: tools/loudness.sh PLUGIN_DIR [SECONDS] [SCRIPT] [--src P] [--vendor P] [--include DIR] [--define NAME], or tools/loudness.sh RUN_DIR"
+# the build's options, for test/host/build.sh, and the rest in their order
+# (a pattern has no spaces in it, as build.sh says)
+opts= n=0 p1= p2= p3=
+while [ $# -gt 0 ]; do
+    case $1 in
+        --src | --vendor | --include | --define)
+            [ $# -ge 2 ] || { echo "loudness: $1 wants a value" >&2; exit 2; }
+            opts="$opts $1 $2"; shift 2 ;;
+        --*) echo "loudness: no option $1 ($usage)" >&2; exit 2 ;;
+        *) n=$((n + 1)); [ $n -le 3 ] || { echo "$usage" >&2; exit 2; }
+           eval "p$n=\$1"; shift ;;
+    esac
+done
+set -- "$p1" "$p2" "$p3"
 dir=${1:?$usage}
 [ -d "$dir" ] || { echo "loudness: no folder $dir" >&2; exit 2; }
 dir=$(cd "$dir" && pwd)
 if [ -f "$dir/lists.bin" ]; then
+    [ -z "$opts" ] || { echo "loudness: $dir is a run already made: the build options are for a plugin's sources" >&2; exit 2; }
     run=$dir
     secs=${2:-600}                      # (MAME's backstop: the replay stops when the run's sound ends)
 else
@@ -41,9 +62,12 @@ else
     [ "$name" = src ] && name=$(basename "$(dirname "$dir")")
     run=${TMPDIR:-/tmp}/parrotcart-test/$name-loudness
     rm -rf "$run"; mkdir -p "$run"
-    if ! "$kit/test/host/build.sh" "$dir" "$run/run" 2>"$run/build.log"; then
+    set -f                              # (the patterns are build.sh's to expand)
+    # shellcheck disable=SC2086
+    if ! "$kit/test/host/build.sh" "$dir" "$run/run" $opts 2>"$run/build.log"; then
         echo "loudness: the Mac build failed:"; sed 's/^/  /' "$run/build.log" | head -20; exit 1
     fi
+    set +f
     PC_OUT=$run PC_END=$((secs * 1000)) PC_SCRIPT=${3:-$PC_SCRIPT} "$run/run" ||
         { echo "loudness: the run failed ($run/log.txt says why)"; exit 1; }
 fi
