@@ -538,6 +538,14 @@ timing, `M6809_WRITE_CYCLES` with `m6809_write_cycles()` gives each
 write's time, and `M6809_IDLE` with `m6809_idle_skip()` skips a wait
 loop's turns without changing any frame (`lib/m6809/README.md`).
 
+If a board takes a signal from the Z80's refresh cycle (Popeye's NMI
+and watchdog enables come from I, on address bits 8 and 9), define
+`lib/z80`'s `Z80_REFRESH(cpu, a)`. It is MAME's `refresh_cb`, with the
+same address and cycle. Add `Z80_REFRESH_IF(cpu, a)` to skip the fetches
+with nothing to do, such as `(a >> 8) != last_i`: on Popeye that costs
+0.7% where calling it on every fetch costs 7%. Don't fake it with
+`Z80_OPCODE` (`lib/z80/README.md`, "The refresh callback").
+
 - **Trace**: MAME's debugger, headless (`-debug -debugger none` with a
   `-debugscript` that turns on `trace` for each CPU), logs every
   instruction with its registers. Write the same lines from the model and
