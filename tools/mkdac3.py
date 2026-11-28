@@ -14,7 +14,15 @@ write 52 T before the next: written tone 0, 1, 2, they are off by d1 + d2
 and by d2), squared, in steps. Neighbouring levels then use triples that
 differ little, so a small change in the sound makes small partial sums.
 
-Each entry is tone 0's attenuation << 8 | tone 1's << 4 | tone 2's."""
+Each entry is tone 0's attenuation << 8 | tone 1's << 4 | tone 2's.
+
+After the table comes the ladder it was made from, PREFIX_dac3_ladder[3][16]:
+each tone's level at each attenuation (ladder.json's amp, to 4 places, as
+Time Pilot's and Mappy's plugins had it by hand). A triple's level is
+PREFIX_dac3_ladder[0][a0] + [1][a1] + [2][a2], 0 to about 3, in the table's
+units (a level i of the table is i * PREFIXDAC3_TOP / (PREFIXDAC3_LEVELS - 1)).
+A plugin needs it to pick the order of a sample's three writes, or to model
+the DAC (lib/arcade's arcdac does both)."""
 import json
 import os
 import sys
@@ -82,5 +90,12 @@ with open(sys.argv[2], "w") as f:
     f.write("static const uint16_t %s_dac3[%sDAC3_LEVELS] = {\n" % (name, NAME))
     for i in range(0, LEVELS, 12):
         f.write("    " + ", ".join("0x%03X" % (a << 8 | b << 4 | c) for a, b, c in (triples[t] for t in path[i:i + 12])) + ",\n")
+    f.write("};\n")
+    f.write("// each tone's level at each attenuation 0-15 (%s's amp): a triple's level is\n"
+            % os.path.basename(sys.argv[1]))
+    f.write("// %s_dac3_ladder[0][a0] + [1][a1] + [2][a2]\n" % name)
+    f.write("static const float %s_dac3_ladder[3][16] = {\n" % name)
+    for c in range(3):
+        f.write("    {" + ", ".join("%.4ff" % amp[c][a] for a in range(16)) + "},\n")
     f.write("};\n")
 print("%d levels, off by %.4f at most" % (LEVELS, worst))
