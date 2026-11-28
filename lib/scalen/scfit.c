@@ -97,6 +97,52 @@ uint32_t scfit_squeeze_bands(const scfit_squeeze_t *q, const uint8_t *changed) {
     return bands;
 }
 
+// ---- a band at a time, from a window ------------------------------------------------------
+int scfit_squeeze_window(const scfit_squeeze_t *q) {
+    int most = 0;
+    for (int b = 0; b < q->bands; b++)
+        if (q->band_hi[b] - q->band_lo[b] + 1 > most) most = q->band_hi[b] - q->band_lo[b] + 1;
+    return most;
+}
+
+int scfit_window_to_band(const scfit_squeeze_t *q, int b, uint8_t *win, int sstride, int cap, int *lo, int *n) {
+    const int first = q->band_lo[b];
+    if (q->band_hi[b] - first + 1 > cap) return -1;
+    if (*n <= 0 || *lo > first || *lo + *n <= first) {
+        *lo = first;
+        *n = 0;
+        return first;
+    }
+    const int kept = *lo + *n - first;
+    if (first > *lo) memmove(win, win + (size_t)(first - *lo) * (size_t)sstride, (size_t)kept * (size_t)sstride);
+    *lo = first;
+    *n = kept;
+    return first + kept;
+}
+
+SCFIT_HOT int scfit_squeeze_row_win(const scfit_squeeze_t *q, const uint8_t *win, int sstride, int w, int lo, int n,
+                                    int r, uint8_t *line) {
+    int l, h;
+    scfit_squeeze_src(q, r, &l, &h);
+    if (l < lo || h > lo + n - 1) return 0;
+#define LINE(y) (win + (size_t)((y) - lo) * (size_t)sstride)
+    if (r < q->top) {
+        memcpy(line, LINE(r), (size_t)w);
+    } else if (r >= q->out_h - q->bottom) {
+        memcpy(line, LINE(q->src_h - (q->out_h - r)), (size_t)w);
+    } else {
+        // the middle as a picture of its own, as scfit_squeeze_row has it
+        const int k = r - q->top, y = q->top + q->mid.pos[k], last = q->top + q->mid.n - 1;
+        if (!q->mid.pair[k])
+            memcpy(line, LINE(y), (size_t)w);
+        else
+            scalen_pair_row(y > q->top ? LINE(y - 1) : NULL, LINE(y), LINE(y + 1), y + 2 <= last ? LINE(y + 2) : NULL, w,
+                            line);
+    }
+#undef LINE
+    return 1;
+}
+
 // ---- a score line narrowed -------------------------------------------------------------
 int scfit_hud_map(int16_t *map, int out_w, const scfit_span_t *spans, int n, int margin) {
     int total = 0;

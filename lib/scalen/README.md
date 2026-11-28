@@ -11,7 +11,7 @@ picture. Robotron needed 278 to 256, 215 to 179, 292 to 256 and 240 to
 |---|---|
 | `scalen.h` | the API, with an example |
 | `scalen.c` | the scaler |
-| `scfit.h`, `scfit.c` | for pictures bigger than the screen: sprites at half size, a picture squeezed with its score line kept, a score line kept off the edges |
+| `scfit.h`, `scfit.c` | for pictures bigger than the screen: sprites at half size, a picture squeezed with its score line kept (whole or a band at a time), a score line kept off the edges |
 | `test.c` | the smoke test |
 
 Add it to the plugin's sources. `lib/` is on the include path already,
@@ -70,6 +70,33 @@ the tiles written) remakes only those bands. On the cart's M33,
 Popeye's average list took 10 ms that way, against 22 ms when it made the
 whole picture every time.
 
+**A band at a time.** `scfit_squeeze_row()` reads the whole picture. A
+plugin that makes its source lines as it goes, a band at a time (the
+cart's Jungle King plugin), needs only the lines a band reads:
+`q.band_lo[b]` to `q.band_hi[b]`, and `scfit_squeeze_window(&q)` lines at
+most (11 for 224 to 192 with 16 lines kept at the top and 8 at the
+bottom). Keep those in a window and draw from it with
+`scfit_squeeze_row_win()`. `scfit_window_to_band()` moves the window on
+to the next band: the lines both bands read move to its start, and it
+says which line to make next, so each source line is made once a picture.
+
+```c
+static uint8_t win[11][256];                  // scfit_squeeze_window(&q) lines
+int lo = 0, n = 0;                            // n = 0 at the start of a picture
+for (int b = 0; b < q.bands; b++) {
+    for (int y = scfit_window_to_band(&q, b, win[0], 256, 11, &lo, &n); y <= q.band_hi[b]; y++, n++)
+        make_source_line(y, win[y - lo]);
+    for (int r = 8 * b; r < 8 * b + 8; r++)
+        scfit_squeeze_row_win(&q, win[0], 256, 256, lo, n, r, line);   // line r, as scfit_squeeze_row makes it
+}
+```
+
+A plugin can skip bands (`scfit_squeeze_bands()`): the window then keeps
+what the next band still reads, or starts again. `scfit_squeeze_row_win()` returns 0 and leaves the line
+alone if a line it needs isn't in the window. `scalen_pair_row()` is the
+pair merge underneath, from the four lines themselves, for a plugin that
+keeps its lines some other way.
+
 **A score line off the edges.** A full-width score line puts its first
 and last characters in the screen's outer columns. Nothing in the kit
 measures how much of the picture a TV hides. The console draws a border
@@ -90,7 +117,8 @@ scfit_hud_line(hud, 256, score_line_pens, 0, line);
 
 `lib/test.sh` runs its smoke test, `test.c`. It checks these against the
 Popeye plugin's own rules (its sprites, its 224 lines to 192, its score
-line), that half size a line at a time is `scalen()`'s, and that a band
-`scfit_squeeze_bands()` leaves out never changes.
+line), that half size a line at a time is `scalen()`'s, that a band
+`scfit_squeeze_bands()` leaves out never changes, and that every band
+drawn from a window is the same as from the whole picture.
 
 It's the kit's own code (MIT).

@@ -70,6 +70,37 @@ void scfit_squeeze_src(const scfit_squeeze_t *q, int r, int *lo, int *hi);
 // 8b to 8b + 7
 uint32_t scfit_squeeze_bands(const scfit_squeeze_t *q, const uint8_t *changed);
 
+// ---- the same a band at a time, from a window of source lines --------------------------------
+// A plugin that makes its source lines as it goes, a band at a time, keeps
+// only the lines the band reads (band_lo[b] to band_hi[b]) in a window:
+// lines lo to lo + n - 1, a line every sstride bytes from win.
+//
+//   static uint8_t win[WIN][256];                // WIN >= scfit_squeeze_window(&q)
+//   int lo = 0, n = 0;                           // n = 0 for a new picture
+//   for (int b = 0; b < q.bands; b++) {
+//       for (int y = scfit_window_to_band(&q, b, win[0], 256, WIN, &lo, &n); y <= q.band_hi[b]; y++, n++)
+//           make_source_line(y, win[y - lo]);    // each source line made once a picture
+//       for (int r = 8 * b; r < 8 * b + 8; r++) {
+//           scfit_squeeze_row_win(&q, win[0], 256, 256, lo, n, r, line);
+//           ...                                  // line r of the output
+//       }
+//   }
+//
+// the most source lines one band reads: the window's size
+int scfit_squeeze_window(const scfit_squeeze_t *q);
+// Move a window (cap lines at win, holding lines *lo to *lo + *n - 1) on to
+// band b: the lines it holds that band b reads move to its start, the rest
+// go. Returns the first line band b still needs (*lo + *n after), which
+// the caller makes at win + (y - *lo) * sstride for each y up to
+// band_hi[b], adding 1 to *n for each. A window ahead of band b starts
+// again (*n = 0). -1 if band b's lines don't fit in cap.
+int scfit_window_to_band(const scfit_squeeze_t *q, int b, uint8_t *win, int sstride, int cap, int *lo, int *n);
+// Output line r from the window, as scfit_squeeze_row() makes it from the
+// whole picture: 1, or 0 (and line left alone) if a line it reads isn't
+// in the window.
+int scfit_squeeze_row_win(const scfit_squeeze_t *q, const uint8_t *win, int sstride, int w, int lo, int n, int r,
+                          uint8_t *line);
+
 // ---- a score line narrowed to stay clear of the edges -----------------------------------
 // A line of groups kept whole (1UP and its score, HIGH SCORE, ...) set
 // across out_w columns: the first starts `margin` in, the last ends

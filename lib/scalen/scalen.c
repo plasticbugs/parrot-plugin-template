@@ -56,6 +56,11 @@ SCALEN_HOT void scalen_row(const uint8_t *src, int sstride, int w, int h, const 
     merge_rows(u, v, y > 0 ? u - sstride : NULL, y + 2 < h ? v + sstride : NULL, w, line);
 }
 
+SCALEN_HOT void scalen_pair_row(const uint8_t *above, const uint8_t *u, const uint8_t *v, const uint8_t *below, int w,
+                                uint8_t *line) {
+    merge_rows(u, v, above, below, w, line);
+}
+
 // merge_rows' pen at column x alone (0 outside the line)
 static inline __attribute__((always_inline)) uint8_t merge_px(const uint8_t *u, const uint8_t *v, const uint8_t *b,
                                                              const uint8_t *a, int w, int x) {

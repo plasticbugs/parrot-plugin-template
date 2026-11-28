@@ -244,6 +244,71 @@ int main(void) {
         CHECK(line[0] == 0xEE && line[14] == 8 && line[86] == 0xEE && line[90] == 88, "scfit_hud_line");
     }
 
+    // 9. a band at a time from a window: every band of each layout the same
+    //    as the whole picture's, from a window of exactly the band's lines
+    //    and from one moved band to band (each source line made once a
+    //    picture); a window short of a line refused. Jungle King's layout
+    //    (224 to 192, 16 kept at the top, 8 at the bottom) needs 11 lines.
+    {
+        static uint8_t pic[256 * 256], whole[256], part[256], win[32 * 256];
+        static scfit_squeeze_t q;
+        static const int cases[][4] = {{224, 192, 16, 8}, {224, 192, 8, 0}, {240, 192, 16, 16}, {256, 192, 0, 24},
+                                       {200, 192, 0, 0}, {192, 192, 8, 8}};
+        for (unsigned c = 0; c < sizeof cases / sizeof cases[0]; c++) {
+            const int sh = cases[c][0], oh = cases[c][1];
+            CHECK(scfit_squeeze_init(&q, sh, oh, cases[c][2], cases[c][3]), "squeeze %d to %d", sh, oh);
+            for (int i = 0; i < sh * 256; i++) pic[i] = (uint8_t)(rnd() % 6 ? 0 : rnd() % 8);
+            const int cap = scfit_squeeze_window(&q);
+            if (c == 0) CHECK(cap == 11, "Jungle King's layout: a window of %d lines, not 11", cap);
+            int differ = 0, refused = 0, made = 0, lo = 0, n = 0;
+            for (int b = 0; b < q.bands; b++) {
+                // (a) a window of exactly band b's lines
+                const int blo = q.band_lo[b], bn = q.band_hi[b] - blo + 1;
+                for (int r = 8 * b; r < 8 * b + 8 && r < oh; r++) {
+                    scfit_squeeze_row(&q, pic, 256, 256, r, whole);
+                    memset(part, 0xEE, sizeof part);
+                    differ += !scfit_squeeze_row_win(&q, pic + blo * 256, 256, 256, blo, bn, r, part) ||
+                              memcmp(whole, part, 256) != 0;
+                    // one line short at either end: refused unless the line needs none there
+                    int l, h;
+                    scfit_squeeze_src(&q, r, &l, &h);
+                    if (l == blo) refused += !scfit_squeeze_row_win(&q, pic + (blo + 1) * 256, 256, 256, blo + 1, bn - 1, r, part);
+                    if (h == blo + bn - 1) refused += !scfit_squeeze_row_win(&q, pic + blo * 256, 256, 256, blo, bn - 1, r, part);
+                }
+                // (b) the window moved on band to band
+                int y = scfit_window_to_band(&q, b, win, 256, cap, &lo, &n);
+                for (; y <= q.band_hi[b]; y++, n++, made++) memcpy(win + (y - lo) * 256, pic + y * 256, 256);
+                for (int r = 8 * b; r < 8 * b + 8 && r < oh; r++) {
+                    scfit_squeeze_row(&q, pic, 256, 256, r, whole);
+                    differ += !scfit_squeeze_row_win(&q, win, 256, 256, lo, n, r, part) || memcmp(whole, part, 256) != 0;
+                }
+            }
+            // (c) some bands skipped: the window keeps what it can or starts again
+            for (int pass = 0; pass < 8; pass++) {
+                n = 0;
+                for (int b = 0; b < q.bands; b++) {
+                    if (pass && rnd() % 3 == 0) continue;
+                    int y = scfit_window_to_band(&q, b, win, 256, cap, &lo, &n);
+                    CHECK(y >= q.band_lo[b] && lo == q.band_lo[b], "squeeze %d to %d: band %d's window starts at %d", sh, oh, b, lo);
+                    for (; y <= q.band_hi[b]; y++, n++) memcpy(win + (y - lo) * 256, pic + y * 256, 256);
+                    for (int r = 8 * b; r < 8 * b + 8 && r < oh; r++) {
+                        scfit_squeeze_row(&q, pic, 256, 256, r, whole);
+                        differ += !scfit_squeeze_row_win(&q, win, 256, 256, lo, n, r, part) || memcmp(whole, part, 256) != 0;
+                    }
+                }
+            }
+            CHECK(differ == 0, "squeeze %d to %d: %d lines from a window differ", sh, oh, differ);
+            CHECK(refused > 0, "squeeze %d to %d: a window short of a line never refused", sh, oh);
+            CHECK(made == q.band_hi[q.bands - 1] + 1 - q.band_lo[0], "squeeze %d to %d: %d source lines made for %d",
+                  sh, oh, made, q.band_hi[q.bands - 1] + 1 - q.band_lo[0]);
+        }
+        int lo = 0, n = 0;
+        scfit_squeeze_init(&q, 224, 192, 16, 8);
+        CHECK(scfit_window_to_band(&q, 5, win, 256, 4, &lo, &n) == -1, "a window too small taken");
+        lo = 150, n = 5;
+        CHECK(scfit_window_to_band(&q, 2, win, 256, 11, &lo, &n) == q.band_lo[2] && n == 0, "a window ahead not started again");
+    }
+
     printf(fails ? "lib/scalen: %d FAILED\n" : "lib/scalen: ok\n", fails);
     return fails != 0;
 }

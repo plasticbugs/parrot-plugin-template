@@ -55,6 +55,13 @@ void scalen_row(const uint8_t *src, int sstride, int w, int h, const scalen_map_
 // so a piece comes out as the whole line would have it.
 void scalen_line(const uint8_t *line, const scalen_map_t *cols, int k0, int k1, uint8_t *dst);
 
+// Two lines made one, as scalen_row() does for a pair, from the lines
+// themselves: u and v, and the lines before and after them (NULL past the
+// picture's edge), w pens each. For a plugin that keeps only some of the
+// source lines (scfit.h's windows).
+void scalen_pair_row(const uint8_t *above, const uint8_t *u, const uint8_t *v, const uint8_t *below, int w,
+                     uint8_t *line);
+
 // Half size, a line at a time, for a board that draws 512 x 448 (or any
 // picture twice the size wanted) without keeping it all: source lines u
 // and v (2y and 2y + 1, w pens, w even and up to SCALEN_LINE_MAX) made one
