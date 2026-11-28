@@ -147,6 +147,22 @@ import sys; sys.path.insert(0, '$kit/tools'); import png256
 w, h, rows = png256.read('$work/png/m00004.png')
 sys.exit(0 if (w, h) == (4, 6) and rows[5][3] == (9, 0, 4) else 1)   # (the raw 5,0 turned)"; then ok "pix2png.py: 3 pictures, turned to 4 by 6"; else fail "pix2png.py"; fi
 
+# ---- png256.py on the .pix files: diff and zoom
+rm -rf "$work/b"; mkdir "$work/b"
+"$work/model" "$work/b" -script "$work/script.txt" -pixel 8
+png() { python3 -I "$kit/tools/png256.py" "$@"; }
+set +e; png diff "$work/a/mame.pix" "$work/b/model.pix" --out "$work/pd.png" > "$work/pd.txt"; got=$?; set -e
+if [ $got = 1 ] && grep -q "^frame 8: 1 pixel differs, x 5-5, y 0-0" "$work/pd.txt" &&
+   grep -q "^2 of 3 frames the same, the first difference at frame 8" "$work/pd.txt" && [ -s "$work/pd.png" ]; then
+    ok "png256.py diff: frame 8's pixel at 5,0 (exit 1)"
+else fail "png256.py diff of a wrong pixel: exit $got"; cat "$work/pd.txt"; fi
+png diff "$work/a/mame.pix" "$work/a/model.pix" > /dev/null && ok "png256.py diff: the same pictures (exit 0)" || fail "png256.py diff of the same"
+png diff "$work/a/mame.pix:4" "$work/png/m00004.png" > /dev/null && fail "png256.py diff: a turned picture taken as the same" || true
+if png zoom "$work/a/mame.pix:4" "$work/z.png" 5 0 1 1 3 > /dev/null && python3 -I -c "
+import sys; sys.path.insert(0, '$kit/tools'); import png256
+w, h, rows = png256.read('$work/z.png')
+sys.exit(0 if (w, h) == (3, 3) and {px for r in rows for px in r} == {(9, 0, 4)} else 1)"; then ok "png256.py zoom: frame 4's 5,0, 3 times the size"; else fail "png256.py zoom"; fi
+
 # ---- mame-dump.sh with a stand-in mame
 mkdir -p "$work/bin" "$work/w"
 cat > "$work/bin/mame" <<'EOF'
