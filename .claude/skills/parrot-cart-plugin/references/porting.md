@@ -734,11 +734,29 @@ to get the output node's voltage. It leaves out the output node's own
 capacitor and the stage after it, and the high-pass stands in for the
 coupling capacitor.
 
+An AY whose ports drive something else, such as Jungle King's DAC on
+one AY's port A with its volume on port B through a resistor ladder,
+needs `lib/ay8910/aydac.h`, because the lib calls `port_w` at once and
+never queues it. Call `aydac_init()` before `ay8910_init()`, since the
+chip's reset writes 0xFF to its ports. In `port_w`, push each change
+with the CPU's time in the AY's clock (`aydac_push()`). For each bin,
+`aydac_bin()` applies the changes up to the bin's end at their times
+through the board's own `apply()` and gives each level's mean. Work the
+ladder out with `aydac_r1()` (MAME's `DISCRETE_DAC_R1`) and the DAC with
+`aydac_dac()`.
+
+A board short of RAM with single-output AYs can build with
+`-DAY8910_SMALL_3D=1` and give `cfg.table3d_small` (969 floats, 3.9 KB)
+instead of `cfg.table3d` (19.6 KB). The levels are the same, apart from
+one float step at three unusual loads, for about 1.5% more time.
+
 Compare the plugin's sound with MAME's with `tools/samplecmp.py
 mame.wav cart.s16`, where `mame.wav` is MAME's `-wavwrite` and
 `cart.s16` is the plugin's samples as raw int16 from its Mac host. It
 gives both levels, the lag, the correlation and how far the difference
-is under MAME's. Popeye's are 0.977 and 13.4 dB.
+is under MAME's. Popeye's are 0.977 and 13.4 dB. Two runs silent all
+through, such as an attract mode, count as a match. If only one is
+silent, it fails.
 
 A Namco board's wavetable chip (the 3-voice WSG of Pac-Man and Galaga,
 Mappy's 15XX, Rolling Thunder's CUS30) is `lib/wsg`. Give it each
