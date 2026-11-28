@@ -109,15 +109,48 @@ check each list past 58,536 cycles as a back-to-back one:
   every video write goes in the second part, at 31 cycles a byte.
 - `cvf_frames()` counts the lists the console starts, not TV frames.
 
-`examples/samples` does all of it: 100 samples a list, evenly spaced,
-with runs of the picture between them to fill the time. The cart's
-arcade plugins make each list 60,036 cycles by the header's costs, 300
-over a frame, which is 5,962 samples a second.
+Without `BACK_TO_BACK`, the models fail every list past 58,536 cycles.
+If such a list has nothing in its blank part, they also say it may be
+meant to run back to back.
 
-The models check a list by the header's costs. MAME 0.288 runs a sound
-byte a cycle faster than the header counts, so size a back-to-back list
-by the header and leave a hundred cycles or so to spare. Then it's long
-enough by either count:
+`examples/samples` does all of it: 100 samples a list, evenly spaced,
+with runs of the picture between them to fill the time. `lib/arcade`
+builds such lists for an arcade plugin, with the picture and the DAC
+(its README).
+
+How long to make a list: count its commands by the header's costs, from
+its first command. MAME 0.288 runs a sound byte a cycle faster than the
+header counts, and the kernel takes 459 cycles between back-to-back
+lists. So a back-to-back list's period in MAME is
+
+```
+commands by the header's costs - sound bytes + 459
+```
+
+That's measured, to the cycle, in MAME with the frame kernel, for lists
+of 100 to 500 sound bytes. On the console a sound byte costs what the
+header says (it counts the chip's wait), so there the period is about
+the commands plus 459. Keep the count the same in every list, so the
+console's sample clock is steady, and make it long enough for the most
+sound bytes a list can have:
+
+```
+commands >= 59,277 + the most sound bytes in a list + about 100 to spare
+```
+
+With `CONTROLLER2` the kernel takes 638 cycles between lists, so it's
+59,098 there.
+
+`examples/samples` has 307 sound bytes and about 59,690 cycles of
+commands, 86 to 99 over a frame in MAME. An arcade plugin's 100 samples of three writes
+each, up to two more each for the timing and eight for the tones come to
+508 bytes. That needs about 59,890 cycles of commands. Time Pilot and
+Mappy count a list from 357, so for them it's about 60,250 (Mappy has
+60,236). Time Pilot's 60,036 is 200 short: in a 30-second run, MAME
+waits after 1,726 of its 1,775 lists. The console plays 100 samples in
+`commands + 459` cycles, about 5,930 a second.
+
+The costs, by each count:
 
 | | `gbkernel.asm`'s header | MAME 0.288 |
 |---|---|---|

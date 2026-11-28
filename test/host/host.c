@@ -687,12 +687,22 @@ static void f_run(const uint8_t *s, size_t n, uint32_t t0, bool real, bool in_bl
         if (period < FRAME_T) {
             if (!told_short)
                 fail("a back-to-back list runs %u T by MAME's costs, %u T less than a frame: the console waits for the next frame "
-                     "after it, a gap in the sound. Make it longer (gbkernel.asm's costs run a little over MAME's)", period, FRAME_T - period);
+                     "after it, a gap in the sound. Make it longer: MAME runs each of its %u sound bytes a cycle faster than "
+                     "gbkernel.asm's header counts (porting.md, \"Lists back to back\")", period, FRAME_T - period, c.kit - START_T - c.real);
             else fails++;
             told_short = true;
         }
     } else if (c.kit > LIST_LIMIT) {
         fail("a list takes %u T: a frame is %d", c.kit, FRAME_T);
+        // A list past a frame makes the console go straight on to the next
+        // one, as MAME's kernel does. A plugin that does it on purpose (the
+        // samples' way) says so, and then the lists are checked as that.
+        static bool told_long;
+        if (!told_long && c.vb == START_T + 54)
+            printf("  (a list with an empty blank part, past a frame: if the lists run back to back on purpose, for samples, "
+                   "build with parrotcart_frames(TARGET BACK_TO_BACK) and they are checked as back-to-back lists. "
+                   "porting.md, \"Lists back to back\")\n");
+        told_long = true;
     }
 }
 

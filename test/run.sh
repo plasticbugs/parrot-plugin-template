@@ -57,7 +57,7 @@ fi
 # one list into the next, instead of failing lists longer than a frame.
 run() {
     run_one "$@"
-    unset PC_SCRIPT PC_END PC_CARD PC_OPEN PC_ID PC_NO_PSRAM PC_NO_LAUNCH PC_BACK_TO_BACK
+    unset PC_SCRIPT PC_END PC_CARD PC_OPEN PC_ID PC_NO_PSRAM PC_NO_LAUNCH PC_BACK_TO_BACK PC_B2B_T PC_B2B_PSG
 }
 run_one() {
     name=$1; dir=$2; shift 2
@@ -76,12 +76,12 @@ run_one() {
     set +f; IFS=' 	'"$nl"
     if [ $built = 0 ]; then
         echo "  the Mac build FAILED:"; sed 's/^/    /' "$o/build.log" | head -20; status=1
-        unset PC_SCRIPT PC_OPEN PC_CARD PC_NO_PSRAM PC_END PC_BACK_TO_BACK; return 0
+        unset PC_SCRIPT PC_OPEN PC_CARD PC_NO_PSRAM PC_END PC_BACK_TO_BACK PC_B2B_T PC_B2B_PSG; return 0
     fi
     if grep -v '^ld: warning' "$o/build.log" | grep -q 'warning:'; then echo "  FAIL: warnings:"; grep 'warning:' "$o/build.log" | sed 's/^/    /' | head; status=1; fi
     PC_OUT=$o "$o/run" || status=1
     # (sh keeps a function's VAR=value prefixes set after it: not into the next run)
-    unset PC_SCRIPT PC_OPEN PC_CARD PC_NO_PSRAM PC_END PC_BACK_TO_BACK
+    unset PC_SCRIPT PC_OPEN PC_CARD PC_NO_PSRAM PC_END PC_BACK_TO_BACK PC_B2B_T PC_B2B_PSG
     for want in "$@"; do
         grep -Eq -- "$want" "$o/log.txt" || { echo "  FAIL: nothing in $o/log.txt matches: $want"; status=1; }
     done
@@ -171,13 +171,14 @@ check_card() (
 )
 
 # test/b2b, made wrong on purpose: the model must fail it with PATTERN
-# (b2b_fails NAME LIST_T BLANK_WRITES PATTERN), and MAME see the gaps
+# (b2b_fails NAME LIST_T BLANK_WRITES PATTERN [K]: K, its sound as 100
+# writes of K bytes), and MAME see the gaps
 b2b_fails() {
     o=$out/$1
     rm -rf "$o"; mkdir -p "$o"
     printf '%s\n' "$1"
     "$kit/test/host/build.sh" "$kit/test/b2b" "$o/run" 2>"$o/build.log" || { echo "  the Mac build FAILED"; status=1; return 0; }
-    if PC_OUT=$o PC_END=500 PC_BACK_TO_BACK=1 PC_B2B_T=$2 PC_B2B_VB=$3 "$o/run" >"$o/out.txt"; then
+    if PC_OUT=$o PC_END=500 PC_BACK_TO_BACK=1 PC_B2B_T=$2 PC_B2B_VB=$3 PC_B2B_PSG=${5:-0} "$o/run" >"$o/out.txt"; then
         echo "  FAIL: the model passed it"; status=1
     elif grep -q "$4" "$o/out.txt"; then
         echo "  the model fails it, as it should: $(grep -o "$4" "$o/out.txt" | head -1)"
@@ -278,10 +279,15 @@ fi
 if wanted back-to-back; then
     # the models' checks on lists that run back to back (test/b2b/main.c):
     # long enough passes; short of a frame, or with video writes in the
-    # blank part, fails, and MAME sees the short one's gaps too
+    # blank part, fails, and MAME sees the short one's gaps too. With 510
+    # sound bytes a list (b2b-psg-*), MAME runs it 510 cycles under the
+    # header's count: 59,700 is then short, and the model must say so as
+    # MAME does; 59,900 is long enough in both
     PC_BACK_TO_BACK=1 PC_END=500 run b2b-long "$kit/test/b2b" '30 lists back to back'
     b2b_fails b2b-short 59200 0 'less than a frame: the console waits'
     b2b_fails b2b-blank 59700 1 'video RAM in its blank part'
+    b2b_fails b2b-psg-short 59700 0 'less than a frame: the console waits' 5
+    PC_BACK_TO_BACK=1 PC_END=500 PC_B2B_T=59900 PC_B2B_PSG=5 run b2b-psg-long "$kit/test/b2b" '30 lists back to back'
 fi
 if wanted two-controllers; then
     PC_END=3000 PC_SCRIPT="$(cat "$kit/examples/two-controllers/test.script")" \
