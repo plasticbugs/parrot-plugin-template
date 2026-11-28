@@ -63,7 +63,15 @@ MAME step, as `NO_MAME=1` does. It says what's missing: no
 
 To test your plugin this way, add a block for it to `test/run.sh` by
 copying the `hello` one. A plugin made by `tools/new-plugin.py` already
-has a block. You can also run it by hand. The script's events are listed
+has a block. A test is a block that starts at the beginning of a line
+with `if wanted NAME; then` and ends with its `fi`. `test/run.sh NAME`
+knows its tests by that line alone, and `tools/new-plugin.py` finds the
+plugin's by it too. So give each test a block of its own, written that
+way: a second `run` inside another test's block (as `arcade-late` is in
+`arcade`'s) runs with that test and isn't a name you can ask for. A
+block that starts any other way (`if wanted a || wanted b`, or indented)
+runs in a full run, but `test/run.sh a` stops with "no test called". You
+can also run it by hand. The script's events are listed
 at the top of `test/host/host.c`, and the USB ones are in
 docs/features.md:
 
