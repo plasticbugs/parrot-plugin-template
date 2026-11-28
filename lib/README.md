@@ -17,6 +17,7 @@ to the plugin's sources, or include it where its README says.
 | `sp0250/` | the GI SP0250 speech chip | BSD 3-Clause (MAME) |
 | `ay8910/` | the AY-3-8910 and YM2149, any number, as MAME 0.288 makes them, the cart's samples from them, and outputs through a board's resistors | BSD 3-Clause (MAME) |
 | `wsg/` | Namco's wavetable sound chips: the 3-voice WSG (Pac-Man, Galaga), the 15XX (Mappy) and the CUS30 (Rolling Thunder) | BSD 3-Clause (MAME) |
+| `resnet/` | a board's colours from its resistors: MAME's `compute_resistor_weights` and `combine_weights`, so a driver's palette code ports as it is | BSD 3-Clause (MAME) |
 | `m6809/` | the 6809 | BSD 3-Clause (MAME) |
 | `m6800/` | the 6800, 6802 and 6808 | BSD 3-Clause (MAME) |
 | `nescv/` | a frame plugin's picture encoder: an emulator's picture as the frame kernel's lists, a band at a time | LGPL 2.1 (the NES plugin) |
@@ -54,6 +55,10 @@ CUS30 added. It makes the same samples as MAME: it was checked against
 MAME's own output with Galaga, Ms. Pac-Man, Mappy and Rolling Thunder,
 and against the Mappy plugin. Its README says how, and how a board makes
 the cart's samples from it.
+
+`resnet/` came from Jungle King's palette. It gives the same doubles as
+MAME's own `resnet.cpp`, built from MAME's source next to it, and the
+same 64 pens as MAME running Jungle King. Its README says how.
 
 A plugin that uses one keeps its license with it: the folder's `LICENSE`
 and a credit in the plugin's README.
