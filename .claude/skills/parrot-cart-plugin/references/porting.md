@@ -178,7 +178,15 @@ picture.
 
 - **Colours**: map the machine's palette to the nearest of the 15 (the
   encoders use a table), then pick two colours per 8x1 run. Dark colours
-  mostly vanish, because the palette has almost none.
+  mostly vanish, because the palette has almost none. Most arcade boards
+  make each colour from a few bits through resistors. Don't work the
+  levels out by hand: `lib/resnet` has MAME's
+  `compute_resistor_weights()` and `combine_weights()`, with the same
+  names and arguments, so the driver's palette function ports line for
+  line. Work the weights out once at the start and keep each channel's
+  levels as a table of ints, since doubles are slow on the M33. A board
+  that uses MAME's `res_net_info` form (`compute_res_net`, as Popeye
+  does) still needs its own code.
 - **Tiles**: if the machine draws from 8x8 tiles, as the NES, SMS and PC
   Engine do, cut the picture along its tile grid. Most cells repeat, so
   each third of the screen keeps a cache of 256 cell patterns and a
@@ -486,6 +494,14 @@ either way. Robotron keeps MAME's `nvram` file as `/ROBOTRON/NVRAM`.
   `scfit_hud_map()`, as Popeye does (14 pixels in, gaps of 4), and check
   the edges on a real TV. `lib/scalen/README.md`, "Pictures bigger than
   the screen", has the details.
+- **A band at a time.** A plugin that makes its picture a band at a time
+  doesn't need the board's whole picture. Each band of the squeezed
+  picture reads source lines `q.band_lo[b]` to `q.band_hi[b]`, and
+  `scfit_squeeze_window()` lines at most (11 for 224 lines to 192 with
+  16 kept at the top and 8 at the bottom). Keep those in a window, move
+  it on with `scfit_window_to_band()`, which says which line to make
+  next, and draw with `scfit_squeeze_row_win()`. Each source line is made
+  once a picture, and the output is `scfit_squeeze_row()`'s.
 
 ### MAME's source
 
@@ -567,11 +583,16 @@ same pixels as MAME's pixel-at-a-time loops at a fraction of the cost.
 Dump the registers in the mame-compare description (a `share` line, or
 an `item` for a member), so a difference shows the frame it starts.
 
-- **Trace**: MAME's debugger, headless (`-debug -debugger none` with a
-  `-debugscript` that turns on `trace` for each CPU), logs every
-  instruction with its registers. Write the same lines from the model and
-  compare them from the second frame on, for a couple of seconds of the
-  attract mode. The first different line is the bug.
+- **Trace**: `tools/mame-compare/mame-trace.sh game.desc out -roms
+  game.zip -from F -frames N` traces each CPU, an instruction a line with
+  its registers, for the frames after F up to N, with the compare's
+  input script. It runs MAME headless with its debugger on (`-debug
+  -debugger none`) and gives the debugger its commands from Lua
+  (`trace.lua`). Write the same registers and PC from the model and
+  compare the part before the first colon (`grep -v '^--'
+  trace-maincpu.txt | cut -d: -f1`), from the frame the compare says
+  first differs. The first different line is the bug. `-dasm TAG FIRST
+  LAST` adds MAME's disassembly of that CPU.
 - **Compare**: `tools/mame-compare` (its README). A description file
   names the CPUs' registers, the memory ranges and shares to dump at
   each VBLANK, the inputs a script can press, and the addresses whose
@@ -586,7 +607,8 @@ an `item` for a member), so a difference shows the frame it starts.
   soft reset runs it again, and `-debug` adds a `frame_done` at time 0.
 - **Pictures**: every 60th frame, MAME's `screen:pixels()` beside the
   model's picture before scaling, and the console's picture from
-  `tools/mame-replay.sh`.
+  `tools/mame-replay.sh`. `pix2png.py` and `png256.py` turn them as MAME
+  shows the game (`mame.rot`, which `dump.lua` writes).
 
 A played game's inputs make a long `PC_SCRIPT`. Keep them in a file
 (`test/game.script`, words apart by spaces or new lines) and pass
@@ -622,8 +644,12 @@ MAME's own tools have pitfalls:
 
 | What | What to do |
 |---|---|
-| The debugger's `tracelog` traces only the CPU the debugger shows, and starting the debugger shows the main CPU | trace the other CPUs from the second frame on, or start a run per CPU |
-| `tracelog` prints nothing before the first frame | compare from frame 2 |
+| With `-debugger none`, a `-debugscript` is never read (MAME reads it only while the debugger is stopped) | give the debugger its commands from a Lua autoboot script, `manager.machine.debugger:command(...)`, as `mame-trace.sh` does |
+| A trace's `tracelog` action writes to the trace of the CPU the debugger shows, with that CPU's registers, whichever CPU runs it, and the debugger's first stop shows the main CPU | one CPU with registers a run, shown with `debugger.visible_cpu`, after `debugger.execution_state = "run"`; `mame-trace.sh` does a run per CPU |
+| `focus TAG` doesn't change the CPU `dasm` reads. It makes the debugger ignore every other CPU, so their traces stop | never use `focus`; give `dasm` its CPU: `dasm FILE,ADDR,LENGTH,1,:audiocpu` |
+| The debugger reads numbers as hex, and a bare one can be a register (`A`, `BC`) | write `0x10` or `#16` |
+| `screen:pixels()` looks the bitmap's pens up in the palette as it is when it's called, so frame n's picture is frame n-1's pens in frame n's colours | compare a model's picture made the same way: the last bitmap's pens through the palette as it is now |
+| A ROT180 or ROT90 game's `.pix` pictures are the bitmap before MAME turns it | `pix2png.py` and `png256.py` turn them by `mame.rot`; `mc_pix_rot()` writes one for a model's `.pix`, and `--rot` overrides |
 | The MCS-48's Lua state has no PSW | read it from the debugger's trace, or leave it out of the dump |
 | An input set in frame n's `frame_done` is first read in frame n+1 | apply frame n's events after the model runs frame n (`mame_compare.h`); `frames_by_time` numbers frames by machine time when the script starts late |
 | With `-debug`, `frame_done` runs once more, at time 0, before the first frame | don't count it (`dump.lua` doesn't) |
