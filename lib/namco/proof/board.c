@@ -469,8 +469,8 @@ int main(int argc, char **argv) {
     while (frames < nframes) sched_timeslice();
     fclose(dump);
     if (trf) fclose(trf);
-    fprintf(stderr, "board %s: %u frames; watchdog %u; Z80 loops %d, turns taken %u; 51XX turns taken %u\n", argv[1], frames,
-            watchdog_fired, nloops, idle_turns, namco_idle_turns);
+    fprintf(stderr, "board %s: %u frames; watchdog %u; Z80 loops %d, turns taken %u; 51XX turns taken %u\n", argv[1], (unsigned)frames,
+            (unsigned)watchdog_fired, nloops, (unsigned)idle_turns, (unsigned)namco_idle_turns);
     if (getenv("BOARD_DEBUG"))
         for (int d = 0; d < D_N; d++) {
             z80_regs_t r = {0};

@@ -407,7 +407,7 @@ static void unsend(arc_heal_t *h, arc_screen_t *s, const uint8_t *r) {
     const unsigned vram = (unsigned)(r[2] & 0x3f) << 8 | r[1];
     for (unsigned k = 0; k < r[3]; k++) {
         const unsigned a = vram + k;
-        if (a >= ARC_PATTERNS && a < ARC_PATTERNS + ARC_BYTES) forget(h, s, a - ARC_PATTERNS, true, false);
+        if (a < ARC_PATTERNS + ARC_BYTES) forget(h, s, a - ARC_PATTERNS, true, false);   // (ARC_PATTERNS is 0)
         else if (a >= ARC_COLOURS && a < ARC_COLOURS + ARC_BYTES) forget(h, s, a - ARC_COLOURS, false, true);
     }
 }
