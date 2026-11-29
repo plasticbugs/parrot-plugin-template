@@ -44,7 +44,7 @@
 #   cvcart_plugin(nesinfo ID parrotcart.nesinfo NAME "NES Info" VERSION 1.0.0
 #                 [BY "Parrot Cart"] [HOME /NES] [OPENS .nes ...] [USES usb-host standalone ...]
 #                 [ICON icon.txt] [FILE_ICON icon.txt] [FILE NESINFO.CVP] [HEAP]
-#                 [README README.md])
+#                 [README README.md] [CLOCK 200])
 #
 # USES: what the plugin uses (usb-host, usb-device, psram; cvcart_features
 # adds these), and standalone: the plugin opens files (OPENS) but can also
@@ -57,6 +57,12 @@
 # cart's text (30 columns, ASCII) when the plugin is built, and
 # `python3 cvreadme.py README.md` prints what the cart will show. Credits,
 # licences and where the source is belong there.
+#
+# CLOCK 200: the plugin runs at 200 MHz instead of 150 (cvclock.c sets it
+# before main(); CLOCK.md has what changes and why it is safe). The bus loops
+# are built for it (cvclock.h), the card's SPI keeps its 25 MHz, the PSRAM
+# runs at 100 MHz, and the menu is at 150 MHz again after it. Without CLOCK,
+# or with CLOCK 150, nothing changes: the plugin is the same to the byte.
 #
 # HEAP: the plugin may use malloc and new (an emulator core does): the heap
 # stops below the launch block (cvheap.h). Without it, linking malloc fails
@@ -345,9 +351,19 @@ function(cvsd_use TARGET)
 endfunction()
 
 function(cvcart_plugin TARGET)
-    cmake_parse_arguments(P "HEAP;XIP" "ID;NAME;VERSION;BY;HOME;ICON;FILE_ICON;FILE;README" "OPENS;USES" ${ARGN})
+    cmake_parse_arguments(P "HEAP;XIP" "ID;NAME;VERSION;BY;HOME;ICON;FILE_ICON;FILE;README;CLOCK" "OPENS;USES" ${ARGN})
     if (NOT P_ID OR NOT P_NAME OR NOT P_VERSION)
         message(FATAL_ERROR "cvcart_plugin(${TARGET}): ID, NAME and VERSION are needed")
+    endif()
+    if (DEFINED P_CLOCK AND NOT P_CLOCK STREQUAL "150")
+        if (NOT P_CLOCK STREQUAL "200")
+            message(FATAL_ERROR "cvcart_plugin(${TARGET}): CLOCK ${P_CLOCK}? It is 150 (the default) or 200 (sdk/CLOCK.md)")
+        endif()
+        # the clock, before main(); every file of the plugin sees it (cvclock.h)
+        target_sources(${TARGET} PRIVATE ${CVSDK_DIR}/cvclock.c)
+        target_compile_definitions(${TARGET} PRIVATE CVCART_CLOCK_MHZ=${P_CLOCK})
+        target_include_directories(${TARGET} PRIVATE ${CVSDK_DIR})
+        target_link_libraries(${TARGET} hardware_clocks pico_runtime_init)
     endif()
     if (NOT P_FILE)
         string(TOUPPER ${TARGET}.CVP P_FILE)

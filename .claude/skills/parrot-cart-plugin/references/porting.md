@@ -23,7 +23,7 @@ made.
 
 | Budget | Size |
 |---|---|
-| CPU | one Cortex-M33 at 150 MHz for the plugin (core 1 serves the bus) |
+| CPU | one Cortex-M33 at 150 MHz for the plugin, or 200 with `CLOCK 200` (core 1 serves the bus) |
 | a TV frame | 16.7 ms |
 | video RAM writes | about 1,800 bytes a frame, in the frame kernel |
 | SRAM | about 507 KB for code, data and heap |
@@ -35,9 +35,12 @@ made.
   takes a few frames, the game doesn't slow down, and the console always
   shows a whole picture. The NES and PC Engine plugins work this way,
   and the PC Engine plugin's note shows the pictures a second it got.
-- **Don't change the system clock.** The SDK's bus loop on core 1 is
-  timed for 150 MHz. A 200 MHz build of the PC Engine plugin crashed the
-  console.
+- **Don't set the system clock in the plugin.** The SDK's bus loop on
+  core 1 is timed for the clock the plugin was built for. A PC Engine
+  build that set 200 MHz in its own code crashed the console. `CLOCK 200`
+  in `cvcart_plugin()` is the way to 200 MHz, a third more time a frame.
+  It's an overclock, so use it only when 150 isn't enough
+  (`sdk/firmware/revc/sdk/CLOCK.md`).
 - **Big data goes in PSRAM**: the game's ROM, buffers, tables. Hot loops
   and the data they touch every cycle stay in SRAM. A cache miss to PSRAM
   costs far more than an SRAM read.
@@ -55,8 +58,8 @@ apart, agree. The older loop acted on one sample. On a console, the
 74HCT245 switching the data bus spoils a sample now and then, and with
 the old loop The Empire Strikes Back got wrong bytes: commands out of
 place, a green border, a restart. With the new loop it played clean, and
-all the cart's frame plugins are built with it now. Don't switch it off,
-and leave the clock at 150 MHz, which it is timed for.
+all the cart's frame plugins are built with it now. Don't switch it off.
+It's timed for the plugin's clock, 150 MHz or 200 with `CLOCK 200`.
 
 - **The budget.** A frame is 59,736 Z80 cycles, and the vertical blank
   is the first 15,960 of them. Add up each list's cost as you build it,
@@ -782,7 +785,8 @@ time the writes and set the gain.
 
 ### Is it fast enough
 
-A list is 16.77 ms of the console's time, 2.52 million cycles at 150 MHz,
+A list is 16.77 ms of the console's time, 2.52 million cycles at 150 MHz
+(3.35 million at 200),
 for the board, its sound and the picture. The simulator can't say: it
 runs far faster than the M33. `tools/armcount/` can: put a list's work in
 a copy of its `bench.c`, build it with `build.sh` and the plugin's flags,

@@ -232,7 +232,8 @@ correlation and how far the difference is under MAME's sound
 
 The models and the simulator run far faster than the cart's M33, so they
 can't tell you whether a plugin keeps up. A list has 16.77 ms of the
-console's time, 2.52 million cycles at 150 MHz. `tools/armcount/` counts
+console's time, 2.52 million cycles at 150 MHz (3.35 million with
+`CLOCK 200`). `tools/armcount/` counts
 what your code takes over each one, on your computer:
 
 ```sh
@@ -270,12 +271,13 @@ leaves out the lists before the game starts. And
 reads its ROM from there (`CVPSRAM_CACHED` is `0x11000000`; a bench
 can't include `cvpsram.h`, so write the address). The report gives the
 average, the worst and the lists that would be late, and `--profile`
-the time by function.
+the time by function. `--mhz 150,200` gives a line for each clock, for a
+plugin deciding whether it needs `CLOCK 200`.
 
 The PSRAM goes through a model of the chip's cache: 16 KB, two ways,
 8-byte lines. Each line it has to read, or write back, costs about 70
-cycles (`--psram-miss` changes it), and so does every access through
-`CVPSRAM_UNCACHED`. The report's last line counts them. A plugin that
+cycles at 150 MHz and 73 at 200 (`--psram-miss` changes it), and so does
+every access through `CVPSRAM_UNCACHED`. The report's last line counts them. A plugin that
 reads a big ROM from the PSRAM in a pattern the cache can't hold shows
 it here: 70 cycles for each 8 bytes is about 9 cycles a byte, against 1
 or 2 from SRAM. The PSRAM Example's times on a cart are the real speed.

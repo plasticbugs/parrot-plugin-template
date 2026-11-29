@@ -37,3 +37,10 @@ also, from elsewhere:
       functions bounded by the watchdog (CVK_EXIT_MS, CVF_EXIT_MS), with
       the task functions doing nothing while one runs. Not in the cart's
       repository yet: put it there before the next tools/update-sdk.sh
+  firmware/revc/sdk/cvclock.c, cvclock.h, CLOCK.md, test/clock.sh,
+  test/busloop/, test/cvkernel_sim.py, and in cvfserve.S, cvframes.c,
+  cvkernel.c, cvpsram.c, cvxip.c/.h, cvplugin.cmake, README.md,
+  test/cvframes_sim.py and sdplayer/test/cvserve_sim.py
+      CLOCK 200 (cvcart_plugin): the clock set before main() and the bus
+      loops timed for it, from the cart's clock200 branch (78e802f), not
+      yet on main
