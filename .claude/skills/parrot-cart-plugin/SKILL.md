@@ -20,7 +20,7 @@ Keep this picture in mind, because most mistakes come from forgetting it.
 - The console's Z80 still runs the show on the TV side, but the program it
   runs is a small kernel that the cart serves. The kernel writes the
   pictures and sounds the plugin asks for and reports the controllers.
-- The RP2350 has two Cortex-M33 cores at 150 MHz. **Core 1 belongs to the
+- The RP2350 has two Cortex-M33 cores at 150 MHz (200 with `CLOCK 200`). **Core 1 belongs to the
   SDK.** It answers every bus read the console makes, and a late answer
   crashes the console. The plugin runs on core 0, in one loop that never
   waits for long.
@@ -236,8 +236,14 @@ won't forgive. Each one has a reason.
   RAM writes, registers and sound bytes are. If you keep a copy of the
   console's video RAM, never drop a list. Offer it to `cvf_publish()`
   until it's taken (`references/porting.md`, "Timing").
-- **Leave the clock at 150 MHz.** The bus loop on core 1 is timed for it,
-  and a 200 MHz build crashed the console.
+- **Don't set the clock yourself.** Core 1's bus loop is timed for the
+  clock the plugin was built for, and a PC Engine build that set 200 MHz
+  in its own code crashed the console. If the plugin can't keep up at 150,
+  add `CLOCK 200` to its `cvcart_plugin()`. The SDK then sets the clock
+  before `main()` and times the loop for it (`sdk/firmware/revc/sdk/CLOCK.md`).
+  It's an overclock, so use it only when 150 isn't enough. Measure both
+  with `armcount.py --mhz 150,200`, and have the user try it on the console
+  next to a 150 MHz build.
 - **One kernel per plugin**, and with `cvcart_features()` don't call
   TinyUSB's `tuh_*` functions yourself.
 - **USB pads only need reading.** The SDK finds a pad that is already on
@@ -330,7 +336,7 @@ them, so don't go looking for them when the kit already shows the way.
 | porting an arcade game: keys, ROM sets, high scores, the picture (vectors, palettes per line, resistor palettes, 40 Hz games, boards bigger than the screen), MAME's source at the right version (`tools/mame-src.sh`, `MAME_SRC`), matching MAME and its pitfalls (traces with `tools/mame-compare/mame-trace.sh`), sound boards (an AY through resistors, a DAC on an AY's ports, `tools/samplecmp.py`), RAM, speed | `references/porting.md`, "Arcade games" |
 | samples through the DAC, lists back to back, MAME's costs for the kernel | `references/porting.md`, "Lists back to back"; `examples/samples` |
 | RAM: the margin each link prints, what takes it, the stack, packing tables, build flags | `references/porting.md`, "Memory and the build" |
-| an arcade board's CPUs (Z80, 8035, 6809, 6800, the MB88xx), a small Z80 for a sound CPU (`z80lite`), the SP0250, the AY-3-8910 and YM2149 (`ay8910`), Namco's wavetable sound chips (`wsg`) and custom I/O chips (`namco`: 06XX, 51XX, 53XX, 54XX), the ER-2055 EAROM (`er2055`), MAME's scheduler and screen timing, a dial, scaling to any size, resistor-network colours (`resnet`), a tile machine's picture encoder (`nescv`) | `lib/README.md` |
+| an arcade board's CPUs (Z80, 8035, 6809, 6800, 6502, the MB88xx), a small Z80 for a sound CPU (`z80lite`), the SP0250, the AY-3-8910 and YM2149 (`ay8910`), Namco's wavetable sound chips (`wsg`) and custom I/O chips (`namco`: 06XX, 51XX, 53XX, 54XX), the ER-2055 EAROM (`er2055`), Atari's POKEY and vector generators (`pokey`, `avgdvg`), MAME's discrete sound nodes (`discrete`), MAME's scheduler and screen timing, a dial, scaling to any size, resistor-network colours (`resnet`), a tile machine's picture encoder (`nescv`) | `lib/README.md` |
 | a Namco three-Z80 board (Galaga, Dig Dug, Xevious, Bosconian): what the kit covers, the board to start from (`lib/namco/proof/board.c`, matched with MAME), what a port writes, the timing traps | `references/porting.md`, "Namco's three-Z80 boards" |
 | an arcade plugin's lists with samples, DAC, picture, loop, coin and ROMs from the card; black runs skipped, a picture in parts, putting right a byte the console misread (`tools/mame-heal.sh`) | `lib/arcade/README.md` |
 | how long the M33 takes over a list | `docs/testing.md`, "Fast enough on the cart" (`tools/armcount/`) |

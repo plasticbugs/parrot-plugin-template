@@ -23,7 +23,7 @@ made.
 
 | Budget | Size |
 |---|---|
-| CPU | one Cortex-M33 at 150 MHz for the plugin (core 1 serves the bus) |
+| CPU | one Cortex-M33 at 150 MHz for the plugin, or 200 with `CLOCK 200` (core 1 serves the bus) |
 | a TV frame | 16.7 ms |
 | video RAM writes | about 1,800 bytes a frame, in the frame kernel |
 | SRAM | about 507 KB for code, data and heap |
@@ -35,9 +35,12 @@ made.
   takes a few frames, the game doesn't slow down, and the console always
   shows a whole picture. The NES and PC Engine plugins work this way,
   and the PC Engine plugin's note shows the pictures a second it got.
-- **Don't change the system clock.** The SDK's bus loop on core 1 is
-  timed for 150 MHz. A 200 MHz build of the PC Engine plugin crashed the
-  console.
+- **Don't set the system clock in the plugin.** The SDK's bus loop on
+  core 1 is timed for the clock the plugin was built for. A PC Engine
+  build that set 200 MHz in its own code crashed the console. `CLOCK 200`
+  in `cvcart_plugin()` is the way to 200 MHz, a third more time a frame.
+  It's an overclock, so use it only when 150 isn't enough
+  (`sdk/firmware/revc/sdk/CLOCK.md`).
 - **Big data goes in PSRAM**: the game's ROM, buffers, tables. Hot loops
   and the data they touch every cycle stay in SRAM. A cache miss to PSRAM
   costs far more than an SRAM read.
@@ -55,8 +58,8 @@ apart, agree. The older loop acted on one sample. On a console, the
 74HCT245 switching the data bus spoils a sample now and then, and with
 the old loop The Empire Strikes Back got wrong bytes: commands out of
 place, a green border, a restart. With the new loop it played clean, and
-all the cart's frame plugins are built with it now. Don't switch it off,
-and leave the clock at 150 MHz, which it is timed for.
+all the cart's frame plugins are built with it now. Don't switch it off.
+It's timed for the plugin's clock, 150 MHz or 200 with `CLOCK 200`.
 
 - **The budget.** A frame is 59,736 Z80 cycles, and the vertical blank
   is the first 15,960 of them. Add up each list's cost as you build it,
@@ -476,6 +479,8 @@ EAROM is the same: Dig Dug's ER-2055 (`lib/er2055`) is MAME's
   become specks at the TV's size can be drawn bigger about their own
   centre, in the same place. To do that only on the right screen, find
   a vector that only that screen draws (Star Trek's scanner edge).
+  `lib/avgdvg/vgdraw.h` draws Atari's vector generators' points this
+  way ("Atari's 6502 vector boards").
 - **Pictures bigger than the screen.** Some boards draw 512 x 448
   (Popeye), and many landscape games 256 x 224. First check whether 512
   x 448 is really 256 x 224 drawn at twice the size: every layer's
@@ -723,7 +728,8 @@ Z80 and AY chips), and mix what it makes into one sample stream at the
 lists' rate for the three-tone DAC. Sounds made by circuits instead of a
 chip, as Donkey Kong's walk, jump and stomp are, can be synthesized from
 MAME's discrete model of the circuit (MAME's sound code is BSD-3; credit
-it). Record the game in MAME with `-wavwrite` and the plugin with
+it). `lib/discrete` has MAME's common nodes, and its README says how to
+write a graph out so it makes MAME's samples. Record the game in MAME with `-wavwrite` and the plugin with
 `MAME_WAV`, and compare their loudness with `tools/wavlevel.py` and their
 shape by ear and by lining the two up.
 
@@ -918,7 +924,8 @@ Galaga's power-on test was its dearest part.
 
 ### Is it fast enough
 
-A list is 16.77 ms of the console's time, 2.52 million cycles at 150 MHz,
+A list is 16.77 ms of the console's time, 2.52 million cycles at 150 MHz
+(3.35 million at 200),
 for the board, its sound and the picture. The simulator can't say: it
 runs far faster than the M33. `tools/armcount/` can: put a list's work in
 a copy of its `bench.c`, build it with `build.sh` and the plugin's flags,
@@ -956,6 +963,100 @@ The picture is usually the biggest cost, more than the CPUs:
   against the full run.
 - A hook for the Mac tests must not change the board's state. One in
   Donkey Kong Jr. hid a bug that blanked the score.
+
+### Atari's 6502 vector boards
+
+Asteroids, Asteroids Deluxe and Lunar Lander (the DVG), and Battlezone,
+Red Baron, Tempest, Space Duel, Gravitar and Black Widow (the AVG) are a
+6502 at 1.512 MHz, a vector generator, and sound from POKEYs, discrete
+circuits or both. The kit has each part as MAME 0.288 has it:
+
+| Part | Where |
+|---|---|
+| the 6502 | `lib/m6502` |
+| the POKEY | `lib/pokey` |
+| the DVG and the AVGs, and the lines on the console's bitmap | `lib/avgdvg` (`vgdraw.h`) |
+| the discrete sound's nodes | `lib/discrete` |
+| MAME's scheduler | `lib/sched` |
+| the lists, the DAC, the picture, the loop, the coin, the ROMs | `lib/arcade` |
+
+`lib/m6502/proof/astdelux.c` is Asteroids Deluxe on all of them, MAME's
+`asteroid.cpp` line for line: the memory map, the inputs, the latches,
+the EAROM, the timers and the sound. Over 6,000 frames every instruction,
+every POKEY and discrete sample and every vector is the same as MAME's.
+Start a port from a copy of it (BSD 3-Clause: credit MAME's authors as
+its header does), with `bench.c` for its cost on the cart.
+
+How it's wired:
+
+- Two devices on `lib/sched`, both at 1.512 MHz: the CPU (`m6502_run`)
+  and then the POKEY (`pokey_run`), in MAME's device order. A POKEY
+  write goes through `sched_synchronize`, as MAME's does.
+- The timers, each as MAME's machine has it: the NMI at 12.096 MHz /
+  4096 / 12 (246.1 Hz, four a frame, none while the self-test switch is
+  on), the watchdog (a write to `$3400` restarts it, and if it runs out
+  the board resets), the DVG's run and halt timers, the screen's VBLANK
+  and scanline 0, and the sound manager's 50 Hz update.
+- The DVG reads vector RAM and ROM through `vg.rd`. `$3000` is
+  `avgdvg_go()`, and its done bit is IN0 bit 2, active low.
+- The EAROM (an ER2055, 64 bytes) holds the high scores and settings.
+  `$3200`-`$323F` latch its address and data, `$3A00` is its control,
+  and `$2C40`-`$2C7F` read its data. Keep its 64 bytes on the card as
+  MAME's `nvram/astdelux/earom` file, as "High scores and settings" says.
+- Asteroids Deluxe's sound is a POKEY at `$2C00` (its ALLPOT reads the
+  second DIP switch bank) and a discrete board: the explosions at
+  `$3600`, the thrust on latch output 3 (`$3C03`) and the noise reset at
+  `$3E00`. `lib/m6502/proof/adsnd.h` is MAME's `astdelux_discrete` graph
+  on `lib/discrete`.
+
+The timing traps:
+
+- The game reads POKEY's RANDOM. Its value depends on how many POKEY
+  clocks have run when the CPU reads, so it depends on where every
+  timeslice ends. Leave out a timer that ends a timeslice in MAME (the
+  screen's, the 50 Hz sound update) and the game still plays, but it
+  soon differs from MAME's and can't be compared.
+- IN0 bit 1 is a 3 kHz clock, `m6502_total(&cpu) & 0x100`: MAME's
+  `total_cycles()`, counted from the last reset, not from power on.
+- MAME's screen runs at 61.5 Hz and the lists at 59.3 Hz. Run the board
+  a list's time at a time (`lib/arcade`'s loop) and show the newest
+  finished picture.
+- The game spends a third of its instructions in two wait loops:
+  `BIT $2002; BMI` at `$6014` (the DVG's done bit) and `LSR $75; BCC`
+  at `$601C` (the NMI's flag). `m6502_wait_loop()` and
+  `m6502_idle_skip()` take their turns at once, to the same cycle. Find
+  another game's by counting instructions by PC over a run on the Mac
+  (`lib/m6502/README.md`, "Wait loops"). The clock bit above can't be
+  skipped this way.
+
+What the kit doesn't give a port, which it writes itself:
+
+- The picture. In `vg.clear_list` the last picture is whole: copy
+  vgdraw's `pat` and `col` into `arc_screen_t`'s `want_pat` and
+  `want_col`, set `bands` to `0xFFFFFF` and `dirty`, call
+  `arc_screen_done()`, then `vgdraw_clear()`. Its colours and any
+  symbols drawn bigger are the port's ("The arcade picture").
+- The sound out. Take the POKEY's resting level out (its RC output with
+  every volume 0, `pokey_rcf_t`'s `v0` after `pokey_rcf_set(rc, 0)`),
+  add the discrete graph's mean over each sample, scale to about -22
+  dBFS ("How loud") and give the samples to `arc_dac_samples()`.
+  `astdelux.c`'s `cart_pokey_to()` and `cart_disc_to_now()` do it. Run
+  the graph at MAME's 48 kHz in floats (`DISCRETE_FLOAT`): about 1.1 ms
+  a list. At 11.9 kHz it is a quarter of that, but the explosions'
+  sample-and-hold catches other bits of the noise, so they are other
+  explosions (correlation 0.75 with MAME's against 0.998).
+- The controls ("Arcade games"), the DIP switches, the ROM list for
+  `arc_roms_load()` with the CRCs from MAME's driver, and the EAROM file.
+- A game whose discrete board has nodes `lib/discrete` lacks (Asteroids'
+  thump and saucer) adds them from MAME's `disc_*.hxx`, as its README
+  says.
+
+Asteroids Deluxe costs 13 ms of a 16.77 ms list at 150 MHz on average,
+and up to 23.4 ms when the screen is busy: 5 late lists in 571
+(`lib/m6502/proof/bench.sh`). At 200 MHz (`CLOCK 200`) it is 9.8 ms on
+average and none are late. The 6502 is 4.5 ms, the POKEY 2.3, the DVG
+2.3, the lines 0.5, the discrete sound 1.1 and the scheduler about 1.
+So build it with `CLOCK 200`, or give the picture a budget a list.
 
 ## Memory and the build
 

@@ -9,9 +9,9 @@ and the SDK builds from it.
 
 | | |
 |---|---|
-| Chip | Raspberry Pi RP2350B, the chip in the Pico 2, with two Arm Cortex-M33 cores at 150 MHz and floating point and DSP instructions |
+| Chip | Raspberry Pi RP2350B, the chip in the Pico 2, with two Arm Cortex-M33 cores at 150 MHz (a plugin can ask for 200) and floating point and DSP instructions |
 | RAM | 520 KB on the chip. A plugin can use everything below `0x2007EC00`, about 507 KB, for its code, data and heap |
-| PSRAM | 8 MB (APS6404L), QPI at 75 MHz, mapped into the address space through the chip's cache |
+| PSRAM | 8 MB (APS6404L), QPI at 75 MHz (100 at 200), mapped into the address space through the chip's cache |
 | Flash | 16 MB (W25Q128). A plugin can be up to 2 MB, less 4 KB. The cart copies each plugin into a 1 MB slot, or two side by side for a plugin over 1 MB, and starts it from there |
 | microSD | SPI at 25 MHz, reading about 1.1 MB/s. FAT16, FAT32 and exFAT cards work |
 | USB-C | Full speed (12 Mbit/s). As a host, it takes game pads, keyboards, mice and MIDI keyboards through a powered hub. As a device, it plugs into a computer, for example to send MIDI |
@@ -23,8 +23,9 @@ and the SDK builds from it.
 The RP2350 has two cores. The SDK uses core 1 to talk to the
 ColecoVision. It starts core 1 for you, and your plugin shouldn't use
 it, because the console needs a quick reply every time it reads the
-cartridge. Its bus loop is timed for the 150 MHz clock, so leave the
-clock as it is. A 200 MHz build crashed the console.
+cartridge. Its bus loop is timed for the plugin's clock, so don't change
+the clock in your code. A plugin that needs more speed can run at 200 MHz
+with `CLOCK 200` in its `cvcart_plugin()` (`sdk/firmware/revc/sdk/CLOCK.md`).
 
 Your plugin runs on core 0. Call the SDK's task function (`cvk_task()`
 or `cvf_task()`) regularly in your main loop. It checks whether the
