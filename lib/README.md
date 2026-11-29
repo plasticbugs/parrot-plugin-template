@@ -14,6 +14,7 @@ to the plugin's sources, or include it where its README says.
 | `z80lite/` | a small, fast Z80 that runs whole instructions, for a sound CPU or when RAM is short | MIT |
 | `sched/` | MAME 0.288's scheduler: CPUs, timers and input lines in MAME's order | BSD 3-Clause (MAME) |
 | `mcs48/` | the 8035 and its family (MCS-48), an arcade sound board's CPU | BSD 3-Clause (MAME) |
+| `mb88/` | Fujitsu's MB88xx 4-bit MCUs, inside Namco's 50XX to 54XX | BSD 3-Clause (MAME) |
 | `sp0250/` | the GI SP0250 speech chip | BSD 3-Clause (MAME) |
 | `ay8910/` | the AY-3-8910 and YM2149, any number, as MAME 0.288 makes them, the cart's samples from them, and outputs through a board's resistors | BSD 3-Clause (MAME) |
 | `wsg/` | Namco's wavetable sound chips: the 3-voice WSG (Pac-Man, Galaga), the 15XX (Mappy) and the CUS30 (Rolling Thunder) | BSD 3-Clause (MAME) |
