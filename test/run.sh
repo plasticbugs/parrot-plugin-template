@@ -12,6 +12,10 @@
 #      must be the model's, pixel for pixel
 # and for the card examples, on FAT16, FAT32 and exFAT images made by
 # tools/mkcard.sh (hdiutil on a Mac), macOS's own fsck and a mount afterwards.
+# On Linux, with dosfstools and mtools, the FAT16 and FAT32 cards in an MBR
+# (the ones tools/new-plugin.py's tests make) work too: fsck.fat checks
+# them and mtools reads the save. exFAT and GPT images need a Mac, and are
+# skipped elsewhere. NO_HDIUTIL=1 takes the Linux way on a Mac.
 #
 # Output in $TMPDIR/parrotcart-test (pictures: */screen.png).
 # NO_MAME=1 skips step 2. Step 2 needs mame, sjasmplus and the ColecoVision
@@ -142,12 +146,38 @@ card() (
 # another test's attach at the same moment)
 detach() { hdiutil detach -quiet "$1" 2>/dev/null || { sleep 1; hdiutil detach -quiet -force "$1"; }; }
 
+# without hdiutil (Linux): the first partition's byte offset in an MBR image
+part_offset() { python3 -I -c 'import struct,sys; d=open(sys.argv[1],"rb").read(512); print(struct.unpack_from("<I", d, 454)[0] * 512 if d[510:512] == b"\x55\xaa" else 0)' "$1"; }
+# (NO_HDIUTIL=1: the Linux way on a Mac too, with Homebrew's dosfstools
+# and mtools)
+have_hdiutil=0
+[ -n "${NO_HDIUTIL:-}" ] || ! command -v hdiutil >/dev/null 2>&1 || have_hdiutil=1
+# a card spec only a Mac can make (exFAT, or GPT): say so, and skip it
+mac_only() {
+    [ $have_hdiutil = 0 ] || return 1
+    case $1 in ExFAT:*|*:GPT*) echo "  (skipped on this computer: $1 needs a Mac's hdiutil)"; return 0 ;; esac
+    return 1
+}
+
 # macOS's opinion of an image the plugin wrote to: fsck (card_fsck NAME FS,
 # FS as hdiutil names it: "MS-DOS FAT32", ExFAT)
 card_fsck() { fsck_card "$@" || status=1; }
 fsck_card() (
     cname=$1; fs=$2
     img=$out/card-$cname.cdr
+    if [ $have_hdiutil = 0 ]; then
+        # (Linux: fsck.fat on a copy of the partition, as it takes no offset)
+        case $fs in ExFAT) echo "  FAIL: an exFAT card needs a Mac's hdiutil"; exit 1 ;; esac
+        command -v fsck.fat >/dev/null 2>&1 || { echo "  FAIL: no fsck.fat: install dosfstools (and mtools)"; exit 1; }
+        off=$(part_offset "$img")
+        dd if="$img" of="$out/fsck-$cname.part" bs=512 skip=$((off / 512)) 2>/dev/null
+        fsck_ok=1
+        fsck.fat -n "$out/fsck-$cname.part" >"$out/fsck-$cname.log" 2>&1 || { echo "  FAIL: fsck.fat"; fsck_ok=0; }
+        rm -f "$out/fsck-$cname.part"
+        [ $fsck_ok = 1 ] && [ $# = 2 ] && echo "  fsck.fat: clean"
+        [ $fsck_ok = 1 ]
+        exit
+    fi
     dev=$(hdiutil attach -nomount -readonly "$img" | awk '$1 ~ /s[0-9]+$/ {d = $1} END {print d}')
     whole=${dev%s*}
     fsck_ok=1
@@ -169,11 +199,19 @@ check_card() (
     img=$out/card-$cname.cdr
     mnt=$out/mnt-$cname
     mkdir -p "$mnt"
-    hdiutil attach -quiet -readonly -nobrowse -mountpoint "$mnt" "$img"
-    got=$(python3 -I -c 'import struct,sys; d=open(sys.argv[1],"rb").read(); print(len(d), d[:len(sys.argv[2])].decode(), struct.unpack_from("<I", d, 8)[0])' "$mnt$save" "$magic" 2>&1) || true
-    detach "$mnt"
-    if [ "$got" = "512 $magic $runs" ]; then echo "  macOS: fsck clean, $save is 512 bytes, run $runs"
-    else echo "  FAIL: $save on the Mac: $got (wanted run $runs)"; ok=0; fi
+    if [ $have_hdiutil = 1 ]; then
+        hdiutil attach -quiet -readonly -nobrowse -mountpoint "$mnt" "$img"
+        file=$mnt$save
+    else
+        # (Linux: mtools copies the save out, the partition at its byte offset)
+        file=$out/save-$cname.bin
+        rm -f "$file"
+        MTOOLS_SKIP_CHECK=1 mcopy -n -i "$img@@$(part_offset "$img")" "::$save" "$file" 2>/dev/null || true
+    fi
+    got=$(python3 -I -c 'import struct,sys; d=open(sys.argv[1],"rb").read(); print(len(d), d[:len(sys.argv[2])].decode(), struct.unpack_from("<I", d, 8)[0])' "$file" "$magic" 2>&1) || true
+    [ $have_hdiutil = 0 ] || detach "$mnt"
+    if [ "$got" = "512 $magic $runs" ]; then echo "  $([ $have_hdiutil = 1 ] && echo macOS || echo fsck.fat): fsck clean, $save is 512 bytes, run $runs"
+    else echo "  FAIL: $save on the card: $got (wanted run $runs)"; ok=0; fi
     [ $ok = 1 ]
 )
 
@@ -240,6 +278,7 @@ if wanted sd-card; then
     PC_END=1500 run sd-card-nocard "$kit/examples/sd-card" 'back to the menu'
     for spec in "MS-DOS FAT16:MBRSPUD:fat16" "MS-DOS FAT32:GPTSPUD:fat32" "ExFAT:MBRSPUD:exfat"; do
         cname=${spec##*:}
+        mac_only "$spec" && continue
         card "$spec"
         for n in 1 2 3; do
             PC_CARD=$out/card-$cname.cdr PC_END=2500 run "sd-card-$cname-$n" "$kit/examples/sd-card" "note \"SD card example: run $n\""
@@ -251,6 +290,7 @@ if wanted open-file; then
     PC_END=1000 run open-file-none "$kit/examples/open-file" 'back to the menu'
     for spec in "MS-DOS FAT32:MBRSPUD:fat32" "ExFAT:GPTSPUD:exfat"; do
         cname=${spec##*:}
+        mac_only "$spec" && continue
         card "$spec"
         PC_CARD=$out/card-$cname.cdr PC_OPEN="/A first file.txt" PC_END=2000 \
             run "open-file-$cname-short" "$kit/examples/open-file" 'note "Read A first file.txt"'
@@ -307,13 +347,32 @@ if wanted release-check; then
     printf 'parrotcart_frames(game)\n' > "$o/CMakeLists.txt"
     sed '/cvframes_serve2(${TARGET})/d' "$kit/cmake/parrotcart.cmake" > "$o/cmake/parrotcart.cmake"
     check=$kit/.claude/skills/parrot-cart-plugin/scripts/check-release.py
-    if python3 -I "$check" "$o" | grep -q '^FAIL  an old copy of the kit'; then
+    if python3 -I "$check" --no-github "$o" | grep -q '^FAIL  an old copy of the kit'; then
         echo "  an old kit's parrotcart_frames(), the one-sample loop: it fails, as it should"
     else echo "  FAIL: check-release.py passed an old kit's parrotcart_frames()"; status=1; fi
     cp "$kit/cmake/parrotcart.cmake" "$o/cmake/parrotcart.cmake"
-    if python3 -I "$check" "$o" | grep -q '^ok    the frame lists are served by the two-sample bus loop'; then
+    if python3 -I "$check" --no-github "$o" | grep -q '^ok    the frame lists are served by the two-sample bus loop'; then
         echo "  the kit's own: the two-sample loop"
     else echo "  FAIL: check-release.py didn't pass the kit's own parrotcart_frames()"; status=1; fi
+    # a workflow that runs a test test/run.sh doesn't have (the Build check
+    # goes red), and a README that names a game's owner
+    mkdir -p "$o/.github/workflows" "$o/test"
+    printf '      - run: NO_MAME=1 test/run.sh game game-usb\n' > "$o/.github/workflows/build.yml"
+    printf 'if wanted game; then\n    :\nfi\n' > "$o/test/run.sh"
+    printf '# Game\n\nGalaga is a trademark of Namco. The game is Namco'"'"'s.\n' > "$o/README.md"
+    r=$(python3 -I "$check" --no-github "$o") || true
+    if printf '%s\n' "$r" | grep -q "^FAIL  the workflows run tests test/run.sh doesn't have: game-usb" &&
+       printf '%s\n' "$r" | grep -q '^FAIL  README.md names Namco as an owner ("trademark of Namco")' &&
+       printf '%s\n' "$r" | grep -q '^FAIL  README.md names Namco as an owner ("is Namco'"'"'s")'; then
+        echo "  a workflow's unknown test, and an owner named: they fail, as they should"
+    else echo "  FAIL: check-release.py passed an unknown test or an owner named:"; printf '%s\n' "$r" | sed 's/^/    /'; status=1; fi
+    printf '# Game\n\nGalaga is a trademark of its owner. This plugin isn'"'"'t made or approved by them.\n' > "$o/README.md"
+    printf '      - run: NO_MAME=1 test/run.sh game\n' > "$o/.github/workflows/build.yml"
+    r=$(python3 -I "$check" --no-github "$o") || true
+    if printf '%s\n' "$r" | grep -q '^ok    the trademark lines name no owner' &&
+       printf '%s\n' "$r" | grep -q "^ok    the workflows' tests are all in test/run.sh (game)"; then
+        echo "  the standard trademark line, and the workflow's tests: they pass"
+    else echo "  FAIL: check-release.py didn't pass the standard trademark line or the workflow:"; printf '%s\n' "$r" | sed 's/^/    /'; status=1; fi
 fi
 if wanted arcade; then
     # lib/arcade as an arcade plugin uses it (test/arcade/main.c): three

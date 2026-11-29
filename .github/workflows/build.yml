@@ -13,6 +13,9 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-24.04
+    # (the models stop a run after PC_WALL, 600 s, of real time; this stops
+    # anything else that hangs)
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -36,8 +39,9 @@ jobs:
 
       - name: Run them on the console's model
         run: |
-          # (the card examples need macOS's hdiutil, and MAME a BIOS: not here)
-          NO_MAME=1 test/run.sh hello screen sound usb-gamepad usb-keyboard-mouse usb-midi-out frames samples back-to-back release-check two-controllers psram usb font timers leave vendor
+          # (MAME needs a BIOS: not here. The card examples run on FAT16 and
+          # FAT32 images, with dosfstools and mtools; exFAT and GPT need a Mac)
+          NO_MAME=1 test/run.sh hello screen sound usb-gamepad usb-keyboard-mouse usb-midi-out sd-card open-file frames samples back-to-back release-check two-controllers psram usb font timers leave vendor
 
       - name: lib/'s smoke tests (the MAME cores and helpers)
         run: lib/test.sh
@@ -80,7 +84,7 @@ jobs:
         run: |
           case "$RUNNER_OS" in
             macOS) brew install sdl3 ninja ;;
-            Linux) sudo apt-get update -q && sudo apt-get install -y -q ninja-build zlib1g-dev libasound2-dev && sim/get-sdl.sh ;;
+            Linux) sudo apt-get update -q && sudo apt-get install -y -q ninja-build zlib1g-dev libasound2-dev dosfstools mtools && sim/get-sdl.sh ;;
             Windows) sim/get-sdl.sh ;;
           esac
 

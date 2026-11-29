@@ -37,7 +37,7 @@ static uint8_t sector[512], check[512];
 static char row[ROWS][33];      // the folder's listing, as text
 static int rows;
 static char first_line[33];     // the first file's first characters
-static char save_line[33];      // what happened to the save
+static char save_line[40];      // what happened to the save (room for any run count)
 static const char *error;       // or what went wrong
 
 // A save file's layout is the plugin's business. Put something at its start

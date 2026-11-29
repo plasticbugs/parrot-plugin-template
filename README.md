@@ -25,6 +25,10 @@ change a few names to start your own plugin.
 
 Source: put your repository's address here.
 
+If your plugin plays someone else's game, add a line like "Galaga is a
+trademark of its owner. This plugin isn't made or approved by them."
+(docs/readme-spec.md, "Games and other trademarks").
+
 ## License
 
 MIT. See LICENSE. THIRD-PARTY.md lists the parts that came from other
