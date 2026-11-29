@@ -842,7 +842,7 @@ static inline int z80_idle_skip(int cpu, int turn, int r, int max) { return z80i
 enum { Z80_WAIT_NONE, Z80_WAIT_A, Z80_WAIT_B, Z80_WAIT_C, Z80_WAIT_D, Z80_WAIT_E, Z80_WAIT_H, Z80_WAIT_L,
        Z80_WAIT_BC, Z80_WAIT_DE, Z80_WAIT_HL };
 // the byte a loop reads (z80_wait_t's reads)
-enum { Z80_WAIT_READS_NONE, Z80_WAIT_READS_NN, Z80_WAIT_READS_HL };
+enum { Z80_WAIT_READS_NONE, Z80_WAIT_READS_NN, Z80_WAIT_READS_HL, Z80_WAIT_READS_DE, Z80_WAIT_READS_BC };
 
 // A wait loop, as z80_wait_loop finds it or the board fills it in (turn
 // and r; the rest 0 for one whose turns change nothing but R)
@@ -851,11 +851,12 @@ typedef struct {
 	uint8_t r;                      // a turn's opcode fetches (R's count)
 	uint8_t count;                  // Z80_WAIT_A ..: the register each turn takes 1 from (round while that leaves it not 0)
 	uint8_t keep;                   // the turns after the skip left to the core (they make the flags as the count leaves them)
-	uint8_t reads;                  // Z80_WAIT_READS_NN (addr) or _HL: the byte each turn reads
-	uint8_t into_a;                 // it's loaded into A (A must already hold it)
+	uint8_t reads;                  // Z80_WAIT_READS_NN (addr), _HL, _DE or _BC: the byte each turn reads
+	uint8_t into_a;                 // it's loaded into A (A must already hold it; 2: DEC A after, so A holds it less 1)
 	uint8_t mask, cmp;              // the turn's Z flag: (byte & mask) == cmp
 	uint8_t round_if_z;             // the loop goes round with Z set (JR Z), or with it clear (JR NZ)
 	uint16_t addr;                  // the byte's address, Z80_WAIT_READS_NN
+	int8_t copy;                    // an LDIR (1) or LDDR (-1): a turn is a byte
 	uint64_t at;                    // (z80_idle_wait's: the CPU's total cycles when last at the loop's first instruction)
 } z80_wait_t;
 
@@ -866,21 +867,41 @@ typedef struct {
 //   DJNZ $                                       10 FE           counts B
 //   DEC r, JR NZ back (r: A B C D E H L)         3D 20 FD ..     counts r
 //   DEC rr, LD A,hi, OR lo, JR NZ back           0B 78 B1 20 FB  counts BC, DE or HL (either half first)
-//   LD A,(nn) or LD A,(HL); AND A, OR A or CP n; JR Z or JR NZ back
-//                                                3A ll hh A7 28 FA, 7E B7 20 FC ..   reads the byte
+//   LD A,(nn), LD A,(HL), LD A,(DE) or LD A,(BC); AND A, OR A, CP n or
+//   DEC A; JR Z or JR NZ back                    3A ll hh A7 28 FA, 7E B7 20 FC, 1A A7 20 FC,
+//                                                3A ll hh 3D 28 FA ..   reads the byte
 //   BIT b,(HL), JR Z or JR NZ back               CB 46+8b 28 FC  reads (HL)
-// Returns a turn's cycles (and fills *w), or 0 if the bytes aren't one of
-// them.
-static inline int z80_wait_loop(const uint8_t *p, int n, z80_wait_t *w) {
+//   LD SP,nn, JR back                            31 ll hh 18 FB  (all the work in interrupts)
+//   LDIR, LDDR                                   ED B0, ED B8    a byte a turn (z80_idle_wait)
+// and with z80_wait_loop_at, which knows the loop's address, JP back for
+// JR in the first and the last (C3 at ll hh). Returns a turn's cycles (and
+// fills *w), or 0 if the bytes aren't one of them.
+static inline int z80i_wait_loop(const uint8_t *p, int n, int32_t at, z80_wait_t *w) {
 	memset(w, 0, sizeof *w);
 	w->at = (uint64_t)1 << 63;      // (never a turn ago)
 	const int jr = Z80_M1 + Z80_MREQ + 5, jr_back = 0x100;  // a JR taken; (the offset back to the first byte: jr_back - length)
+	const int jp = Z80_M1 + 2 * Z80_MREQ;
 	int i = 0, t = 0, f = 0;        // bytes, cycles and opcode fetches so far
-	// NOPs, JR back
-	while (i < n && i < 8 && p[i] == 0x00) i++;
+	if (n >= 2 && p[0] == 0xed && (p[1] == 0xb0 || p[1] == 0xb8)) {    // LDIR, LDDR: ldi's, then 5 more for the repeat
+		w->turn = (uint16_t)(2 * Z80_M1 + 2 * Z80_MREQ + 2 + 5);
+		w->r = 2;
+		w->copy = p[1] == 0xb0 ? 1 : -1;
+		return w->turn;
+	}
+	// NOPs (or LD SP,nn), JR or JP back
+	if (n >= 3 && p[0] == 0x31) i = 3, t = Z80_M1 + 2 * Z80_MREQ, f = 1;
+	else {
+		while (i < n && i < 8 && p[i] == 0x00) i++;
+		t = i * Z80_M1, f = i;
+	}
 	if (i + 1 < n && p[i] == 0x18 && p[i + 1] == jr_back - (i + 2)) {
-		w->turn = (uint16_t)(i * Z80_M1 + jr);
-		w->r = (uint8_t)(i + 1);
+		w->turn = (uint16_t)(t + jr);
+		w->r = (uint8_t)(f + 1);
+		return w->turn;
+	}
+	if (at >= 0 && i + 2 < n && p[i] == 0xc3 && (p[i + 1] | p[i + 2] << 8) == at) {
+		w->turn = (uint16_t)(t + jp);
+		w->r = (uint8_t)(f + 1);
 		return w->turn;
 	}
 	if (i) return 0;
@@ -915,8 +936,8 @@ static inline int z80_wait_loop(const uint8_t *p, int n, z80_wait_t *w) {
 		w->addr = (uint16_t)(p[1] | p[2] << 8);
 		w->into_a = 1;
 		i = 3, t = Z80_M1 + 3 * Z80_MREQ, f = 1;
-	} else if (n >= 1 && p[0] == 0x7e) {
-		w->reads = Z80_WAIT_READS_HL;
+	} else if (n >= 1 && (p[0] == 0x7e || p[0] == 0x1a || p[0] == 0x0a)) {
+		w->reads = p[0] == 0x7e ? Z80_WAIT_READS_HL : p[0] == 0x1a ? Z80_WAIT_READS_DE : Z80_WAIT_READS_BC;
 		w->into_a = 1;
 		i = 1, t = Z80_M1 + Z80_MREQ, f = 1;
 	} else if (n >= 2 && p[0] == 0xcb && (p[1] & 0xc7) == 0x46) {
@@ -933,6 +954,11 @@ static inline int z80_wait_loop(const uint8_t *p, int n, z80_wait_t *w) {
 			w->mask = 0xff;
 			w->cmp = p[i + 1];
 			i += 2, t += Z80_M1 + Z80_MREQ, f += 1;
+		} else if (i < n && p[i] == 0x3d) {     // DEC A: Z when the byte is 1
+			w->mask = 0xff;
+			w->cmp = 1;
+			w->into_a = 2;
+			i += 1, t += Z80_M1, f += 1;
 		} else
 			i = n;              // (not a loop)
 	}
@@ -945,6 +971,8 @@ static inline int z80_wait_loop(const uint8_t *p, int n, z80_wait_t *w) {
 	memset(w, 0, sizeof *w);
 	return 0;
 }
+static inline int z80_wait_loop(const uint8_t *p, int n, z80_wait_t *w) { return z80i_wait_loop(p, n, -1, w); }
+static inline int z80_wait_loop_at(const uint8_t *p, int n, uint16_t at, z80_wait_t *w) { return z80i_wait_loop(p, n, at, w); }
 
 // From Z80_IDLE at the loop's first instruction: once the CPU has come
 // round the loop by itself (here again exactly a turn's cycles since it
@@ -954,11 +982,46 @@ static inline int z80_wait_loop(const uint8_t *p, int n, z80_wait_t *w) {
 // while its count isn't 1 (0 is 256, or 65536), and its last turn is
 // always the core's. A loop that reads a byte is taken only from a page
 // (z80_rd_page: a handler's read might do something), with the byte as
-// the last turn read it, and going round. Returns the turns taken.
+// the last turn read it, and going round. An LDIR or LDDR copies the
+// bytes the slice has room for but its last (the core makes it, and the
+// flags), each read from z80_rd_page and written to z80_wr_page as the
+// core would; only while every byte read and written is in a page (and
+// Z80_WR_PAGED), so no handler misses one. Returns the turns taken.
+static inline int z80i_idle_copy(int cpu, z80_wait_t *w) {
+	zstate_t *z = zs(cpu);
+	const u16 bc = z->bc.w, hl = z->hl.w, de = z->de.w;
+	if (bc == 1) return 0;                  // the last byte: the core's
+	int n = (bc ? bc : 0x10000) - 1;
+	const int room = z->icount > w->turn ? (z->icount - 1) / w->turn : 0;
+	if (n > room) n = room;
+	for (int i = 0; i < n; i++) {           // to the first byte a handler would see
+		const u16 a = (u16)(hl + w->copy * i), d = (u16)(de + w->copy * i);
+		if (!z80_rd_page[cpu][a >> 8] || !z80_wr_page[cpu][d >> 8] || !(Z80_WR_PAGED(cpu, d))) {
+			n = i;
+			break;
+		}
+	}
+	const int k = z80i_idle_take(cpu, w->turn, w->r, n, 0);
+	for (int i = 0; i < k; i++) {
+		const u16 a = (u16)(hl + w->copy * i), d = (u16)(de + w->copy * i);
+		z80_wr_page[cpu][d >> 8][d & 0xff] = z80_rd_page[cpu][a >> 8][a & 0xff];
+	}
+	if (k <= 0) return 0;
+	z->hl.w = (u16)(hl + w->copy * k);
+	z->de.w = (u16)(de + w->copy * k);
+	z->bc.w = (u16)(bc - k);
+	z->wz.w = (u16)(z->pc.w + 1);           // (each repeat's: the LDIR's address + 1)
+	return k;
+}
 static inline int z80_idle_wait(int cpu, z80_wait_t *w) {
 	const uint64_t now = z80_total(cpu), was = w->at;
 	w->at = now;
 	if (now - was != (uint64_t)w->turn || !w->turn) return 0;
+	if (w->copy) {
+		const int k = z80i_idle_copy(cpu, w);
+		w->at = now + (uint64_t)k * w->turn;
+		return k;
+	}
 	zstate_t *z = zs(cpu);
 	u8 *c8 = NULL;
 	u16 *c16 = NULL;
@@ -979,12 +1042,16 @@ static inline int z80_idle_wait(int cpu, z80_wait_t *w) {
 	if (c8) max = (*c8 ? *c8 : 0x100) - 1;
 	if (c16) max = (*c16 ? *c16 : 0x10000) - 1;
 	if (w->reads) {
-		const u16 a = w->reads == Z80_WAIT_READS_HL ? z->hl.w : w->addr;
+		const u16 a = w->reads == Z80_WAIT_READS_HL ? z->hl.w
+			      : w->reads == Z80_WAIT_READS_DE ? z->de.w
+			      : w->reads == Z80_WAIT_READS_BC ? z->bc.w
+							       : w->addr;
 		const u8 *pg = z80_rd_page[cpu][a >> 8];
 		if (!pg) return 0;
 		const u8 v = pg[a & 0xff];
 		if (((v & w->mask) == w->cmp) != (w->round_if_z != 0)) return 0;   // the next turn leaves
-		if (w->into_a && z->af.b.h != v) return 0;
+		if (w->into_a == 1 && z->af.b.h != v) return 0;
+		if (w->into_a == 2 && z->af.b.h != (u8)(v - 1)) return 0;
 	}
 	const int k = z80i_idle_take(cpu, w->turn, w->r, max, w->keep);
 	if (c8) *c8 = (u8)(*c8 - k);

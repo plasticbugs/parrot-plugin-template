@@ -193,16 +193,28 @@ when every turn runs.
 
 `z80_wait_loop(p, n, &w)` reads the program's bytes at the loop (`n` of
 them readable) and fills a `z80_wait_t`. It returns a turn's cycles, or
-0 if the bytes aren't a loop it knows:
+0 if the bytes aren't a loop it knows. `z80_wait_loop_at(p, n, at, &w)`
+is the same for a loop at address `at`, and also knows the loops that
+`JP` back to it:
 
 | loop | turn | what each turn does |
 |---|---|---|
 | up to 8 `NOP`s, `JR` back (`JR $` with none) | 12 + 4 a NOP | nothing |
+| `NOP`s, `JP` back (`z80_wait_loop_at`) | 10 + 4 a NOP | nothing |
+| `LD SP,nn`, `JR` back; or `JP` back (`_at`) | 22; 20 | nothing (a CPU whose work is all in its interrupts) |
 | `DJNZ $` | 13 | B less 1 |
 | `DEC r`, `JR NZ` back (A, B, C, D, E, H or L) | 16 | r less 1 |
 | `DEC rr`, `LD A,` one half, `OR` the other, `JR NZ` back (BC, DE or HL) | 26 | rr less 1 |
-| `LD A,(nn)` or `LD A,(HL)`, then `AND A`, `OR A` or `CP n`, then `JR Z` or `JR NZ` back | 29, 23; 32, 26 with `CP n` | reads the byte |
+| `LD A,(nn)`, `LD A,(HL)`, `LD A,(DE)` or `LD A,(BC)`, then `AND A`, `OR A`, `CP n` or `DEC A`, then `JR Z` or `JR NZ` back | 29, 23; 32, 26 with `CP n` | reads the byte |
 | `BIT b,(HL)`, `JR Z` or `JR NZ` back | 24 | reads the byte |
+| `LDIR`, `LDDR` | 21 | copies a byte (below) |
+
+Galaga has most of them: its main CPU's `LD A,(nn)` / `DEC A` / `JR Z`
+(waiting for the VBLANK's count to reach 1) and `LD A,(HL)` / `AND A` /
+`JR NZ` (its timers), the sub CPU's `LD SP,nn` / `JP` back, the sound
+CPU's `JR $`, the two `LD A,(DE)` waits at power on, and six 64-byte
+`LDIR`s a frame. `lib/namco/proof/board.c` finds them all with
+`z80_wait_loop_at`.
 
 The turns are counted with `Z80_M1_CYCLES` and `Z80_MREQ_CYCLES` and no
 wait states. With waits the loop's real turn is longer, and nothing is
@@ -227,10 +239,18 @@ instruction, takes the turns and returns how many it took:
   count leaves them.
 - A loop that reads a byte is taken only while the byte is in a page
   (`z80_rd_page`; a handler's read may do something), keeps it going
-  round, and is the byte the last turn loaded into A. Nothing else runs
-  inside this CPU's slice, so the byte can't change until it ends. That
-  holds for a byte another CPU writes, but not one a handler of this CPU
-  could change.
+  round, and is the byte the last turn loaded into A (less 1 with `DEC
+  A`). Nothing else runs inside this CPU's slice, so the byte can't
+  change until it ends. That holds for a byte another CPU writes, but not
+  one a handler of this CPU could change.
+- An `LDIR` or `LDDR` comes back to its own address after each byte but
+  the last, so a turn is a byte. The bytes the slice has room for are
+  copied at once, each read through `z80_rd_page` and written through
+  `z80_wr_page` in order, as the core would (an overlapping fill comes
+  out the same), with HL, DE, BC, WZ and R as the core leaves them. The
+  last byte is the core's: it makes the flags. Only bytes whose pages are
+  set (and `Z80_WR_PAGED`) are taken, so a handler never misses a read
+  or write; the copy stops before the first that isn't.
 
 A loop of the board's own, one whose turns change nothing but R, can fill
 in `turn` (its cycles) and `r` (its opcode fetches, prefixes too) by hand
@@ -272,7 +292,20 @@ registers as it found it (it takes down a count itself, by the turns
 returned). From the first visit to a loop that isn't so: a `JR` sets WZ.
 
 Skipped turns make no calls: no `Z80_REFRESH`, `Z80_OPCODE` or
-`Z80_TRACE`, and no reads or writes. `Z80_IDLE` may change the cycles
+`Z80_TRACE`, and no handler's reads or writes.
+
+`Z80_IDLE_IF(cpu, pc)` is looked at before every instruction, so it is
+the skip's cost when no loop is near. A chain of compares grows with the
+loops: Galaga's 14 loops on three CPUs cost a compare each, every
+instruction. Keep it to one table lookup, a byte for each low byte of
+the loops' addresses with a bit for each CPU, and let `Z80_IDLE` find
+the loop (as `lib/namco/proof/board.c` does):
+
+```c
+static uint8_t idle_lo[256];            // bit cpu: a loop of that CPU's starts at xx(pc & 0xff)
+#define Z80_IDLE_IF(cpu, pc) (idle_lo[(pc) & 0xff] >> (cpu) & 1)
+#define Z80_IDLE(cpu, pc) board_idle(cpu, pc)   // finds the loop by pc; a PC whose low byte only matched does nothing
+``` `Z80_IDLE` may change the cycles
 left, R and the registers a loop counts, but not PC. `z80_wait_t`, the
 `Z80_WAIT_` names and the three calls exist only with `Z80_IDLE`, and only
 there may they be called from. Without `Z80_IDLE` the core is the same
@@ -426,9 +459,11 @@ checks the loops `z80_wait_loop` knows and some it doesn't. Then it runs
 each kind of loop 700 slices of 1 to 3000 cycles, with an interrupt
 every 61 slices, an NMI, and the byte it waits on changed between
 slices. Each slice must end with the same registers, memory and cycles
-as when the loop runs turn by turn. It also checks a byte read through a
-handler, the IRQ line held with interrupts off, and CPU 1's wait states,
-none of which may skip. Last come `z80_idle_skip`'s turns, cycles left,
+as when the loop runs turn by turn. The `LDIR` and `LDDR` copy a block
+whose first byte changes each pass, and one runs into a handler's write
+at 8000h. It also checks a byte read through a handler, an `LDIR` from a
+handler's page, the IRQ line held with interrupts off, and CPU 1's wait
+states, none of which may skip. Last come `z80_idle_skip`'s turns, cycles left,
 `max` and R. `lib/test.sh` runs it as `z80-idle`.
 
 ## Cost on the cart
