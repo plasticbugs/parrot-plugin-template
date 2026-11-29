@@ -305,8 +305,10 @@ the loop (as `lib/namco/proof/board.c` does):
 static uint8_t idle_lo[256];            // bit cpu: a loop of that CPU's starts at xx(pc & 0xff)
 #define Z80_IDLE_IF(cpu, pc) (idle_lo[(pc) & 0xff] >> (cpu) & 1)
 #define Z80_IDLE(cpu, pc) board_idle(cpu, pc)   // finds the loop by pc; a PC whose low byte only matched does nothing
-``` `Z80_IDLE` may change the cycles
-left, R and the registers a loop counts, but not PC. `z80_wait_t`, the
+```
+
+`Z80_IDLE` may change the cycles left, R and the registers a loop
+counts, but not PC. `z80_wait_t`, the
 `Z80_WAIT_` names and the three calls exist only with `Z80_IDLE`, and only
 there may they be called from. Without `Z80_IDLE` the core is the same
 code as before: its preprocessed output didn't change.

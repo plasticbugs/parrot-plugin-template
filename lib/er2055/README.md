@@ -61,5 +61,6 @@ address, and bytes kept from before. `lib/test.sh` runs it.
 `lib/namco/proof/prove.sh` runs Dig Dug's board on it against MAME 0.288
 for 10800 frames of play (`lib/namco/README.md`). Starting from 0xff
 bytes, as with no file, Dig Dug erases and fills the EAROM byte by byte
-in its first 10 seconds. The 64 bytes, the control lines, the address and the data latch match MAME's
-`m_rom_data`, `m_control_state`, `m_address` and `m_data` in every frame.
+in its first 10 seconds. The 64 bytes, the control lines, the address
+and the data latch match MAME's `m_rom_data`, `m_control_state`,
+`m_address` and `m_data` in every frame.

@@ -24,7 +24,7 @@ to the plugin's sources, or include it where its README says.
 | `m6809/` | the 6809 | BSD 3-Clause (MAME) |
 | `m6800/` | the 6800, 6802 and 6808 | BSD 3-Clause (MAME) |
 | `nescv/` | a frame plugin's picture encoder: an emulator's picture as the frame kernel's lists, a band at a time | LGPL 2.1 (the NES plugin) |
-| `arcade/` | an arcade plugin's lists with samples, DAC, picture, loop, coin, and ROMs from the card | MIT |
+| `arcade/` | an arcade plugin's lists with samples, DAC, picture, loop, coin, and ROMs from the card, and the picture put right after a byte the console misread | MIT |
 
 The MAME cores came from the cart's arcade plugins (Time Pilot, Star
 Trek, Donkey Kong Jr., Robotron). Each was checked by building its
@@ -46,7 +46,14 @@ and Time Pilot in MAME, every sample the same.
 runs on it too. Its README says how it was checked.
 
 `arcade/` is what the cart's Donkey Kong, Time Pilot and Mappy plugins
-share around their boards. Its README shows the loop.
+share around their boards, with Galaga's black runs, picture in parts
+and heal. Its README shows the loop.
+
+`mb88/`, `namco/` and `er2055/` came from the Galaga plugin's board,
+with the 53XX and the EAROM added for Dig Dug. `namco/proof/` runs
+Galaga's and Dig Dug's boards on them against MAME 0.288: every byte of
+every frame, and the MCUs' traces instruction by instruction. Their
+READMEs say how.
 
 `z80lite/` came from the Neo Geo Pocket Color plugin's sound CPU. It is
 a third the size of `z80/`, but it runs whole instructions, so it can't

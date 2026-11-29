@@ -441,7 +441,9 @@ name.
 A board with battery-backed RAM (CMOS, NVRAM) keeps its high scores and
 settings there. Keep it on the card in the plugin's `HOME`, in the same
 format as MAME's `nvram/<set>/` file, so a user can copy theirs across
-either way. Robotron keeps MAME's `nvram` file as `/ROBOTRON/NVRAM`.
+either way. Robotron keeps MAME's `nvram` file as `/ROBOTRON/NVRAM`. An
+EAROM is the same: Dig Dug's ER-2055 (`lib/er2055`) is MAME's
+`nvram/digdug/earom`, its 64 bytes as they are.
 
 - Make the file once, at its full size, at the start (`fs_create()`),
   so later writes go to sectors that are already there.
@@ -494,6 +496,24 @@ either way. Robotron keeps MAME's `nvram` file as `/ROBOTRON/NVRAM`.
   `scfit_hud_map()`, as Popeye does (14 pixels in, gaps of 4), and check
   the edges on a real TV. `lib/scalen/README.md`, "Pictures bigger than
   the screen", has the details.
+- **Status rows wider than the margins.** A turned game's play area
+  (224 x 256: its 288 lines less 4 status rows) scaled by 3/4 is 168 x
+  192, which leaves 88 columns of margin, but its status rows are 28
+  characters wide. Galaga moves each
+  piece of its status rows into the margins at the arcade's size: 1UP,
+  its score, HIGH SCORE, 2UP and the ships or CREDIT on the left (6
+  characters), the stage badges on the right (5), two-wide badges never
+  split. Lay the margins out as a grid of cells from the game's status
+  rows each picture, and draw only the cells that changed.
+- **How much a picture can change.** A list with samples carries about
+  585 bytes of pattern and colour changes (12,288 in 21 lists,
+  `lib/arcade`), about 35,000 a second. A busy screen that changes
+  2,000 bytes a picture shows at most about 17 pictures a second,
+  however fast the board runs. `screen.stats` counts the bytes sent:
+  divide by the pictures to know a game's figure (Galaga's bench prints
+  it with `BENCH_STATS`). Past that, more pictures only cost the M33
+  time to draw: cap them (30 a second for Galaga, `lib/arcade`'s
+  README) and give the time to the board.
 - **A band at a time.** A plugin that makes its picture a band at a time
   doesn't need the board's whole picture. Each band of the squeezed
   picture reads source lines `q.band_lo[b]` to `q.band_hi[b]`, and
@@ -572,8 +592,14 @@ turns without changing any frame, as `M6809_IDLE` does for the 6809.
 Define `Z80_IDLE_IF(cpu, pc)` to test the loops' first addresses, and
 call `z80_idle_wait(cpu, &w)` from `Z80_IDLE`. Fill `w` from the ROM's
 bytes with `z80_wait_loop()`, which knows NOP and JR loops, `DJNZ $`,
-`DEC` and `JR NZ` counts, and `LD A,(nn)`, `LD A,(HL)` and `BIT b,(HL)`
-polls. For a loop of the board's own, set `w.turn` and `w.r` by hand
+`DEC` and `JR NZ` counts, `LD A,(nn)`, `LD A,(HL)`, `LD A,(DE)`,
+`LD A,(BC)` and `BIT b,(HL)` polls (a `DEC A` after the load too), and
+`LDIR` and `LDDR`, which it takes a byte a turn up to the first page
+with a handler. `z80_wait_loop_at()` is given the loop's address, so it
+knows a `JP` back to the top and `LD SP,nn` before the jump (Galaga's
+sub CPU waits in `LD SP,9100` / `JP 05B1`). `Z80_IDLE_IF` runs before
+every instruction: make it one table lookup, not a compare for each
+loop (`lib/z80/README.md`). For a loop of the board's own, set `w.turn` and `w.r` by hand
 (Jungle King's sound CPU waits at `00BF` for 91 cycles a turn). It
 skips only when the CPU came round by itself, exactly one turn since it
 was last at the top, and never while an interrupt, a HALT or an EI's
@@ -718,6 +744,26 @@ A speech chip that makes its own samples (an SP0250, a TMS5220) can run
 exactly, and each of the cart's samples is the mean of the chip's
 samples it covers.
 
+A sound MAME builds from its discrete nodes (`DISCRETE_SOUND_START` in
+the driver's `_a.cpp`: Galaga's 54XX noise in `galaga_a.cpp`, Donkey
+Kong's walk) ports node by node. Each node is a few lines of
+`disc_mth.hxx` or `disc_flt.hxx`: a resistor DAC (`DST_DAC_R1`) is a
+table of 16 voltages, an op-amp filter (`DST_OP_AMP_FILT`) a biquad with
+`calculate_filter2_coefficients`' coefficients, worked out once at the
+start, a mixer (`DST_MIXER`) a weighted sum, and a capacitor's high pass
+one multiply. Run them at MAME's sample rate (48 kHz for Galaga) in the
+order the node list gives, with each input change at its sample (queue
+the chip's writes with `sched_ticks(sched_now(), 48000)`), and give each
+cart sample the mean of the 48 kHz samples it covers. Float is enough:
+Galaga's runs in single precision against MAME's double, and its board's
+48 kHz output against MAME's recording correlates at 0.992. Most of the
+time the inputs don't change and the filters settle. When a sample
+leaves every filter's state as it was, bit for bit, the output stays
+the same until the next input change, so hold it and skip the circuit.
+That check compares floats, so it can fall a sample differently on the
+Mac and on the cart (`docs/testing.md`, "The same bench on your
+computer").
+
 An AY-3-8910 or YM2149 is `lib/ay8910`. Build each chip's config from
 the driver's machine config: the clock, AY or YM, `set_flags`,
 `set_resistors_load` and the port callbacks. `set_flags` replaces the
@@ -779,6 +825,96 @@ a 50 Hz timer, and make each list's samples with `wsg_pcm()`, or with
 `wsg_run()` and `wsg_pcm_out()` when other sounds mix in. It matches
 MAME tick for tick and costs about 2% of the M33. Its README says how to
 time the writes and set the gain.
+
+### Namco's three-Z80 boards
+
+Galaga, Dig Dug, Xevious and Bosconian are one board family in MAME
+(`namco/galaga.cpp`, `xevious.cpp`, `bosco.cpp`): three Z80s at 3.072
+MHz sharing RAM, Namco's custom I/O chips behind an 06XX, a 3-voice WSG,
+and video of each game's own. The kit has every part of Galaga's and Dig
+Dug's boards but the video and the sound's wiring (Xevious and
+Bosconian also need a 50XX, and Bosconian a 52XX, which `lib/namco`
+doesn't have):
+
+| Part | Where |
+|---|---|
+| the three Z80s, one copy of the core, and their wait loops | `lib/z80` |
+| MAME's scheduler, quantum and screen timing (VBLANK, a scanline's time) | `lib/sched` (`sched_screen_raw`) |
+| the 06XX, 51XX (inputs, coins), 53XX (DIP switches) and 54XX (noise sounds' controller) | `lib/namco` |
+| their MCU, the MB88xx | `lib/mb88` (`lib/namco` wires it) |
+| Dig Dug's EAROM (high scores, settings) | `lib/er2055` |
+| the WSG | `lib/wsg` |
+| the lists, DAC, picture, loop, ROMs and heal | `lib/arcade` |
+
+Start from `lib/namco/proof/board.c`. It is Galaga's and Dig Dug's
+boards, without picture or sound, matched with MAME 0.288 over 10,800
+frames of play: the memory map, the misc latch (IRQ masks, the sub
+CPUs' and the chips' RESET, Dig Dug's 53XX mode), the watchdog, the
+third CPU's NMI at lines 64 and 192, the IRQs at VBLANK, the inputs and
+DIP switches, the custom chips' wiring, the timers in MAME's order and
+the machine's reset. Copy it into the plugin as the board, keep its
+`tools/mame-compare` dump for the plugin's own tests (`galaga.desc`,
+`digdug.desc`, `play.txt`), and add:
+
+- **The ROMs.** MAME's `ROM_START` for the set, with the custom chips'
+  programs (`51xx.bin`, and `54xx.bin` or `53xx.bin`), through
+  `lib/arcade/arcroms.h`.
+- **The video.** Galaga's (`galaga_v.cpp`): a 36 x 28 tile map of the
+  turned screen, 64 sprites, and the starfield of the 05XX
+  (`starfield_05xx.cpp`). Dig Dug's (`digdug.cpp`; its board is in
+  `galaga.cpp`): a playfield of 36 x 28 tiles read from its own ROM, the
+  map picked by the video latch's bits (`a000`-`a007`, `video_q` in
+  `board.c`), a text layer over it, and 64 sprites. Read the whole video
+  file (`tools/mame-src.sh get digdug 'src/mame/namco/digdug*'
+  'src/mame/namco/namco*' src/devices/cpu/mb88xx/`: the set's own
+  name brings `galaga.cpp`'s files only), and work its palette
+  PROMs as MAME does (`lib/resnet`).
+- **The sound.** The WSG's registers at `6800`-`681f` to `lib/wsg`, with
+  the set's waveform PROM. Galaga's 54XX gives three 4-bit outputs
+  (`namco_cfg_t`'s `sound`), and the noise is MAME's discrete circuit in
+  `galaga_a.cpp`, which the port writes ("The sound board", above). Dig
+  Dug has no 54XX: its sound is the WSG alone.
+- **The EAROM's file.** Dig Dug's 64 bytes (`earom.rom`) in the plugin's
+  `HOME`, as MAME's `nvram/digdug/earom` ("High scores and settings").
+- **The picture's layout, controls and lists**, as any arcade plugin.
+
+The traps that made Galaga's board leave MAME, each now in `board.c` or
+the libs:
+
+- **The quantum.** These drivers set `set_maximum_quantum` to 6000 Hz:
+  `sched_max_quantum(SCHED_HZ(6000))`.
+- **The timer order.** Timers due at the same moment fire in the order
+  MAME made them: the sound manager's 50 Hz update first (it ends
+  slices, so keep it even with no sound to update), then the screen's,
+  then the chips' and the board's. `board_init()` makes them in that
+  order.
+- **The reset.** Devices reset in MAME's order: the CPUs, the latches,
+  the 06XX. The misc latch starts with every output high, so its reset
+  sends each from 1 to 0, and the chips' RESET edge with it
+  (`lib/namco/README.md`).
+- **The watchdog.** Galaga's counts 8 VBLANKs, re-armed by a write to
+  `6830`; Dig Dug's is a 3-second timer, re-armed the same way.
+- **The 06XX's NMI timer.** Its period rounds as attotime's divide does,
+  and a control write starts it at the next tick of its 48 kHz clock
+  from power on (`lib/namco` does both).
+- **The MB88's serial clock.** The 51XX turns it on for about 4 ms after
+  each reset, and its 256 kHz timer ends a slice at each tick. Keep it
+  (`lib/namco` does): without it the slices, and then the Z80s, differ.
+  On the cart those 1,000 slices cost about 9 ms, all in one list:
+  Galaga's worst list, 25.9 ms, is that one.
+- **The inputs.** Set them after the frame they're pressed in, as
+  `mame_compare.h` says.
+
+What Galaga needed to keep up on the cart (in armcount no late list from
+list 2, the worst 25.9 ms): 14 Z80 loops skipped, 8 waits and 6 sprite
+`LDIR`s (`Z80_IDLE`, `board.c`'s table), the 51XX's
+timer wait taken whole (`lib/namco`), black runs left as they are, the
+picture drawn in parts at 30 a second at most, and a WSG write that
+leaves its register as it was dropped before `wsg_write` and its
+`sched_ticks`. Dig Dug's main CPU copies 128 bytes twice a frame
+with `LDIR` at `029F` and `02A8`, and its third CPU waits in `LD SP` /
+`JR` at `00B0`. `board.c` skips them. Count from list 2:
+Galaga's power-on test was its dearest part.
 
 ### Is it fast enough
 
@@ -846,6 +982,24 @@ moving code there costs nothing and saves nothing. It matters only with
 runs while the console waits: the board's CPU core, and the picture's
 and sound's hot loops. Popeye marks its board, picture and sound that
 way (`PP_HOT`, `PPCV_HOT`, `PPSND_HOT`).
+
+Guard the attribute as `lib/` does, so the same file builds for the Mac
+(whose compiler rejects an ELF section's name) and for armcount's bench:
+
+```c
+#if defined(PICO_ON_DEVICE) && PICO_ON_DEVICE
+#define GAME_HOT __attribute__((section(".time_critical.game")))
+#else
+#define GAME_HOT
+#endif
+```
+
+A CPU core written as a template, which the board's `.c` file includes
+with its own macros (as `lib/z80/z80.c` and `lib/mb88/mb88.c` are), is
+never in the plugin's sources by itself. Name a template of the
+plugin's own `.inc` (Galaga's MB88 was `src/mb88.inc`), so neither CMake
+nor a glob of `src/*.c` builds it alone. `check-release.py` reads `.inc`
+files with the rest.
 
 | What | Size |
 |---|---|
