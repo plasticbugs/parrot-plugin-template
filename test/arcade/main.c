@@ -45,6 +45,9 @@ static arc_screen_t screen;
 static arc_dac_t dac;
 static arc_run_t run;
 static arc_coin_t coin;
+#ifdef ARC_TEST_HEAL
+static arc_heal_t heal;                 // (test/run.sh arcade-heal: tools/mame-heal.sh on its lists)
+#endif
 static uint8_t list[CVF_LIST_MAX];
 static uint8_t px[ARC_W * ARC_H];
 static fs_t fs;
@@ -136,6 +139,9 @@ int main(void) {
     cvf_start(&cfg);
     arc_screen_init(&screen);
     arc_dac_init(&dac);
+#ifdef ARC_TEST_HEAL
+    arc_heal_init(&heal);
+#endif
     make_roms();
     if (!cvsd_card_in() || !cvsd_init() || fs_mount(&fs, cvsd_read) != FS_OK) stop("NO CARD", "", "ARC: no card");
     const uint32_t found = arc_roms_load(&fs, "/ARCTEST", "/ARCTEST.ZIP", roms, 3, buf, sizeof buf, tick);
@@ -167,13 +173,22 @@ int main(void) {
         if (closed && !was) coins++;
         was = closed;
         board_run_to(arc_run_next(&run));
+#ifdef ARC_TEST_HEAL
+        const int k = arc_run_picture(&run, arc_heal_busy(&heal, &screen));
+#else
         const int k = arc_run_picture(&run, screen.dirty);
+#endif
         if (k >= 0) draw(keep[k]);
         int16_t s[ARC_PCM_N];
         const double step = 2 * 3.14159265358979 * 440.0 * 256.0 / ARC_PCM_RATE_Q8;
         for (int i = 0; i < ARC_PCM_N; i++, phase += step) s[i] = (int16_t)(9000 * sin(phase));
         phase = fmod(phase, 2 * 3.14159265358979);
+#ifdef ARC_TEST_HEAL
+        arc_heal_tables(&heal, &screen, 32);
+        send(arc_heal_list(&heal, &screen, list, arc_screen_pcm_list(&screen, list, arc_dac_samples(&dac, s, ARC_PCM_N))));
+#else
         send(arc_screen_pcm_list(&screen, list, arc_dac_samples(&dac, s, ARC_PCM_N)));
+#endif
 #ifdef ARC_TEST_SLOW
         static uint32_t lists;
         if (++lists <= 100 && lists % 10 == 0) busy_wait_us(40000);

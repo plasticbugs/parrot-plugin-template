@@ -343,6 +343,18 @@ open(d + "/ARCTEST/c.3", "wb").write(bytes(0xA0 + i for i in range(16)))' "$tree
     again=$(sed -n 's/.* \([0-9][0-9]*\) run again.*/\1/p' "$out/arcade-late/log.txt" | tail -1)
     if [ -n "$late" ] && [ "$late" = "$again" ] && [ "$late" -gt 0 ]; then echo "  the note's count is the model's: $late late"
     else echo "  FAIL: the note says ${late:-nothing} late, the model ${again:-nothing} run again"; status=1; fi
+    # with lib/arcade's heal (ARC_TEST_HEAL): in MAME, a VDP broken as a
+    # misread byte breaks it, and lists run again, must come right
+    # (tools/mame-heal.sh)
+    PC_BACK_TO_BACK=1 PC_END=30000 PC_CARD=$out/arcade.cdr \
+        run arcade-heal "$kit/test/arcade" --src '../../lib/arcade/arc*.c' --define ARC_TEST_HEAL 'note "ARC 3 ROMs 0 coins'
+    if [ $have_mame = 1 ]; then
+        if "$kit/tools/mame-heal.sh" "$out/arcade-heal/lists.bin" "$out/arcade-heal/heal" >"$out/arcade-heal/heal.log" 2>&1; then
+            echo "  MAME: $(tail -1 "$out/arcade-heal/heal.log" | sed 's/^heal: //')"
+        else
+            echo "  FAIL in MAME (tools/mame-heal.sh):"; sed 's/^/    /' "$out/arcade-heal/heal.log"; status=1
+        fi
+    fi
     rm "$tree/ARCTEST/c.3"
     "$kit/tools/mkcard.sh" "$tree" "$out/arcade-short.cdr" fat32 >/dev/null
     PC_END=1000 PC_CARD=$out/arcade-short.cdr run arcade-missing "$kit/test/arcade" --src '../../lib/arcade/arc*.c' \
