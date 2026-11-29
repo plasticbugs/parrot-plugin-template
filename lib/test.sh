@@ -32,5 +32,8 @@ for t in z80 z80-compact z80-compact2 z80-refresh z80-idle z80lite sched mcs48 m
     $cc $flags -I"$kit/lib" -I"$sdk" "$kit/lib/$src/test.c" $extra -o "$out/$t"
     "$out/$t"
 done
+# lib/arcade's ROM code without the card's, as a Mac model of a board builds it
+# shellcheck disable=SC2086
+$cc $flags -DARC_ROMS_NO_CARD -I"$kit/lib" -I"$sdk" -c "$kit/lib/arcade/arcroms.c" -o "$out/arcroms-nocard.o"
 # tools/samplecmp.py, which lib/ay8910's README uses: on made-up sound
 python3 -I "$kit/tools/samplecmp.py" --self-test
