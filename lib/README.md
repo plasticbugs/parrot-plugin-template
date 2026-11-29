@@ -15,6 +15,7 @@ to the plugin's sources, or include it where its README says.
 | `sched/` | MAME 0.288's scheduler: CPUs, timers and input lines in MAME's order | BSD 3-Clause (MAME) |
 | `mcs48/` | the 8035 and its family (MCS-48), an arcade sound board's CPU | BSD 3-Clause (MAME) |
 | `mb88/` | Fujitsu's MB88xx 4-bit MCUs, inside Namco's 50XX to 54XX | BSD 3-Clause (MAME) |
+| `namco/` | Namco's custom I/O chips on the three-Z80 boards (Galaga, Dig Dug): the 06XX bus and NMI timer, the 51XX inputs and coins, the 53XX DIP switches, the 54XX sound controller | BSD 3-Clause (MAME) |
 | `er2055/` | the GI ER-2055 EAROM, 64 bytes of high scores and settings (Dig Dug, Atari boards) | BSD 3-Clause (MAME) |
 | `sp0250/` | the GI SP0250 speech chip | BSD 3-Clause (MAME) |
 | `ay8910/` | the AY-3-8910 and YM2149, any number, as MAME 0.288 makes them, the cart's samples from them, and outputs through a board's resistors | BSD 3-Clause (MAME) |

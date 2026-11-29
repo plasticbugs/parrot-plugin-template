@@ -10,7 +10,7 @@ out=$(mktemp -d "${TMPDIR:-/tmp}/parrotcart-lib.XXXXXX")
 trap 'rm -rf "$out"' EXIT
 flags="-std=c11 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Wno-missing-field-initializers"
 sdk=$kit/sdk/firmware/revc/sdk
-for t in z80 z80-compact z80-compact2 z80-refresh z80-idle z80lite sched mcs48 mb88 er2055 sp0250 ay8910 ay8910-small m6809 m6800 wsg scalen resnet dial nescv nescv-fast arcade; do
+for t in z80 z80-compact z80-compact2 z80-refresh z80-idle z80lite sched mcs48 mb88 namco er2055 sp0250 ay8910 ay8910-small m6809 m6800 wsg scalen resnet dial nescv nescv-fast arcade; do
     extra= src=$t
     case $t in
         z80-compact) src=z80 extra=-DZ80_COMPACT ;;
@@ -19,6 +19,7 @@ for t in z80 z80-compact z80-compact2 z80-refresh z80-idle z80lite sched mcs48 m
         z80-idle) src=z80 extra=-DZ80_TEST_IDLE ;;
         scalen) extra="$kit/lib/scalen/scalen.c $kit/lib/scalen/scfit.c $sdk/cvscale.c" ;;
         resnet) extra="$kit/lib/resnet/resnet.c" ;;
+        namco) extra="$kit/lib/namco/namco.c" ;;
         wsg) extra=-lm ;;
         nescv) extra="$kit/lib/nescv/nescv.c" ;;
         nescv-fast) src=nescv extra="-DNESCV_FAST_KEYS $kit/lib/nescv/nescv.c" ;;
