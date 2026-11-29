@@ -30,7 +30,10 @@ if [ "$1" = --hot ]; then
 fi
 [ "$1" = -- ] && shift
 [ -n "$files" ] || { echo "build.sh: which bench? (tools/armcount/bench.c is one)" >&2; exit 2; }
-cc="arm-none-eabi-gcc -mcpu=cortex-m33 -mthumb -march=armv8-m.main+fp+dsp -mfloat-abi=softfp -std=c11 -ffunction-sections"
+# No -std, as the plugin's build has none: GCC's own (gnu17) fuses a float
+# multiply and add into one instruction, across statements too, where
+# -std=c11 doesn't, so the bench's float code is the cart's.
+cc="arm-none-eabi-gcc -mcpu=cortex-m33 -mthumb -march=armv8-m.main+fp+dsp -mfloat-abi=softfp -ffunction-sections"
 objs=
 if [ -n "$hot" ]; then
     o=$(mktemp -d "${TMPDIR:-/tmp}/armcount-hot.XXXXXX")

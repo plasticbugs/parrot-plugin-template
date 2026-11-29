@@ -11,6 +11,9 @@
 #
 #   tools/armcount/host.sh /tmp/bench tools/armcount/bench.c sdk/firmware/revc/sdk/cvscale.c
 #   BENCH_LISTS=120 /tmp/bench
+#
+# armcount.py's --load bench_data=FILE is BENCH_DATA=FILE here, through
+# benchclock.h's bench_load() (bench.c calls it).
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
 kit=$(cd "$here/../.." && pwd)

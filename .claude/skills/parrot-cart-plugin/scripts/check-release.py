@@ -31,6 +31,10 @@ import sys
 results = []
 
 
+# C and C++ sources, with the files a board's .c includes as templates
+# (Galaga's mb88.inc): a clock change in any of them is found
+SOURCES = (".c", ".cpp", ".cc", ".h", ".hpp", ".hxx", ".inc", ".inl", ".ipp")
+
 def ok(msg):
     results.append(("ok", msg))
 
@@ -462,7 +466,7 @@ def check_timing(root, elf=None, cvp=None):
                              "The kit's copy here has the two-sample one, so the build is older than it: build again"))
     bad = []
     for rel in repo_files(root):
-        if rel.startswith(("sdk/", "sim/", "test/", "lua/", "lib/")) or not rel.endswith((".c", ".cpp", ".cc", ".h")):
+        if rel.startswith(("sdk/", "sim/", "test/", "lua/", "lib/")) or not rel.endswith(SOURCES):
             continue
         try:
             if CLOCK.search(open(os.path.join(root, rel), encoding="utf-8", errors="replace").read()):

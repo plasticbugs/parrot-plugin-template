@@ -26,7 +26,12 @@ it against models of everything on the cart (`test/host/host.c`):
 | the PSRAM | 8 MB of ordinary memory | the plugin's arithmetic |
 
 The models keep their own clock. It moves on 100 microseconds with each
-`time_us_32()` call, and by the time a sleep or the card takes. The
+`time_us_32()` call, and by the time a sleep or the card takes. A plugin
+that spends a list's time by the clock (a picture drawn a part at a time
+until a budget is spent) reads it often, so here it sees each read cost
+100 us and draws less a list than on the cart. Its pictures come later
+in the models than on the cart; its lists' contents and costs are still
+checked. armcount (below) has the cart's clock. The
 pico-sdk's alarms and repeating timers (`add_repeating_timer_ms()`,
 `add_alarm_in_ms()` and the rest of `pico/time.h`) run on that clock. A
 callback runs once its time has come, when the plugin next calls the
@@ -113,6 +118,24 @@ it after a folder whose name is longer than 11 characters. On Linux it
 uses `mkfs.fat` and `mcopy` (the dosfstools and mtools packages) and
 makes FAT16 or FAT32 in an MBR. The simulator takes a folder as the card
 on any system.
+
+An arcade plugin can play its game in the models only with the user's
+own ROM set, which never goes in the repository. Give its test a card
+image the user makes, named by a variable, and leave the test out
+without it, so `test/run.sh` still passes for everyone else. Galaga's:
+
+```sh
+# GALAGA_CARD=card.img: tools/mkcard.sh of a folder with /GALAGA/galaga.zip, the user's own set
+if wanted galaga-play; then
+  if [ -z "${GALAGA_CARD:-}" ]; then echo "galaga-play: no GALAGA_CARD, left out"; else
+    PC_CARD=$GALAGA_CARD PC_END=60000 PC_SCRIPT="$(cat "$kit/test/play.script")" \
+        run galaga-play "$kit/src" 'note "GALAGA [0-9]+/s 0L' 'back to the menu'
+  fi
+fi
+```
+
+Without a card the same plugin still runs, to its message that the ROMs
+are missing, and that is worth a test of its own.
 
 To play your plugin instead of scripting it, use the simulator. It runs
 the same models in a window, with sound, the keyboard, mouse and game
@@ -257,7 +280,7 @@ after `--hot`:
 tools/armcount/build.sh /tmp/bench.elf test/bench.c src/roms.c lib/arcade/arc*.c \
     sdk/firmware/revc/sdk/swzip.c --hot src/board.c src/video.c -- -Isrc -DZ80_COMPACT=1
 ~/armcount-venv/bin/python3 tools/armcount/armcount.py /tmp/bench.elf \
-    --load bench_data=$HOME/roms/game.zip --lists 1800 --from 400
+    --load bench_data=$HOME/roms/game.zip --lists 1800 --from 2
 ```
 
 `--load bench_data=FILE` fills a global from a file before the start,
@@ -265,7 +288,12 @@ which is how a bench gets the user's ROMs without the card: make
 `bench_data` at least as big as the zip, find its end with
 `arc_zip_size()` and read the ROMs with `arc_roms_take_mem()`
 (`lib/arcade/arcroms.h`), as `tools/armcount/bench.c` shows. `--from`
-leaves out the lists before the game starts. And
+leaves out the first lists. Leave out list 1 only (`--from 2`): it also
+loads the ROMs and starts the board, which the cart does before its
+first list. A game's power-on test and attract mode can cost as much as
+play. Galaga's first bench counted from list 1200 and found no late
+list. The console counted 84, from the power-on test, where armcount
+then found the lists averaging 17.9 ms. And
 `--load 0x11000000=FILE` puts a file in the PSRAM, for a plugin that
 reads its ROM from there (`CVPSRAM_CACHED` is `0x11000000`; a bench
 can't include `cvpsram.h`, so write the address). The report gives the
@@ -337,6 +365,20 @@ board's cycles) to set against armcount's `--each`. `bench.c` shows where.
 tools/armcount/host.sh /tmp/bench tools/armcount/bench.c sdk/firmware/revc/sdk/cvscale.c
 BENCH_LISTS=120 /tmp/bench
 ```
+
+`BENCH_DATA=game.zip /tmp/bench` is armcount's `--load
+bench_data=game.zip` there: `bench.c` calls `bench_load(bench_data,
+sizeof bench_data)` (`tools/armcount/benchclock.h`) at its start, which
+reads the file on the computer and does nothing on the M33.
+
+Float code can come out a little different on the computer. The cart's
+GCC fuses a multiply and an add into one instruction wherever it can,
+across statements too, and the Mac's clang only within one expression,
+so the last bits of a filter's output differ. `build.sh` builds as the
+plugin does. A test that compares float samples bit for bit between the
+two, or code that tests a float state for "no change" (a filter gone
+still), can see a difference. Build those files with `-ffp-contract=off`
+on both (in `CMakeLists.txt` and the host build) if they must agree.
 
 It leaves out the functions the bench never calls at the link, with
 `-dead_strip` on a Mac and `--gc-sections` on Linux, so a file such as

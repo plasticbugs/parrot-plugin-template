@@ -38,6 +38,9 @@
 //   tools/armcount/host.sh /tmp/bench tools/armcount/bench.c sdk/firmware/revc/sdk/cvscale.c
 //   BENCH_LISTS=120 /tmp/bench
 //
+// There BENCH_DATA=FILE does what --load bench_data=FILE does (benchclock.h's
+// bench_load, at the start of main()).
+//
 // A plugin that times its own work reads the cart's clock in the bench
 // with bench_us() or bench_cycles() (benchclock.h).
 #include <stdint.h>
@@ -92,6 +95,7 @@ void __attribute__((noinline)) bench_mark(void) { __asm volatile("" ::: "memory"
 #endif
 
 int main(void) {
+    bench_load(bench_data, sizeof bench_data);   // (on the computer, from BENCH_DATA)
     // YOUR CODE: the plugin's start (decode the ROMs from bench_data, reset the board)
     for (;;) {
         bench_list();
