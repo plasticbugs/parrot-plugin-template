@@ -44,12 +44,11 @@ void vgdraw_line(vgdraw_t *d, int x0, int y0, int x1, int y1, uint8_t col) {
     int dx = x1 > x0 ? x1 - x0 : x0 - x1, dy = y1 > y0 ? y1 - y0 : y0 - y1;
     int sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1, err = dx - dy;
     uint8_t *pat = d->pat + ((y0 >> 3) * 32 + (x0 >> 3)) * 8 + (y0 & 7);
-    const ptrdiff_t to_col = d->col - d->pat;
     unsigned bit = 0x80u >> (x0 & 7);
     int n = dx > dy ? dx : dy, yin = y0 & 7;
     for (;; n--) {
         *pat |= (uint8_t)bit;
-        pat[to_col] = col;
+        d->col[pat - d->pat] = col;     // (its colour byte: the same place in col)
         if (!n) break;
         int e2 = 2 * err;
         if (e2 > -dy) {

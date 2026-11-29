@@ -66,7 +66,7 @@ def cmake_call(text):
 
 
 KEYS = {"ID", "NAME", "VERSION", "BY", "HOME", "OPENS", "USES", "ICON", "FILE_ICON", "README", "FILE",
-        "HEAP", "XIP"}
+        "CLOCK", "HEAP", "XIP"}     # (cvplugin.cmake's cmake_parse_arguments: keep them the same)
 
 
 def cmake_fields(words):
