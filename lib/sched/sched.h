@@ -93,6 +93,16 @@ typedef int64_t sched_time_t;                       // attoseconds from the epoc
 #define SCHED_USEC(n) ((sched_time_t)(n) * 1000000000000LL)
 #define SCHED_NSEC(n) ((sched_time_t)(n) * 1000000000LL)
 
+// MAME's attotime / n (attotime::operator/=), for t >= 0: it rounds, a
+// remainder of n / 2 or more going up (so t / 1 is t + 1). SCHED_HZ
+// (HZ_TO_ATTOSECONDS) truncates, and so does a screen's period: plain
+// attoseconds_t sums. attotime::from_hz(750) / 2, the 06XX's period, is
+// 666666666666667 here, where SCHED_HZ(750) / 2 is 1 less.
+static inline sched_time_t sched_time_div(sched_time_t t, uint32_t n) {
+	const sched_time_t q = t / (sched_time_t)n, r = t % (sched_time_t)n;
+	return q + (r >= (sched_time_t)(n / 2));
+}
+
 // line states (MAME's CLEAR_LINE, ASSERT_LINE, HOLD_LINE)
 #define SCHED_CLEAR_LINE 0
 #define SCHED_ASSERT_LINE 1
@@ -176,5 +186,42 @@ int sched_input_state(int line);                                  // the state a
 // standard_irq_callback's part: a HOLD_LINE let go (set(0)), the vector
 // returned. Call it from the core's interrupt acknowledge.
 int sched_irq_ack(int line);
+
+// ---- a raster screen's timing (screen.cpp) -------------------------------------------------
+// A screen as MAME's set_raw sets it up, with the three timers MAME's
+// screen device runs: the VBLANK's start, its end, and the first line's
+// (scanline0_timer, which only re-arms itself, but ends a timeslice each
+// frame, as MAME's does). sched_screen_start allocates them where the
+// screen's device_start would and sets them as its configure does. At the
+// VBLANK's start the screen calls frame() (MAME's frame_update, for the
+// primary screen: draw the picture, and where MAME's frame_done hook
+// runs), then vblank(1): the callbacks registered with
+// register_vblank_callback (a watchdog's) and then screen_vblank's, in
+// MAME's order. At its end, vblank(0). update_after_vblank (MAME's
+// VIDEO_UPDATE_AFTER_VBLANK) moves frame() to the end, after vblank(0).
+// A screen's times are kept (sched_keep): 2 of SCHED_KEEPS a screen.
+typedef struct {
+	int width, height, vis_bottom;      // htotal, vtotal, the visible area's last line (vbstart - 1)
+	sched_time_t frame, scan, pixel;    // m_frame_period, m_scantime, m_pixeltime
+	sched_time_t vblank_period;
+	sched_time_t vblank_start, vblank_end;   // m_vblank_start_time, m_vblank_end_time
+	int tm_begin, tm_end, tm_scan0;
+	void (*frame_cb)(void);
+	void (*vblank_cb)(int state);
+	bool update_after_vblank;
+	uint32_t frame_number;              // VBLANKs ended
+} sched_screen_t;
+// set_raw(pixclock, htotal, hbend, hbstart, vtotal, vbend, vbstart), and
+// configure's timing from it
+void sched_screen_raw(sched_screen_t *s, uint32_t pixclock, int htotal, int hbend, int hbstart, int vtotal, int vbend,
+		      int vbstart);
+// device_start: the timers, after sched_init (SCHED_SCREENS screens, default 2)
+void sched_screen_start(sched_screen_t *s, void (*frame)(void), void (*vblank)(int state));
+sched_time_t sched_screen_until(const sched_screen_t *s, int vpos, int hpos);   // time_until_pos
+sched_time_t sched_screen_until_vblank_start(const sched_screen_t *s);
+sched_time_t sched_screen_until_vblank_end(const sched_screen_t *s);
+int sched_screen_vpos(const sched_screen_t *s);      // the beam's line now
+int sched_screen_hpos(const sched_screen_t *s);      // and its pixel
+bool sched_screen_vblank(const sched_screen_t *s);   // vblank(): in the VBLANK now
 
 #endif

@@ -27,6 +27,9 @@
 #ifndef SCHED_KEEPS
 #define SCHED_KEEPS 8
 #endif
+#ifndef SCHED_SCREENS
+#define SCHED_SCREENS 2
+#endif
 #ifndef SCHED_RESET
 #define SCHED_RESET(d) ((void)(d))
 #endif
@@ -46,12 +49,36 @@ _Static_assert(SCHED_TIMERS <= 32000, "SCHED_TIMERS: under 32000");
 static uint32_t s_epoch;                // the seconds the times count from
 static sched_time_t s_base;             // m_basetime
 
-// floor(a * f / 1e18) for 0 <= a < 1e18, without 128-bit sums
+// The high 64 bits of a * b, from 32-bit products (UMULL on the M33)
+static inline uint64_t s_umulh(uint64_t a, uint64_t b) {
+	const uint64_t a0 = (uint32_t)a, a1 = a >> 32, b0 = (uint32_t)b, b1 = b >> 32;
+	const uint64_t p00 = a0 * b0, p01 = a0 * b1, p10 = a1 * b0, p11 = a1 * b1;
+	const uint64_t mid = (p00 >> 32) + (uint32_t)p01 + (uint32_t)p10;
+	return p11 + (p01 >> 32) + (p10 >> 32) + (mid >> 32);
+}
+// x / 1e9 and its remainder for x < 2^63. The M33 has no 64-bit divide
+// (each one is a call of about 100 cycles), so it's (x >> 9) / 1953125 as
+// a multiply by ceil(2^75 / 1953125), which is exact for x >> 9 < 2^54
+// (Granlund and Montgomery, "Division by invariant integers using
+// multiplication", theorem 4.2). test.c checks it against a plain divide.
+static inline uint64_t s_div1e9(uint64_t x, uint64_t *rem) {
+	const uint64_t q = s_umulh(x >> 9, 19342813113834067u) >> 11;
+	*rem = x - q * 1000000000u;
+	return q;
+}
+// floor(a * f / 1e18) for 0 <= a < 1e18, without 128-bit sums or 64-bit
+// divides: MAME's attotime * u32 (attotime.h), which splits at 1e9
 static inline uint64_t s_mul_frac(int64_t a, uint32_t f) {
-	uint64_t ah = (uint64_t)a / 1000000000u, al = (uint64_t)a % 1000000000u;
-	uint64_t x = ah * f, y = al * f;
-	uint64_t q1 = x / 1000000000u, r1 = x % 1000000000u;
-	return q1 + (r1 * 1000000000u + y) / (uint64_t)SCHED_SEC;
+	uint64_t al, r1;
+	const uint64_t ah = s_div1e9((uint64_t)a, &al);
+	const uint64_t x = ah * f, y = al * f;
+	uint64_t q = s_div1e9(x, &r1);
+	uint64_t v = r1 * 1000000000u + y;          // under 1e18 + 2^62: the quotient is at most 5
+	while (v >= (uint64_t)SCHED_SEC) {
+		v -= (uint64_t)SCHED_SEC;
+		q++;
+	}
+	return q;
 }
 
 uint64_t sched_ticks(sched_time_t t, uint32_t hz) {
@@ -524,6 +551,91 @@ void sched_run_to(uint64_t tick, uint32_t hz) {
 	}
 }
 
+// ---- a raster screen's timing (screen.cpp) -------------------------------------------------
+static sched_screen_t *s_scr[SCHED_SCREENS];
+static int s_nscr;
+
+void sched_screen_raw(sched_screen_t *s, uint32_t pixclock, int htotal, int hbend, int hbstart, int vtotal, int vbend,
+		      int vbstart) {
+	(void)hbend;
+	(void)hbstart;
+	memset(s, 0, sizeof *s);
+	s->width = htotal;
+	s->height = vtotal;
+	s->vis_bottom = vbstart - 1;
+	s->frame = SCHED_HZ(pixclock) * htotal * vtotal;     // m_refresh
+	s->scan = s->frame / vtotal;
+	s->pixel = s->frame / ((sched_time_t)vtotal * htotal);
+	s->vblank_period = s->scan * (vtotal - (vbstart - vbend));
+}
+
+sched_time_t sched_screen_until(const sched_screen_t *s, int vpos, int hpos) {
+	// measured from the VBLANK's start: the line's place after it
+	vpos += s->height - (s->vis_bottom + 1);
+	vpos %= s->height;
+	sched_time_t target = (sched_time_t)vpos * s->scan + (sched_time_t)hpos * s->pixel;
+	const sched_time_t cur = s_now() - s->vblank_start;
+	if (target <= cur + s->pixel / 2) target += s->frame;   // past it (within half a pixel): the next frame's
+	while (target <= cur) target += s->frame;
+	return target - cur;
+}
+sched_time_t sched_screen_until_vblank_start(const sched_screen_t *s) { return sched_screen_until(s, s->vis_bottom + 1, 0); }
+bool sched_screen_vblank(const sched_screen_t *s) { return s_now() < s->vblank_end; }
+sched_time_t sched_screen_until_vblank_end(const sched_screen_t *s) {
+	sched_time_t target = s->vblank_end;
+	if (!sched_screen_vblank(s)) target += s->frame;
+	return target - s_now();
+}
+int sched_screen_vpos(const sched_screen_t *s) {
+	const sched_time_t delta = s_now() - s->vblank_start + s->pixel / 2;   // to the nearest pixel
+	return (int)((s->vis_bottom + 1 + delta / s->scan) % s->height);
+}
+int sched_screen_hpos(const sched_screen_t *s) {
+	sched_time_t delta = s_now() - s->vblank_start + s->pixel / 2;
+	delta -= (delta / s->scan) * s->scan;
+	return (int)(delta / s->pixel);
+}
+
+static void s_scr_end(int i) {          // vblank_end
+	sched_screen_t *s = s_scr[i];
+	if (s->vblank_cb) s->vblank_cb(0);
+	if (s->update_after_vblank && s->frame_cb) s->frame_cb();
+	s->frame_number++;
+}
+static void s_scr_begin(int i) {        // vblank_begin
+	sched_screen_t *s = s_scr[i];
+	s->vblank_start = s_now();
+	s->vblank_end = s->vblank_start + s->vblank_period;
+	if (!s->update_after_vblank && s->frame_cb) s->frame_cb();
+	if (s->vblank_cb) s->vblank_cb(1);
+	sched_timer_adjust(s->tm_begin, sched_screen_until_vblank_start(s), i, SCHED_NEVER);
+	if (s->vblank_period == 0) s_scr_end(i);
+	else sched_timer_adjust(s->tm_end, sched_screen_until_vblank_end(s), i, SCHED_NEVER);
+}
+static void s_scr_scan0(int i) {        // first_scanline_tick: reset_partial_updates
+	sched_screen_t *s = s_scr[i];
+	sched_timer_adjust(s->tm_scan0, sched_screen_until(s, 0, 0), i, SCHED_NEVER);
+}
+
+void sched_screen_start(sched_screen_t *s, void (*frame)(void), void (*vblank)(int state)) {
+	if (s_nscr == SCHED_SCREENS) SCHED_OVERFLOW();
+	const int i = s_nscr++;
+	s_scr[i] = s;
+	s->frame_cb = frame;
+	s->vblank_cb = vblank;
+	s->tm_begin = sched_timer_alloc(s_scr_begin);
+	s->tm_end = sched_timer_alloc(s_scr_end);
+	s->tm_scan0 = sched_timer_alloc(s_scr_scan0);
+	s->vblank_start = 0;
+	s->vblank_end = 0;
+	sched_keep(&s->vblank_start);
+	sched_keep(&s->vblank_end);
+	// configure(): the VBLANK's start (time 0 is no frame's end), then line 0
+	sched_timer_adjust(s->tm_begin, sched_screen_until_vblank_start(s), i, SCHED_NEVER);
+	sched_timer_adjust(s->tm_scan0, sched_screen_until(s, 0, 0), i, SCHED_NEVER);
+	s->vblank_end = s->vblank_period;   // device_start, after configure
+}
+
 // ---- power on ------------------------------------------------------------------------------
 void sched_init(void) {
 	s_epoch = 0;
@@ -543,6 +655,7 @@ void sched_init(void) {
 	s_ncpus = 0;
 	memset(s_ln, 0, sizeof s_ln);
 	s_nkeep = 0;
+	s_nscr = 0;
 }
 
 void sched_cpu(int d, uint32_t clock, uint32_t divider, int min_cycles) {

@@ -130,6 +130,49 @@ What's in `sched.h`:
   let go it calls `sched_reset_cpu(d)` and `SCHED_RESET(d)` and resumes
   it. A HALT line suspends it.
 
+A time divided the way MAME divides an attotime (`attotime / n`, as in
+`attotime::from_hz(hz) / 2`) rounds: `sched_time_div(t, n)` does that.
+`SCHED_HZ` (HZ_TO_ATTOSECONDS) truncates, as MAME's does, and so do a
+screen's periods, which MAME keeps as plain attoseconds. Dig Dug's 06XX
+timer is `from_hz(750) / 2`: truncating it put each edge a few
+attoseconds early, and once in 1516 frames a 53XX instruction landed on
+the other side of one.
+
+`sched_ticks` has no 64-bit divide (the M33 has none, and the library's
+costs about 100 cycles a call): it splits at 1e9 with a multiply, as
+MAME's attotime arithmetic does. `test.c` checks it against plain
+division.
+
+### A raster screen
+
+`sched_screen_t` is MAME's screen device's timing for a `set_raw` screen,
+with its three timers: the VBLANK's start, its end, and the first line's
+(`scanline0_timer`, which only re-arms itself, but ends a timeslice once
+a frame, as MAME's does). A board that sets its own VBLANK timer instead
+gets the same frames but different timeslices, and MAME's CPUs drift
+from its by a few cycles.
+
+```c
+static sched_screen_t screen;
+static void frame(void) { /* frame_update: draw; where dump.lua's frame_done runs */ }
+static void vblank(int state) { /* the watchdog's callback, then screen_vblank's */ }
+...
+sched_screen_raw(&screen, 18432000 / 3, 384, 0, 288, 264, 0, 224);   // set_raw
+sched_screen_start(&screen, frame, vblank);                         // where device_start runs
+...
+sched_timer_adjust(tm, sched_screen_until(&screen, 64, 0), 64, SCHED_NEVER);   // time_until_pos
+```
+
+Call `sched_screen_start` where the screen's `device_start` comes in
+MAME's device order, among the board's other timers: timers due at the
+same moment fire in the order they were set. It calls `frame()` and then
+`vblank(1)` at the VBLANK's start, and `vblank(0)` at its end
+(`update_after_vblank` moves `frame()` there). `sched_screen_vpos`,
+`_hpos` and `_vblank` read the beam as MAME's `vpos()`, `hpos()` and
+`vblank()` do. `SCHED_SCREENS` (default 2) sets how many a board has,
+and each keeps two times (`sched_keep`). `lib/namco/proof/board.c` uses
+it for Galaga's and Dig Dug's screen.
+
 Optional sizes, defined before including `sched.c`: `SCHED_TIMERS` 32
 (the board's timers plus the temporary ones outstanding at once),
 `SCHED_LINES` 8, `SCHED_QUANTA` 8, `SCHED_KEEPS` 8. A full table calls
@@ -167,6 +210,9 @@ a kept time moved along; and then on to 20 s with a timer never set, a
 one-shot that fired, one turned off and a kept time left alone, each held
 at `SCHED_LONG_AGO` (the checker stops the test if one runs off int64's
 end), and the one-shot and the one turned off firing again when set. It
+checks `sched_ticks`' divide against a plain one (2 million times), and a
+screen with Galaga's timing: the beam at power on, `sched_screen_until`,
+the first VBLANK's start and end, and the count of VBLANKs over 2.5 s. It
 prints `lib/sched: ok` and exits 0, or lists what failed and exits 1.
 
 ## Cost on the cart
@@ -183,6 +229,14 @@ own flags and run on Unicorn, 1200 lists of play, 150 MHz):
 The general scheduler costs about 1.2% more than the one Star Trek wrote
 for its own board (about 0.14 ms a list), from timers called through
 pointers and the list of quanta.
+
+Each timeslice costs about 9 us on the cart at 150 MHz besides the
+CPUs' own work (Galaga measured it): the loop over the CPUs, each core's
+entry and exit, and the timers due. A board with many short slices
+(MAME's quantum of 6000 Hz, a serial clock at 256 kHz, a 48 kHz 06XX)
+pays that many times a frame, so count the slices before the
+instructions when a list runs long. The 51XX's serial clock, for one,
+ends a slice every 4 us for 4 ms after each reset.
 
 ## How it was proven
 

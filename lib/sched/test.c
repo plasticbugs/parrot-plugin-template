@@ -115,7 +115,95 @@ static void cpu_step(int d, uint64_t cycle) {
 	}
 }
 
+// ---- sched_ticks' arithmetic: the divide by 1e9 by a multiply ---------------------------
+static uint64_t rng = 0x9e3779b97f4a7c15u;
+static uint64_t rnd(void) {
+	rng ^= rng << 13;
+	rng ^= rng >> 7;
+	rng ^= rng << 17;
+	return rng;
+}
+static void ticks_test(void) {
+	static const uint64_t edge[] = {0, 1, 999999999, 1000000000, 1000000001, 999999999999999999u, 1000000000000000000u,
+					(1ull << 62) - 1, 1ull << 62, (1ull << 63) - 1, 511, 512, 1953125ull * 512 - 1, 1953125ull * 512};
+	for (int i = 0; i < 2000000; i++) {
+		uint64_t x = i < (int)(sizeof edge / sizeof edge[0]) ? edge[i] : rnd() >> (1 + rnd() % 40);
+		x &= (1ull << 63) - 1;
+		uint64_t r;
+		const uint64_t q = s_div1e9(x, &r);
+		if (q != x / 1000000000u || r != x % 1000000000u) {
+			CHECK(0, "s_div1e9(%llu): %llu r %llu", (unsigned long long)x, (unsigned long long)q, (unsigned long long)r);
+			break;
+		}
+	}
+#ifdef __SIZEOF_INT128__
+	for (int i = 0; i < 2000000; i++) {
+		const int64_t a = (int64_t)(rnd() % (uint64_t)SCHED_SEC);
+		const uint32_t f = i & 1 ? (uint32_t)rnd() : (uint32_t)(rnd() % 100000000u);
+		const uint64_t want = (uint64_t)((unsigned __int128)a * f / (unsigned __int128)SCHED_SEC);
+		if (s_mul_frac(a, f) != want) {
+			CHECK(0, "s_mul_frac(%lld, %u): %llu, want %llu", (long long)a, f, (unsigned long long)s_mul_frac(a, f),
+			      (unsigned long long)want);
+			break;
+		}
+	}
+#endif
+}
+
+// ---- a screen: Galaga's set_raw(6.144 MHz, 384, 0, 288, 264, 0, 224) ----------------------
+static sched_screen_t scr;
+static int frames_drawn, vbl_on, vbl_off, order_bad;
+static sched_time_t first_begin, first_end;
+static int begin_vpos = -1, end_vpos = -1;
+static void scr_frame(void) {
+	frames_drawn++;
+	if (vbl_on != vbl_off) order_bad++;          // drawn before vblank(1)
+}
+static void scr_vblank(int state) {
+	if (state) {
+		if (++vbl_on == 1) first_begin = sched_now(), begin_vpos = sched_screen_vpos(&scr);
+		if (!sched_screen_vblank(&scr) || vbl_on != frames_drawn) order_bad++;
+	} else {
+		if (++vbl_off == 1) first_end = sched_now(), end_vpos = sched_screen_vpos(&scr);
+		if (sched_screen_vblank(&scr)) order_bad++;
+	}
+}
+static void screen_test(void) {
+	memset(toy, 0, sizeof toy);
+	nreq[A] = nreq[B] = 0;
+	sched_init();
+	sched_cpu(A, 1000000, 1, 1);
+	sched_cpu(B, 2000000, 1, 1);
+	sched_screen_raw(&scr, 6144000, 384, 0, 288, 264, 0, 224);
+	const sched_time_t pix = SCHED_SEC / 6144000, frame = pix * 384 * 264, scan = frame / 264;
+	CHECK(scr.frame == frame && scr.scan == scan && scr.pixel == pix && scr.vblank_period == scan * 40,
+	      "the screen's timing: %lld %lld %lld %lld", (long long)scr.frame, (long long)scr.scan, (long long)scr.pixel,
+	      (long long)scr.vblank_period);
+	sched_screen_start(&scr, scr_frame, scr_vblank);
+	for (int d = 0; d < 2; d++) sched_reset_cpu(d);
+	// at power on the beam is at line 224 (the VBLANK's start), and the
+	// first VBLANK starts a frame later
+	CHECK(sched_screen_vpos(&scr) == 224 && sched_screen_hpos(&scr) == 0, "the beam at power on: %d, %d",
+	      sched_screen_vpos(&scr), sched_screen_hpos(&scr));
+	CHECK(sched_screen_until(&scr, 64, 0) == scan * (40 + 64), "to line 64: %lld", (long long)sched_screen_until(&scr, 64, 0));
+	CHECK(sched_screen_until(&scr, 224, 0) == frame, "to line 224: %lld", (long long)sched_screen_until(&scr, 224, 0));
+	CHECK(sched_screen_vblank(&scr), "in the VBLANK at power on");
+	sched_run_to(20000, 1000000);       // 20 ms
+	CHECK(first_begin == frame && begin_vpos == 224, "the first VBLANK: at %lld, line %d", (long long)first_begin, begin_vpos);
+	CHECK(first_end == frame + scan * 40 && end_vpos == 0, "its end: at %lld, line %d", (long long)first_end, end_vpos);
+	sched_run_to(2500000, 1000000);     // 2.5 s, over the epoch twice
+	// (the last slice runs on to its timer, past 2.5 s: every VBLANK up to the base)
+	const long long want = ((long long)sched_epoch() * SCHED_SEC + sched_base()) / frame;
+	CHECK(vbl_on == want && frames_drawn == want && order_bad == 0, "VBLANKs in 2.5 s: %d (drawn %d, %d out of order), want %lld",
+	      vbl_on, frames_drawn, order_bad, want);
+	CHECK(scr.frame_number == (uint32_t)vbl_off, "frame_number %u, ends %d", (unsigned)scr.frame_number, vbl_off);
+	// the beam now: from the kept VBLANK start
+	const sched_time_t since = sched_now() - scr.vblank_start + pix / 2;
+	CHECK(sched_screen_vpos(&scr) == (int)((224 + since / scan) % 264), "the beam's line at 2.5 s: %d", sched_screen_vpos(&scr));
+}
+
 int main(void) {
+	ticks_test();
 	sched_init();
 	sched_cpu(A, 1000000, 1, 1);
 	sched_cpu(B, 2000000, 1, 1);
@@ -199,6 +287,8 @@ int main(void) {
 	sched_timer_enable(t_off, true);     // long overdue: it fires at once
 	sched_run_to(20003000, 1000000);
 	CHECK(once_n == 3, "the one turned off, back on: %d", once_n);
+
+	screen_test();
 
 	if (fails) {
 		printf("lib/sched: %d failed\n", fails);
