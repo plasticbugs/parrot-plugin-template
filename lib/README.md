@@ -20,6 +20,10 @@ to the plugin's sources, or include it where its README says.
 | `resnet/` | a board's colours from its resistors: MAME's `compute_resistor_weights` and `combine_weights`, so a driver's palette code ports as it is | BSD 3-Clause (MAME) |
 | `m6809/` | the 6809 | BSD 3-Clause (MAME) |
 | `m6800/` | the 6800, 6802 and 6808 | BSD 3-Clause (MAME) |
+| `m6502/` | the NMOS 6502, with MAME's cycles and interrupt timing, and a proof board: Asteroids Deluxe | BSD 3-Clause (MAME) |
+| `pokey/` | Atari's POKEY: sound, timers, pots, keyboard and RANDOM, with a fast way through quiet clocks | BSD 3-Clause (MAME) |
+| `avgdvg/` | Atari's vector generators (the DVG and the AVGs), and their lines on the console's bitmap | BSD 3-Clause (MAME) |
+| `discrete/` | some of MAME's discrete sound nodes: RC and active filters, LFSR noise, square waves, sample-and-hold | BSD 3-Clause (MAME) |
 | `nescv/` | a frame plugin's picture encoder: an emulator's picture as the frame kernel's lists, a band at a time | LGPL 2.1 (the NES plugin) |
 | `arcade/` | an arcade plugin's lists with samples, DAC, picture, loop, coin, and ROMs from the card | MIT |
 
@@ -59,6 +63,12 @@ the cart's samples from it.
 `resnet/` came from Jungle King's palette. It gives the same doubles as
 MAME's own `resnet.cpp`, built from MAME's source next to it, and the
 same 64 pens as MAME running Jungle King. Its README says how.
+
+`m6502/`, `pokey/`, `avgdvg/` and `discrete/` were written for Atari's
+6502 vector games. `m6502/proof/` runs Asteroids Deluxe on all four
+beside MAME: every instruction, every POKEY and discrete sample, and
+every vector the same over 6,000 frames. Its board is the place to start
+a port from (`references/porting.md`, "Atari's 6502 vector boards").
 
 A plugin that uses one keeps its license with it: the folder's `LICENSE`
 and a credit in the plugin's README.
