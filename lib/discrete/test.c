@@ -55,7 +55,7 @@ int main(void) {
     CHECK(fabs(y - 1) < 1e-4, "filter1: DC %.9f", y);
     disc_f1_reset(&f1, 160, DISC_FILTER_LOWPASS, rate);
     double g = gain_f1(&f1, 160, rate);
-    CHECK(fabs(g - M_SQRT1_2) < 0.01, "filter1: %.4f at 160 Hz", g);
+    CHECK(fabs(g - sqrt(0.5)) < 0.01, "filter1: %.4f at 160 Hz", g);     // (sqrt: M_SQRT1_2 isn't C11, and glibc hides it)
     disc_f1_reset(&f1, 160, DISC_FILTER_LOWPASS, rate);
     CHECK(disc_f1_step(&f1, 1, 0) == 0, "filter1: disabled");
 

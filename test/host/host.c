@@ -1240,22 +1240,27 @@ static void console_step(void) {
     if (now_us >= end_us) finish();
 }
 
-// PC_WALL: the run's time on this computer is up (async-signal-safe: write and _exit only)
+#ifdef SIGALRM
+// PC_WALL: the run's time on this computer is up (async-signal-safe: write and _exit only).
+// (Windows has no SIGALRM: there the simulator's runs have no such limit.)
 static void wall_up(int sig) {
     (void)sig;
     static const char msg[] = "FAIL: the run took longer than PC_WALL seconds of this computer's time, and was stopped\n";
     if (write(1, msg, sizeof msg - 1) < 0) {}
     _exit(3);
 }
+#endif
 
 int main(void) {
     char path[1024];
+#ifdef SIGALRM
     const char *wall = getenv("PC_WALL");
     const unsigned wall_s = wall ? (unsigned)atoi(wall) : 600;
     if (wall_s) {
         signal(SIGALRM, wall_up);
         alarm(wall_s);
     }
+#endif
     if (getenv("PC_OUT")) out_dir = getenv("PC_OUT");
     if (getenv("PC_END")) end_us = (uint32_t)atoi(getenv("PC_END")) * 1000u;
     snprintf(path, sizeof path, "%s/log.txt", out_dir);
