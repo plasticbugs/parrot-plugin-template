@@ -32,6 +32,13 @@ also, from elsewhere:
   firmware/revc/sdk/cvsd.h
       the kit's own: 4070e7f's with cvsd_card_in()'s comment matching
       cvsd.c (it sets up the pins itself, so it works before cvsd_init())
+  gbcv/kernel/gbkernel.asm, firmware/revc/sdk/cvfserve.S, cvframes.c/.h,
+  test/cvframes_sim.py, and the kit's tools/mame/replay.lua,
+  controllers.lua and heal.lua
+      the quiet layout: each frame's list at $9000, in the kernel's own
+      8K, its bank picked by A12 (LOOKUP's sbfx #11), CVF_LIST_MAX 4K.
+      Made by tools/apply_quiet.py, which makes the same change in the
+      cart's repository (its branch quiet), not yet on its main
   firmware/revc/sdk/cvkernel.c/.h, cvframes.c/.h and README.md
       the kit's own: cvk_on_exit() for the screen kernel, and both exit
       functions bounded by the watchdog (CVK_EXIT_MS, CVF_EXIT_MS), with

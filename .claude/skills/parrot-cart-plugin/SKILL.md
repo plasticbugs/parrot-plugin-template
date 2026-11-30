@@ -231,7 +231,7 @@ won't forgive. Each one has a reason.
   the lists with the SDK's two-sample bus loop. It cured the glitches the
   older loop gave on a console, so don't call `cvframes_use()` on its own.
   Keep each list within its frame by the costs in `gbkernel.asm`
-  (`--strict` reports overruns). The console repeats the last list when
+  (`--strict` reports overruns), and under 4K (`CVF_LIST_MAX`). The console repeats the last list when
   no new one arrives, so a list must be safe to run twice. Absolute video
   RAM writes, registers and sound bytes are. If you keep a copy of the
   console's video RAM, never drop a list. Offer it to `cvf_publish()`

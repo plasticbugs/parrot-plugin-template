@@ -112,6 +112,12 @@ returns false while the last list is still waiting. Keep the list and
 offer it again, and never drop one that your copy of video RAM counts on
 (`porting.md`, "Timing").
 
+A list is 4K at most (`CVF_LIST_MAX`). The console reads it at `$9000`, in
+the kernel's own 8K, so its cartridge select doesn't switch while a list
+runs. Lists at `$C000`, as in older kits, gave full-screen glitches on a
+console without the Super Game Module. `check-release.py` fails a frame
+plugin whose `sdk/` or build still has them there.
+
 ## Scaling a picture
 
 `SDK/cvscale.h`. Every frame plugin has it (`parrotcart_frames()`). A

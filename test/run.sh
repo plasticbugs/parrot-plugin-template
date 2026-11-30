@@ -354,6 +354,35 @@ if wanted release-check; then
     if python3 -I "$check" --no-github "$o" | grep -q '^ok    the frame lists are served by the two-sample bus loop'; then
         echo "  the kit's own: the two-sample loop"
     else echo "  FAIL: check-release.py didn't pass the kit's own parrotcart_frames()"; status=1; fi
+    # the quiet layout (each list at $9000, in the kernel's own 8K): the
+    # kit's own sdk/ passes; a build with the lists at $C000 fails, and so
+    # does an sdk/ whose kernel still takes them there
+    mkdir -p "$o/sdk/gbcv/kernel" "$o/sdk/firmware/revc/sdk" "$o/build"
+    cp "$kit/sdk/gbcv/kernel/gbkernel.asm" "$o/sdk/gbcv/kernel/"
+    cp "$kit/sdk/firmware/revc/sdk/cvfserve.S" "$kit/sdk/firmware/revc/sdk/cvframes.h" \
+       "$kit/sdk/firmware/revc/sdk/cvplugin.cmake" "$o/sdk/firmware/revc/sdk/"
+    if python3 -I "$check" --no-github "$o" | grep -q '^ok    the frame kernel takes its lists at \$9000'; then
+        echo "  the kit's own sdk/: the lists at \$9000"
+    else echo "  FAIL: check-release.py didn't pass the kit's own sdk/ (the lists at \$9000)"; status=1; fi
+    # the bytes an old build has: the kernel's LD HL,$C000 and LOOKUP on A14
+    printf '\366\360\157\176\041\000\300\100\363\000\042\072\100\142\104\103\010' > "$o/build/game.elf"
+    if python3 -I "$check" --no-github "$o" | grep -q '^FAIL  build/game.elf: the frame kernel takes its list at \$C000 and core 1 picks the bank by A14'; then
+        echo "  a build with the lists at \$C000: it fails, as it should"
+    else echo "  FAIL: check-release.py passed a build with the lists at \$C000"; status=1; fi
+    rm -f "$o/build/game.elf"
+    sed 's/^LIST            EQU     0x9000/LIST            EQU     0xC000/' "$kit/sdk/gbcv/kernel/gbkernel.asm" > "$o/sdk/gbcv/kernel/gbkernel.asm"
+    if python3 -I "$check" --no-github "$o" | grep -q '^FAIL  sdk/ is from before the quiet layout'; then
+        echo "  an sdk/ with the lists at \$C000: it fails, as it should"
+    else echo "  FAIL: check-release.py passed an sdk/ with the lists at \$C000"; status=1; fi
+    rm -rf "$o/sdk" "$o/build"
+    # a kernel of the plugin's own (as Dragon's Lair has) that reads its list
+    # at $C000: the quiet bus loop serves the kernel's bank there
+    mkdir -p "$o/src"
+    printf '                ORG     0x8000\nWINDOW          EQU     0xC000\n' > "$o/src/kernel.asm"
+    if python3 -I "$check" --no-github "$o" | grep -q "^FAIL  src/kernel.asm: a kernel of the plugin's own that reads \$C000"; then
+        echo "  a kernel of its own with its list at \$C000: it fails, as it should"
+    else echo "  FAIL: check-release.py passed a kernel of the plugin's own with its list at \$C000"; status=1; fi
+    rm -rf "$o/src"
     # a workflow that runs a test test/run.sh doesn't have (the Build check
     # goes red), and a README that names a game's owner
     mkdir -p "$o/.github/workflows" "$o/test"

@@ -9,7 +9,8 @@ games, ROMs and BIOS images, which must never be in a plugin's repository.
 It checks that the tests the workflows run are test/run.sh's, that a
 trademark line names no owner, and asks GitHub (with gh; --no-github not
 to) whether this commit's Build run is green. It also checks the timing: a frame plugin's lists served by the two-sample
-bus loop, and no change to the 150 MHz clock that loop is timed for. For
+bus loop and taken at $9000 (the quiet layout, in sdk/ and in the build),
+and no change to the 150 MHz clock that loop is timed for. For
 the loop it reads the kit's own copy (cmake/parrotcart.cmake and sdk/),
 since an older kit's parrotcart_frames() had the one-sample loop, and the
 built ELF if there is one (--elf, or the one beside --cvp, or build/'s
@@ -521,6 +522,93 @@ def find_elves(root, cvp):
     return sorted(set(found), key=lambda p: -os.path.getmtime(p))
 
 
+# The quiet layout: the frame kernel takes each list at $9000, in its own 8K,
+# and core 1 picks the list's bank by A12 (cvfserve.S's LOOKUP, sbfx #11).
+# With the lists at $C000, every list read switched the console's cartridge
+# select from /8000 to /C000, and without the Super Game Module that gave
+# full-screen glitches on the console (Mr. Do's Castle and Galaga, 2026-11-29).
+QUIET_SRC = (("gbcv/kernel/gbkernel.asm", r"^LIST\s+EQU\s+0x9000\b", "gbkernel.asm's LIST isn't $9000"),
+             ("firmware/revc/sdk/cvfserve.S", r"^\s*sbfx\s+r2,\s*r0,\s*#11,\s*#1\b",
+              "cvfserve.S's LOOKUP doesn't pick the bank by A12"),
+             ("firmware/revc/sdk/cvframes.h", r"^#define\s+CVF_LIST_AT\s+0x9000\b", "cvframes.h has no CVF_LIST_AT $9000"))
+KERNEL_SEQ = bytes.fromhex("f6f06f7e21")               # the kernel's or $F0; ld l,a; ld a,(hl); ld hl,LIST
+LOOKUP_A12 = bytes.fromhex("40f3c0223a4062444308")     # sbfx r2, r0, #11, #1; ands r2, r7; add r2, r12; lsrs
+LOOKUP_A14 = bytes.fromhex("40f300223a4062444308")     # the same with #8: the bank by A14
+
+
+def built_layout(path):
+    """a built .elf or .CVP's frame kernels' list addresses, and its LOOKUPs on A12 and on A14"""
+    try:
+        b = open(path, "rb").read()
+    except OSError:
+        return set(), 0, 0
+    at, i = set(), b.find(KERNEL_SEQ)
+    while i >= 0:
+        if i + 7 <= len(b):
+            at.add(b[i + 5] | b[i + 6] << 8)
+        i = b.find(KERNEL_SEQ, i + 1)
+    return at, b.count(LOOKUP_A12), b.count(LOOKUP_A14)
+
+
+def check_quiet(root, sdk, built):
+    """a frame plugin's kit copy and build have the quiet layout (the lists at $9000)"""
+    stale = []
+    if os.path.isdir(sdk):
+        for rel, pat, why in QUIET_SRC:
+            try:
+                t = open(os.path.join(sdk, rel), encoding="utf-8", errors="replace").read()
+            except OSError:
+                t = ""
+            if not re.search(pat, t, re.M):
+                stale.append(why)
+    if stale:
+        fail("sdk/ is from before the quiet layout (" + "; ".join(stale) + "). Its kernel takes each list at "
+             "$C000, so the console switches its cartridge select on every list read, which gave full-screen "
+             "glitches on the console without the Super Game Module. Bring sdk/ up to date (tools/update-sdk.sh, "
+             "or tools/apply_quiet.py sdk) and build again")
+    # a Z80 kernel of the plugin's own (Dragon's Lair's dlkernel), served by
+    # the same bus loop: it must take its list at $9000 too
+    own = []
+    for rel in repo_files(root):
+        if rel.startswith(("sdk/", "build")) or not rel.lower().endswith((".asm", ".z80", ".s80")):
+            continue
+        try:
+            t = open(os.path.join(root, rel), encoding="utf-8", errors="replace").read()
+        except OSError:
+            continue
+        code = "\n".join(line.split(";")[0] for line in t.splitlines())
+        # a ColecoVision cart image (ORG $8000) that names $C000: not the code of a system
+        # the plugin emulates (the MSX plugin's C-BIOS)
+        if re.search(r"(?im)^\s*ORG\s+(0x8000|\$8000|8000h)\b", code) and \
+                re.search(r"(?i)\b0xC000\b|\$C000\b|\bC000h\b", code):
+            own.append(rel)
+    if own:
+        fail(f"{', '.join(own[:3])}: a kernel of the plugin's own that reads $C000. The SDK's bus loop serves "
+             "$C000-$CFFF from the kernel's bank now (the quiet layout), so a list there would read the kernel. "
+             "Take the list at $9000-$9FFF (4K at most), as gbkernel.asm does")
+    for path in built:
+        at, a12, a14 = built_layout(path)
+        if not at:
+            if a12 or a14:
+                warn(f"{os.path.basename(path)}: the SDK's bus loop with a kernel of the plugin's own: check that "
+                     "it takes its list at $9000")
+                return
+            continue
+        shown = os.path.relpath(path, root) if os.path.abspath(path).startswith(root + os.sep) else path
+        if at != {0x9000} or a14:
+            fail(f"{shown}: the frame kernel takes its list at {', '.join(f'${a:04X}' for a in sorted(at))}"
+                 f"{' and core 1 picks the bank by A14' if a14 else ''}: a build from before the quiet layout. "
+                 + ("Bring sdk/ up to date and build again" if stale else
+                    "The kit's copy here has it, so the build is older than it: build again"))
+        elif not stale:
+            ok(f"the frame kernel takes its lists at $9000, in its own 8K ({os.path.basename(path)}"
+               f"{', core 1 picks the bank by A12' if a12 else ''})")
+        return
+    if not stale and os.path.isdir(sdk):
+        ok("the frame kernel takes its lists at $9000, in its own 8K (by sdk/; build it, or give --elf, to check "
+           "the build too)")
+
+
 def check_timing(root, elf=None, cvp=None):
     """core 1's bus loop: the two-sample one for frame lists, and the 150 MHz it's timed for"""
     p = os.path.join(root, "CMakeLists.txt")
@@ -572,6 +660,7 @@ def check_timing(root, elf=None, cvp=None):
             fail(f"{shown} has no cvf_serve2: that build serves the lists with the one-sample "
                  "loop. " + ("Bring the kit's copy up to date and build again" if old else
                              "The kit's copy here has the two-sample one, so the build is older than it: build again"))
+        check_quiet(root, os.path.join(root, "sdk"), ([cvp] if cvp else []) + elves)
     bad = []
     for rel in repo_files(root):
         if rel.startswith(("sdk/", "sim/", "test/", "lua/", "lib/")) or not rel.endswith(SOURCES):

@@ -183,6 +183,14 @@ descriptors, and `cvinput.h`.
 and each TV frame, the plugin publishes one list for the next frame. The
 list format and its costs are in the header of `gbkernel.asm`.
 
+The console sees the kernel at `$8000-$8FFF` and each list at `$9000-$9FFF`,
+in the same 8K, and core 1 picks the list's bank by A12. So the console's
+cartridge select stays `/8000` while a list runs. A list is 4K at most
+(`CVF_LIST_MAX`), and a frame's time holds about 2,600 bytes of one. The
+lists used to be at `$C000`. Then every list read switched the select from
+`/8000` to `/C000`, and on a console without the Super Game Module that
+gave full-screen glitches.
+
 In `CMakeLists.txt`, a new frame plugin should ask for the two-sample bus
 loop:
 

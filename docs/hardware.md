@@ -64,6 +64,8 @@ writes the picture and the sound. The SDK has two kernels:
   System plugins. A list can carry about 2 KB of video RAM writes a
   frame, about 650 bytes in the vertical blank and about 1,350 more while
   the picture is drawn. The costs are in the header of `gbkernel.asm`.
+  The console reads each list at `$9000`, in the same 8K as the kernel,
+  so its cartridge select doesn't switch while a list runs.
   Core 1 serves the lists with a loop that acts on an address only when
   two samples of the console's pins agree, because a single sample is
   now and then wrong on a real console. `parrotcart_frames()` builds it
