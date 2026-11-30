@@ -43,9 +43,9 @@ and a plugin's own copy of the screen kernel's cart side (outside sdk/; in
 the cart repository, midihello/ and padtest/): core 1's report window in a
 .c file, SCREEN_LIST_MAX 8192 in a .h file.
 
-By default it patches the kernel(s) the plugin's CMakeLists.txt builds with,
-and the other kernel's files too when they are ones it knows (a screen
-plugin's sdk/ has the frame kernel as well); --kernel picks.
+By default it patches the kernel(s) the plugin's CMakeLists.txt builds with
+(both for the kit's sdk/, the cart repository, or a CMakeLists.txt that names
+neither); --kernel picks.
 
 It is idempotent: a file already quiet is left alone. Each file must be one
 of the known before-states; if any isn't (a plugin that changed its sdk/),
@@ -549,7 +549,15 @@ REPLAY_SCREEN = [
        "--     mailbox at $8F00, all in the kernel's own 8K ($A000 and $FF00 in\n"
        "--     older kernels: this script reads which from the kernel's code);\n"
        "--     the next list once the kernel reports the last one run (ACK, or\n"
-       "--     HELLO before its first: a read of $8F80 / $8FA0 | seq).\n")], False),
+       "--     HELLO before its first: a read of $8F80 / $8FA0 | seq).\n"),
+      ("--   the screen kernel ('K' records)  a VDP write list at $A000 and the\n"
+       "--     mailbox at $FF00; the next list once the kernel reports the last one\n"
+       "--     run (ACK, or HELLO before its first: a read of $FF80 / $FFA0 | seq)\n",
+       "--   the screen kernel ('K' records)  a VDP write list at $9000 and the\n"
+       "--     mailbox at $8F00, all in the kernel's own 8K ($A000 and $FF00 in\n"
+       "--     older kernels: this script reads which from the kernel's code);\n"
+       "--     the next list once the kernel reports the last one run (ACK, or\n"
+       "--     HELLO before its first: a read of $8F80 / $8FA0 | seq)\n")], False),
     ("the screen kernel's map",
      [("else\n  -- the mailbox: silence (the PSG's own latch bytes), no list yet\n",
        "else\n" + SCREEN_LUA_DETECT + "  -- the mailbox: silence (the PSG's own latch bytes), no list yet\n")], True),
@@ -570,6 +578,26 @@ REPLAY_SCREEN = [
        "end",
        "    elseif offset >= MB and offset < MB + 0x80 then\n"
        "      if offset == MB and #snd > 0 then sound_step() end   -- (the kernel reads SND_SEQ all the time)\n"
+       "      return mb[offset - MB]\n"
+       "    elseif offset >= LIST and offset < LIST_END then\n"
+       "      return cur and cur.bytes:byte(offset - LIST + 1) or 0xFF\n"
+       "    end\n"
+       "    return d\n"
+       "  end\n"
+       "  if LIST < MB then\n"
+       '    replay_tap = prog:install_read_tap(LIST, 0xFFFF, "cart", cart)\n'
+       "  else\n"
+       '    replay_tap = { prog:install_read_tap(MB, REP + 0x7F, "cart", cart), prog:install_read_tap(LIST, LIST_END - 1, "cart_list", cart) }\n'
+       "  end\n"
+       '  print(string.format("replay: the screen kernel\'s mailbox at $%04X, its list at $%04X", MB, LIST))\n'
+       "end"),
+      ("    elseif offset >= 0xFF00 then\n"
+       "      return mb[offset - 0xFF00]\n"
+       "    end\n"
+       "    return cur and cur.bytes:byte(offset - 0xA000 + 1) or 0xFF\n"
+       "  end)\n"
+       "end",
+       "    elseif offset >= MB and offset < MB + 0x80 then\n"
        "      return mb[offset - MB]\n"
        "    elseif offset >= LIST and offset < LIST_END then\n"
        "      return cur and cur.bytes:byte(offset - LIST + 1) or 0xFF\n"
@@ -678,8 +706,8 @@ def patch_text(rel, s, edits, marker, leftovers):
     left = [p for p in leftovers if re.search(p, s)]
     if left:
         line = next(l for l in s.splitlines() if re.search(left[0], l))
-        raise Refused(f"{rel}: still assumes $C000 after the patch ({line.strip()[:70]!r}): not a copy this "
-                      "script knows")
+        raise Refused(f"{rel}: still has the old addresses after the patch ({line.strip()[:70]!r}): not a copy "
+                      "this script knows")
     return s, "patched"
 
 
@@ -801,6 +829,8 @@ def screen_notes(scan, skip, known):
                 continue
             if not re.search(r"(?i)mailbox|REPORT_|LIST_BASE|SND_SEQ|mhkernel|midihello", t):
                 continue
+            if re.search(r"\\x21\\x02\\x70|0x02 and[\s\S]{0,80}?0x70", t):
+                continue                    # it reads the map from the kernel's code (old kernels' as well)
             if re.search(r"(?i)\b0xFF00\b|\b0xFF80\b|\b0xFFA0\b|\bMB_BASE\s*=\s*0xFF00|install_read_tap\(\s*0xA000", t):
                 notes.append(f"  look at  {os.path.relpath(p, scan)}: it names the screen kernel's old addresses "
                              "($FF00 mailbox, $FF80 reports, $A000 lists)? They are $8F00, $8F80 and $9000 now")
@@ -816,56 +846,54 @@ def apply(sdk, dry, kernels=None):
     used = uses_kernels(root) if root else set()
     want = kernels or {"screen", "frames"}
     texts, report, notes = {}, [], []
-    known = set()
+    known, done = set(), set()
     for kind in ("frames", "screen"):
         if kind not in want:
             continue
-        # a kernel the plugin doesn't use (a screen plugin's sdk/ has the frame kernel too): patched
-        # if its files are ones this script knows, else left as it is
-        must = kernels is not None or not used or kind in used
-        part, part_report = dict(texts), []
-        try:
-            if kind == "frames":
-                patch_files(sdk, SDK_FILES, part_report, part, kind)
-                if root:
-                    own = own_kernels(root, sdk)
-                    if own:
-                        raise Refused(f"{', '.join(own)}: the plugin's own kernel, served by cvframes' bus loop, reads "
-                                      "its list at $C000. The quiet loop serves $C000-$CFFF from the kernel's bank, so it "
-                                      "would read its own code there. Move its list to $9000-$9FFF (4K at most) first, "
-                                      "then run this again")
-                lua = LUA_FILES
-            else:
-                patch_files(sdk, SCREEN_SDK_FILES, part_report, part, kind)
-                skip = {os.path.normpath(os.path.join(sdk, f[0])) for f in SDK_FILES + SCREEN_SDK_FILES}
-                if root:
-                    skip.add(os.path.normpath(sdk))
-                own_screen_copies(root or sdk, skip, part_report, part)
-                lua = SCREEN_LUA_FILES
-            if root:
-                for rel, edits, marker, leftovers in lua:
-                    p = os.path.join(root, rel)
-                    known.add(os.path.normpath(p))
-                    if not os.path.exists(p):
-                        continue
-                    s = part[p][1] if p in part else open(p, encoding="utf-8").read()
-                    serves = (r'install_read_tap\(0xC000, 0xFFFF, "' if kind == "frames" else
-                              r'install_read_tap\(0xA000, 0xFFFF, "|offset >= 0xFFA0 and offset < 0xFFC0')
-                    if marker not in s and not re.search(serves, s):
-                        part_report.append(f"  skip     {rel} (it doesn't serve the {kind} kernel)")
-                        continue
-                    new, state = patch_text(rel, s, edits, marker, leftovers)
-                    part[p] = (part[p][0] if p in part else s, new)
-                    part_report.append(f"  {state:8} {rel}")
-        except Refused as e:
-            if must:
-                raise
-            report.append(f"  skip     the {'frame' if kind == 'frames' else 'screen'} kernel's files: this plugin doesn't use it, and {e}")
+        # a kernel the plugin doesn't build with (a screen plugin's sdk/ has the frame kernel's
+        # files as well) is left as it is, unless --kernel names it
+        if kernels is None and used and kind not in used:
+            report.append(f"  skip     the {'frame' if kind == 'frames' else 'screen'} kernel's files: the plugin "
+                          "doesn't build with it (--kernel both patches them too)")
             continue
+        part, part_report = dict(texts), []
+        if kind == "frames":
+            patch_files(sdk, SDK_FILES, part_report, part, kind)
+            if root:
+                own = own_kernels(root, sdk)
+                if own:
+                    raise Refused(f"{', '.join(own)}: the plugin's own kernel, served by cvframes' bus loop, reads "
+                                  "its list at $C000. The quiet loop serves $C000-$CFFF from the kernel's bank, so it "
+                                  "would read its own code there. Move its list to $9000-$9FFF (4K at most) first, "
+                                  "then run this again")
+            lua = LUA_FILES
+        else:
+            patch_files(sdk, SCREEN_SDK_FILES, part_report, part, kind)
+            skip = {os.path.normpath(os.path.join(sdk, f[0])) for f in SDK_FILES + SCREEN_SDK_FILES}
+            if root:
+                skip.add(os.path.normpath(sdk))
+            own_screen_copies(root or sdk, skip, part_report, part)
+            lua = SCREEN_LUA_FILES
+        if root:
+            for rel, edits, marker, leftovers in lua:
+                p = os.path.join(root, rel)
+                known.add(os.path.normpath(p))
+                if not os.path.exists(p):
+                    continue
+                s = part[p][1] if p in part else open(p, encoding="utf-8").read()
+                serves = (r'install_read_tap\(0xC000, 0xFFFF, "' if kind == "frames" else
+                          r'install_read_tap\(0xA000, 0xFFFF, "|offset >= 0xFFA0 and offset < 0xFFC0')
+                if marker not in s and not re.search(serves, s):
+                    part_report.append(f"  skip     {rel} (it doesn't serve the {'frame' if kind == 'frames' else 'screen'} kernel)")
+                    continue
+                new, state = patch_text(rel, s, edits, marker, leftovers)
+                part[p] = (part[p][0] if p in part else s, new)
+                part_report.append(f"  {state:8} {rel}")
         texts = part
+        done.add(kind)
         report.append(f"  the {'frame' if kind == 'frames' else 'screen'} kernel:")
         report += ["  " + line for line in part_report]
-    if root and "frames" in want:
+    if root and "frames" in done:
         for d, dirs, files in os.walk(root):
             dirs[:] = [x for x in dirs if not x.startswith((".", "build")) and os.path.join(d, x) != sdk]
             for n in files:
@@ -887,7 +915,7 @@ def apply(sdk, dry, kernels=None):
                     if re.search(r"\bgpio_in\b", t) and re.search(r"\bGPIO_A14\b|\bA14_BIT\b|\bBIT\(\s*14\s*\)", t):
                         notes.append(f"  look at  {os.path.relpath(p, root)}: it reads the bus pins and picks out A14 "
                                      "(list reads at $C000-$FFFF?). The list is at $9000 now: A12 high, A13 and A14 low")
-    if "screen" in want:
+    if "screen" in done:
         skip = {os.path.normpath(os.path.join(sdk, f[0])) for f in SDK_FILES + SCREEN_SDK_FILES} | set(texts)
         if root:
             skip.add(os.path.normpath(sdk))
