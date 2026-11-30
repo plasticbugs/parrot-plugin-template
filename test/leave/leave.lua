@@ -42,6 +42,12 @@ assert(#kernel == 0x8000 and #handoff == 0x8000 and #menu == 0x8000)
 local how = os.getenv("LEAVE_HOW") or "reset"
 local gap = tonumber(os.getenv("LEAVE_GAP") or "4")
 local TITLE, NMI, PARKED = 0x8024, 0x8021, 64
+-- the kernel's HELLO reports: its mailbox + $A0 (the sound routine's
+-- LD A,(SND_SEQ) / LD HL,$7002 / CP (HL) / RET Z has the mailbox): $8FA0
+-- now, $FFA0 in older kernels
+local mb = kernel:find("\x21\x02\x70\xBE\xC8", 1, true)
+mb = mb and mb > 3 and kernel:byte(mb - 2) | kernel:byte(mb - 1) << 8 or 0xFF00
+local HELLO = mb + 0xA0
 
 local prog = manager.machine.devices[":maincpu"].spaces["program"]
 local function now() return manager.machine.time:as_double() end
@@ -91,7 +97,7 @@ tap = prog:install_read_tap(0x8000, 0xFFFF, "cart", function(offset, d, mask)
   if s.until_parked and offset == 0x8000 and title_reads > 0 then
     bad[#bad + 1] = "the handoff restarted on its own title"
   end
-  if s.until_hello and offset >= 0xFFA0 and offset < 0xFFC0 then
+  if s.until_hello and offset >= HELLO and offset < HELLO + 0x20 then
     next_step(t)
   elseif s.until_parked and offset == TITLE then
     title_reads = title_reads + 1

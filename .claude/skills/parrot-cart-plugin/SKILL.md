@@ -227,6 +227,10 @@ won't forgive. Each one has a reason.
   canvas has no sprites: `api_sprites()` in `lua/api.c` shows how to add
   the sprite table to a screen list, and with the frame kernel you write
   the sprite tables yourself.
+- **Screen lists** (screen kernel). Pass `cvs_update()` a buffer of
+  `CVS_LIST_MAX` (4K): the console reads each list at `$9000` and the
+  mailbox at `$8F00`, in the kernel's own 8K, so its cartridge select never
+  switches. A whole screen goes as several lists.
 - **Frame lists** (frame kernel). Use `parrotcart_frames()`, which serves
   the lists with the SDK's two-sample bus loop. It cured the glitches the
   older loop gave on a console, so don't call `cvframes_use()` on its own.

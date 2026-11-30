@@ -383,6 +383,55 @@ if wanted release-check; then
         echo "  a kernel of its own with its list at \$C000: it fails, as it should"
     else echo "  FAIL: check-release.py passed a kernel of the plugin's own with its list at \$C000"; status=1; fi
     rm -rf "$o/src"
+    # the screen kernel's quiet layout (its mailbox at $8F00, its lists at
+    # $9000, in its own 8K): the kit's own sdk/ passes, and a build with it;
+    # an sdk/ with the mailbox at $FF00 fails, and so do a plugin's own copy
+    # of core 1's report window from before it and a build with the old map
+    printf 'parrotcart_screen(game)\n' > "$o/CMakeLists.txt"
+    mkdir -p "$o/sdk/firmware/revc/midihello" "$o/sdk/firmware/revc/sdk" "$o/build"
+    cp "$kit/sdk/firmware/revc/midihello/midihello.asm" "$kit/sdk/firmware/revc/midihello/mailbox.h" "$o/sdk/firmware/revc/midihello/"
+    cp "$kit/sdk/firmware/revc/sdk/cvkernel.c" "$kit/sdk/firmware/revc/sdk/cvscreen.h" "$o/sdk/firmware/revc/sdk/"
+    if python3 -I "$check" --no-github "$o" | grep -q '^ok    the screen kernel reads its mailbox at \$8F00 and its lists at \$9000'; then
+        echo "  the kit's own sdk/: the screen kernel's mailbox at \$8F00, its lists at \$9000"
+    else echo "  FAIL: check-release.py didn't pass the kit's own sdk/ (the screen kernel's quiet layout)"; status=1; fi
+    # a build: the kernel's 32K as bin2h_revc.py permutes it for the cart's
+    # pins, with its header, its sound routine and run_list's LD HL,LIST
+    screen_build() {           # screen_build MAILBOX_HI LIST_HI: build/game.elf
+        python3 -I -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+import bin2h_revc
+img = bytearray(0x8000)
+img[0:2] = b"\x55\xaa"
+img[0x21:0x24] = b"\xc3\x00\x81"
+mb, lst = int(sys.argv[2], 16), int(sys.argv[3], 16)
+img[0x100:0x108] = bytes([0x3a, 0x00, mb, 0x21, 0x02, 0x70, 0xbe, 0xc8])
+img[0x120:0x125] = bytes([0x21, 0x00, lst, 0xe5, 0xcd])
+open(sys.argv[4], "wb").write(b"\x7fELF" + bytes(60) + bin2h_revc.build(bytes(img)) + bytes(16))' \
+            "$kit/sdk/firmware/revc" "$1" "$2" "$o/build/game.elf"
+    }
+    screen_build 8F 90
+    if python3 -I "$check" --no-github "$o" | grep -q '^ok    the screen kernel reads its mailbox at \$8F00 and its lists at \$9000, in its own 8K (game.elf)'; then
+        echo "  a build with the quiet screen kernel: it passes"
+    else echo "  FAIL: check-release.py didn't pass a build with the quiet screen kernel"; status=1; fi
+    screen_build FF A0
+    if python3 -I "$check" --no-github "$o" | grep -q '^FAIL  build/game.elf: the screen kernel.s mailbox at \$FF00 and its list at \$A000'; then
+        echo "  a build with the mailbox at \$FF00, the lists at \$A000: it fails, as it should"
+    else echo "  FAIL: check-release.py passed a build with the old screen kernel"; status=1; fi
+    rm -rf "$o/build"
+    mkdir -p "$o/src"
+    printf '    win_val = 0;\n    for (uint l = 7; l < 15; l++) win_val |= 1u << line_gpio[l];\n' > "$o/src/loop.c"
+    if python3 -I "$check" --no-github "$o" | grep -q "^FAIL  src/loop.c (core 1's report window at \$FF80)"; then
+        echo "  a plugin's own report window at \$FF80: it fails, as it should"
+    else echo "  FAIL: check-release.py passed a plugin's own report window at \$FF80"; status=1; fi
+    rm -rf "$o/src"
+    sed 's/^SND_SEQ         EQU     0x8F00/SND_SEQ         EQU     0xFF00/' "$kit/sdk/firmware/revc/midihello/midihello.asm" \
+        > "$o/sdk/firmware/revc/midihello/midihello.asm"
+    if python3 -I "$check" --no-github "$o" | grep -q '^FAIL  sdk/ is from before the screen kernel.s quiet layout'; then
+        echo "  an sdk/ with the screen kernel's mailbox at \$FF00: it fails, as it should"
+    else echo "  FAIL: check-release.py passed an sdk/ with the screen kernel's mailbox at \$FF00"; status=1; fi
+    rm -rf "$o/sdk"
+    printf 'parrotcart_frames(game)\n' > "$o/CMakeLists.txt"
     # a workflow that runs a test test/run.sh doesn't have (the Build check
     # goes red), and a README that names a game's owner
     mkdir -p "$o/.github/workflows" "$o/test"

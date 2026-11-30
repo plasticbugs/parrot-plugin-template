@@ -3,9 +3,11 @@
 -- (PC_LISTS: the lists.bin that test/host/host.c records), one after
 -- another, the way the cart's core 1 does, then takes a snapshot and stops.
 --
---   the screen kernel ('K' records)  a VDP write list at $A000 and the
---     mailbox at $FF00; the next list once the kernel reports the last one
---     run (ACK, or HELLO before its first: a read of $FF80 / $FFA0 | seq).
+--   the screen kernel ('K' records)  a VDP write list at $9000 and the
+--     mailbox at $8F00, all in the kernel's own 8K ($A000 and $FF00 in
+--     older kernels: this script reads which from the kernel's code);
+--     the next list once the kernel reports the last one run (ACK, or
+--     HELLO before its first: a read of $8F80 / $8FA0 | seq).
 --     With PC_SOUND (the sound.bin beside lists.bin, which
 --     tools/mame-replay.sh passes when it records a WAV), the mailbox's sound
 --     too: each record's bytes at its time, by MAME's clock from the
@@ -128,6 +130,22 @@ if frames_kernel then
   end
   replay_tap, LIST_AT = install_cart("cart", cart)
 else
+  -- the screen kernel's map: its mailbox (SND_SEQ is its first byte), from
+  -- the sound routine's LD A,(SND_SEQ) / LD HL,$7002 / CP (HL) / RET Z, and
+  -- its list, from run_list's LD HL,LIST / PUSH HL / CALL. The reports are
+  -- the 128 bytes after the mailbox. $8F00 and $9000 now (the quiet layout,
+  -- all in the kernel's 8K), $FF00 and $A000 in older kernels.
+  local MB, LIST
+  for a = 0x8000, 0x8400 do
+    local function b(i) return prog:read_u8(a + i) end
+    if not MB and b(0) == 0x3A and b(3) == 0x21 and b(4) == 0x02 and b(5) == 0x70 and b(6) == 0xBE and b(7) == 0xC8 then
+      MB = b(1) | b(2) << 8
+    end
+    if not LIST and b(0) == 0x21 and b(3) == 0xE5 and b(4) == 0xCD then LIST = b(1) | b(2) << 8 end
+  end
+  MB, LIST = MB or 0xFF00, LIST or 0xA000
+  local REP = MB + 0x80
+  local LIST_END = LIST < MB and MB or LIST + 0x1000      -- (older kernels: the list ran up to the mailbox)
   -- the mailbox: silence (the PSG's own latch bytes), no list yet
   local mb = {}
   for i = 0, 0x7F do mb[i] = 0 end
@@ -135,7 +153,7 @@ else
   for i = 1, 10 do mb[i] = silence[i] end
   -- the sound (sound.bin, test/host/host.c): "PCSOUND1", then a record each
   -- time the plugin published a change: 4 bytes of microseconds from its
-  -- cvk_start() (little end first), and the mailbox's $FF00-$FF0C as
+  -- cvk_start() (little end first), and the mailbox's first 13 bytes as
   -- published (SND_SEQ, the 10 SND bytes, NSEQ, NCTL)
   local snd, snd_at, snd_t0, snd_done = {}, 1, nil, true
   local snd_path = os.getenv("PC_SOUND")
@@ -168,8 +186,8 @@ else
       if lists_done then finish() end
     end
   end
-  replay_tap = prog:install_read_tap(0xA000, 0xFFFF, "cart", function(offset, d, mask)
-    if offset >= 0xFF80 then
+  local function cart(offset, d, mask)
+    if offset >= REP and offset < REP + 0x80 then
       local kind, seq = (offset >> 5) & 3, offset & 31
       if kind <= 1 and (cur == nil or seq == (cur.seq & 31)) then   -- ACK or HELLO: the last list is done with
         if at < #lists then
@@ -186,10 +204,18 @@ else
         end
       end
       return 0xFF
-    elseif offset >= 0xFF00 then
-      if offset == 0xFF00 and #snd > 0 then sound_step() end   -- (the kernel reads SND_SEQ all the time)
-      return mb[offset - 0xFF00]
+    elseif offset >= MB and offset < MB + 0x80 then
+      if offset == MB and #snd > 0 then sound_step() end   -- (the kernel reads SND_SEQ all the time)
+      return mb[offset - MB]
+    elseif offset >= LIST and offset < LIST_END then
+      return cur and cur.bytes:byte(offset - LIST + 1) or 0xFF
     end
-    return cur and cur.bytes:byte(offset - 0xA000 + 1) or 0xFF
-  end)
+    return d
+  end
+  if LIST < MB then
+    replay_tap = prog:install_read_tap(LIST, 0xFFFF, "cart", cart)
+  else
+    replay_tap = { prog:install_read_tap(MB, REP + 0x7F, "cart", cart), prog:install_read_tap(LIST, LIST_END - 1, "cart_list", cart) }
+  end
+  print(string.format("replay: the screen kernel's mailbox at $%04X, its list at $%04X", MB, LIST))
 end

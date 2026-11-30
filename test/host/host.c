@@ -438,8 +438,9 @@ static void list_record(char kernel, bool full, uint8_t seq, const uint8_t *b, s
 // sound.bin, the screen kernel's sound for tools/mame-replay.sh and
 // tools/listlevel.py: "PCSOUND1", then each time the plugin publishes a
 // change to the mailbox's sound, the us since cvk_start() (4 bytes, little
-// end first) and $FF00-$FF0C as published (SND_SEQ, the 10 sound bytes,
-// NSEQ, NCTL). The last record, at the end, repeats the one before it.
+// end first) and the mailbox's first 13 bytes as published (SND_SEQ, the 10
+// sound bytes, NSEQ, NCTL). The last record, at the end, repeats the one
+// before it.
 static uint64_t k_start_us;
 static void sound_record(void) {
     if (!soundf) return;

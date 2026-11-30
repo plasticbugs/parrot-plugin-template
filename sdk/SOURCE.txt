@@ -39,6 +39,13 @@ also, from elsewhere:
       8K, its bank picked by A12 (LOOKUP's sbfx #11), CVF_LIST_MAX 4K.
       Made by tools/apply_quiet.py, which makes the same change in the
       cart's repository (its branch quiet), not yet on its main
+  firmware/revc/midihello/midihello.asm, mailbox.h, pad.h,
+  firmware/revc/sdk/cvkernel.c/.h, cvscreen.c/.h, test/cvkernel_sim.py,
+  and the kit's tools/mame/replay.lua and test/leave/leave.lua
+      the quiet screen kernel: everything it reads in its own 8K, the
+      mailbox at $8F00, the reports at $8F80, each list at $9000-$9FFF,
+      CVS_LIST_MAX 4K. Made by tools/apply_quiet.py, which makes the same
+      change in the cart's repository (its branch quiet-screen)
   firmware/revc/sdk/cvkernel.c/.h, cvframes.c/.h and README.md
       the kit's own: cvk_on_exit() for the screen kernel, and both exit
       functions bounded by the watchdog (CVK_EXIT_MS, CVF_EXIT_MS), with

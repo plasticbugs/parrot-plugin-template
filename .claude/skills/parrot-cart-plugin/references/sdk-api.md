@@ -73,6 +73,16 @@ The canvas is 256x192 with two colours per 8x1 run. Colours are `C_BLACK`
 to `C_WHITE` in `MH/vdp.h`. Write the whole picture in `draw()` each time,
 because the SDK sends only what changed.
 
+A list is 4K at most (`CVS_LIST_MAX`, mailbox.h's `LIST_SIZE`), so a whole
+new screen, about 12.6K, goes as four lists, about 150-170 ms. The console
+reads it at `$9000` and the mailbox at `$8F00`, in the kernel's own 8K, so
+its cartridge select never switches. Older kits had the mailbox at `$FF00`
+and the lists at `$A000` up, and every sound poll and list byte switched the
+select, which gives stray lines and glitches on a console without the Super
+Game Module. `check-release.py` fails a screen plugin whose `sdk/` or build
+still has them there, and `tools/apply_quiet.py sdk` brings an older copy up
+to date.
+
 ## The frame kernel
 
 `SDK/cvframes.h`, and the costs in the header of

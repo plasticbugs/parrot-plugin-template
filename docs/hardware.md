@@ -57,7 +57,11 @@ writes the picture and the sound. The SDK has two kernels:
 - **The screen kernel** (`cvkernel` and `cvscreen`). You draw into a
   256x192 canvas on the cart, and the SDK sends the changes to the
   console. It suits menus, text, tools and music, as in PSG Synth, NES
-  Info and the pad test.
+  Info and the pad test. Everything this kernel reads is in its own 8K:
+  its code from `$8000`, the sound mailbox at `$8F00`, its reports at
+  `$8F80` and each list at `$9000-$9FFF`, so the console's cartridge
+  select never switches. A list is 4K at most, so a whole new screen
+  (about 12.6K) goes as several.
 - **The frame kernel** (`cvframes`). Each TV frame, you give the console
   one command list of video RAM writes and sound bytes. It suits
   emulators and anything that moves, as in the NES, Game Boy and Master

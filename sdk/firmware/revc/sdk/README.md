@@ -10,7 +10,7 @@ example to copy.
 |---|---|
 | `cvlaunch.h` | The launch and return blocks, 1 KB at `0x2007EC00`. The menu fills in the launch block before it starts a plugin, with the plugin's ID, the file to open and where the menu was. The plugin turns it into a return block, with a note for the menu's bottom line. It's header-only and portable. |
 | `cvkernel.c/.h` | The console side for a plugin whose ROM is PSG Synth's kernel (`../midihello/midihello.asm`). Core 1 supplies the ROM to the console. This part also has the sound mailbox (`cvk_sound`), VDP write lists (`cvk_list`), the kernel's reports (`cvk_report`) and the power check. On RESET, `cvk_task` gives the console `handoff.asm` during the BIOS's header read, waits for the console to park, writes the return block and reboots into the menu. It's `midihello.c`'s chained build, as a library. |
-| `cvscreen.c/.h` | The screen. You draw into a 256x192 canvas (`../midihello/vdp.h`), and the changes go to the console one list at a time, using the kernel's HELLO / ACK protocol. It's portable. |
+| `cvscreen.c/.h` | The screen. You draw into a 256x192 canvas (`../midihello/vdp.h`), and the changes go to the console one list at a time (4K at most, `CVS_LIST_MAX`), using the kernel's HELLO / ACK protocol. It's portable. |
 | `cvsd.c/.h` | The microSD card on SPI0, driven the same way the menu drives it. `cvsd_open_launched()` mounts the card and opens the launch block's file by its first cluster, with no path lookup. If you call `cvsd_resume()` instead of `cvsd_init()`, the plugin keeps using the card as the menu left it, already started (the card responds to CMD58 the way a started card does). That skips starting the card, which takes 0.1 to 1 s. `../cvplay` does this. If it returns false, start the card with `cvsd_init()`. The file system is `../sdplayer/fsro.h` (FAT16, FAT32 and exFAT, with MBR or GPT). |
 | `cvframes.c/.h` | The console side for a plugin that makes whole pictures on the cart, like the NES and Game Boy plugins. It uses the Game Boy kernel (`coleco/gbcv/kernel/gbkernel.asm`), which runs one command list each TV frame. Core 1 presents it to the console as a MegaCart and gives the console the newest list at the start of each frame (`cvf_publish`). The plugin gets the controller as the kernel read it (`cvf_input`, and controller 2 with `cvf_input2` when built with `cvframes_controller2()`) and the count of TV frames started (`cvf_frames`). The power check and RESET work as in `cvkernel.c`. It's the menu's Game Boy mode, as a library. |
 | `cvhome.h` | Back to the menu from the controllers. `cvk_task()` and `cvf_task()` go back when both fire buttons and `*` on controller 1, or Select and Start on a USB pad (`cvpad_held()`), are held for 2 seconds: they write RST 0 over the kernel's NMI vector at `$8021`, so the next vertical blank restarts the BIOS, which core 1 takes as RESET. If no NMI comes in 300 ms, the whole kernel but its `55 AA` becomes RST 0. `cvk_home(false)` / `cvf_home(false)` turns it off. The Mac models (`test/host`) use the same header. |
@@ -65,6 +65,15 @@ int main(void) {
     }
 }
 ```
+
+The console reads everything of this kernel's in its own 8K, so its
+cartridge select stays `/8000`: the kernel at `$8000`, the mailbox
+(`mailbox.h`) at `$8F00-$8F7F`, the reports at `$8F80-$8FFF` and the list at
+`$9000-$9FFF`. A list is 4K at most (`LIST_SIZE`, `CVS_LIST_MAX`), so a whole
+screen (about 12.6K) goes as several lists, about 150-170 ms in all. The
+mailbox used to be at `$FF00` and the lists at `$A000` up, and each sound
+poll and list byte switched the select to `/E000` or `/A000` and back, which
+gives stray lines and glitches on a console without the Super Game Module.
 
 A plugin needs to follow these rules:
 

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""quiet_agree.py: shows that the quiet layout went into the kit's sdk/ and
-the cart repo as the same change.
+"""quiet_agree.py: shows that the quiet layout (the frame kernel's, and the
+screen kernel's) went into the kit's sdk/ and the cart repo as the same
+change.
 
     tools/quiet_agree.py KIT KIT_BASE CART CART_BASE
 
@@ -16,7 +17,11 @@ import subprocess
 import sys
 
 FILES = ["gbcv/kernel/gbkernel.asm", "firmware/revc/sdk/cvfserve.S", "firmware/revc/sdk/cvframes.c",
-         "firmware/revc/sdk/cvframes.h", "firmware/revc/sdk/test/cvframes_sim.py"]
+         "firmware/revc/sdk/cvframes.h", "firmware/revc/sdk/test/cvframes_sim.py",
+         # the screen kernel's
+         "firmware/revc/midihello/midihello.asm", "firmware/revc/midihello/mailbox.h",
+         "firmware/revc/midihello/pad.h", "firmware/revc/sdk/cvkernel.c", "firmware/revc/sdk/cvkernel.h",
+         "firmware/revc/sdk/cvscreen.c", "firmware/revc/sdk/cvscreen.h", "firmware/revc/sdk/test/cvkernel_sim.py"]
 
 
 def show(repo, rev, path):
@@ -37,6 +42,9 @@ def main():
     same_all = True
     for f in FILES:
         kb, cb = show(kit, kbase, "sdk/" + f), show(cart, cbase, f)
+        if not cb and not os.path.exists(os.path.join(cart, f)):
+            print(f"{f}: not in the cart repo (the kit's alone)")
+            continue
         try:
             ka = open(os.path.join(kit, "sdk", f)).read()
             ca = open(os.path.join(cart, f)).read()

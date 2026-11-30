@@ -10,7 +10,9 @@ It checks that the tests the workflows run are test/run.sh's, that a
 trademark line names no owner, and asks GitHub (with gh; --no-github not
 to) whether this commit's Build run is green. It also checks the timing: a frame plugin's lists served by the two-sample
 bus loop and taken at $9000 (the quiet layout, in sdk/ and in the build),
-and no change to the 150 MHz clock that loop is timed for. For
+a screen plugin's mailbox at $8F00 and lists at $9000 (its quiet layout, in
+sdk/, in the plugin's own copies of the kernel's cart side and in the
+build), and no change to the 150 MHz clock that loop is timed for. For
 the loop it reads the kit's own copy (cmake/parrotcart.cmake and sdk/),
 since an older kit's parrotcart_frames() had the one-sample loop, and the
 built ELF if there is one (--elf, or the one beside --cvp, or build/'s
@@ -609,6 +611,117 @@ def check_quiet(root, sdk, built):
            "the build too)")
 
 
+# The screen kernel's quiet layout: its mailbox at $8F00, its reports at
+# $8F80 and its list at $9000-$9FFF (4K), all in the kernel's own 8K. With
+# the mailbox at $FF00 and the lists at $A000 up, every sound poll switched
+# the console's cartridge select from /8000 to /E000 and every list byte to
+# /A000, which without the Super Game Module gives stray lines and screen
+# glitches (as the frame kernel's lists at $C000 did).
+QUIET_SCREEN_SRC = (
+    ("firmware/revc/midihello/midihello.asm", r"^SND_SEQ\s+EQU\s+0x8F00\b", "midihello.asm's mailbox isn't at $8F00"),
+    ("firmware/revc/midihello/mailbox.h", r"^#define\s+LIST_BASE\s+0x9000\b", "mailbox.h's LIST_BASE isn't $9000"),
+    ("firmware/revc/sdk/cvkernel.c", r"REPORT_BASE - 0x8000u", "cvkernel.c's report window isn't from REPORT_BASE"),
+    ("firmware/revc/sdk/cvscreen.h", r"^#define\s+CVS_LIST_MAX\s+4096\b", "cvscreen.h's CVS_LIST_MAX isn't 4K"))
+OLD_WINDOW = re.compile(r"for\s*\(\s*uint\s+l\s*=\s*7;\s*l\s*<\s*15;\s*l\+\+\s*\)\s*win_val\s*\|=\s*1u\s*<<\s*line_gpio\[l\];")
+OLD_LIST_MAX = re.compile(r"^#define\s+SCREEN_LIST_MAX\s+(\d+)", re.M)
+REVC_PINS = ([0, 1, 2, 11, 3, 10, 4, 13, 14, 5, 6, 12, 7, 9, 8], [2, 1, 3, 0, 4, 5, 6, 7])
+
+
+def cart_pins(sdk):
+    """the cart's pin order (hw3/pins.py's ADDR_GPIO, DATA_GPIO): the plugin's sdk/ copy, else rev C's"""
+    try:
+        t = open(os.path.join(sdk, "hw3", "pins.py"), encoding="utf-8").read()
+        a = re.search(r"^ADDR_GPIO\s*=\s*\[([\d,\s]+)\]", t, re.M)
+        d = re.search(r"^DATA_GPIO\s*=\s*\[([\d,\s]+)\]", t, re.M)
+        return [int(x) for x in a.group(1).split(",")], [int(x) for x in d.group(1).split(",")]
+    except (OSError, AttributeError, ValueError):
+        return REVC_PINS
+
+
+def screen_layouts(path, pins):
+    """a built .elf or .CVP's screen kernels as [(mailbox, list)]: cvkernel.c serves the kernel's 32K
+    permuted for the cart's pins (bin2h_revc.py), so it is found by its header (55 AA, and JP at the
+    NMI vector) and its sound routine and run_list read back through that order"""
+    try:
+        b = open(path, "rb").read()
+    except OSError:
+        return []
+    addr, data = pins
+    perm = [sum(1 << k for k, bit in enumerate(data) if v >> bit & 1) for v in range(256)]
+    unperm = [0] * 256
+    for v in range(256):
+        unperm[perm[v]] = v
+    at = [sum(1 << g for g, line in enumerate(addr) if a >> line & 1) for a in range(0x400)]
+    head, found, i = bytes([perm[0x55]]), [], b.find(bytes([perm[0x55]]))
+    while 0 <= i and i + 0x8000 <= len(b):
+        if b[i + at[1]] == perm[0xAA] and b[i + at[0x21]] == perm[0xC3]:
+            code = bytes(unperm[b[i + x]] for x in at)
+            s = code.find(b"\x21\x02\x70\xbe\xc8")             # LD A,(SND_SEQ) / LD HL,$7002 / CP (HL) / RET Z
+            m = re.search(rb"\x21(..)\xe5\xcd", code, re.S)     # run_list: LD HL,LIST / PUSH HL / CALL
+            if s >= 3 and code[s - 3] == 0x3A and m:
+                found.append((code[s - 2] | code[s - 1] << 8, m.group(1)[0] | m.group(1)[1] << 8))
+                i = b.find(head, i + 0x8000)
+                continue
+        i = b.find(head, i + 1)
+    return found
+
+
+def check_quiet_screen(root, sdk, built):
+    """a screen plugin's kit copy, its own copies of the kernel's cart side, and its build have the quiet
+    layout (the mailbox at $8F00, the list at $9000)"""
+    stale = []
+    if os.path.isdir(sdk):
+        for rel, pat, why in QUIET_SCREEN_SRC:
+            try:
+                t = open(os.path.join(sdk, rel), encoding="utf-8", errors="replace").read()
+            except OSError:
+                continue                    # (an SDK copy without it: the build check below still looks)
+            if not re.search(pat, t, re.M):
+                stale.append(why)
+    if stale:
+        fail("sdk/ is from before the screen kernel's quiet layout (" + "; ".join(stale) + "). Its kernel polls "
+             "the mailbox at $FF00 and reads its lists from $A000 up, so the console switches its cartridge select "
+             "all the time, which gives stray lines and screen glitches without the Super Game Module. Bring sdk/ "
+             "up to date (tools/update-sdk.sh, or tools/apply_quiet.py sdk) and build again")
+    # the plugin's own copies of the kernel's cart side (PSG Synth's midihello.c and screen.h)
+    own = []
+    for rel in repo_files(root):
+        if rel.startswith(("sdk/", "build")) or not rel.endswith((".c", ".h")):
+            continue
+        try:
+            t = open(os.path.join(root, rel), encoding="utf-8", errors="replace").read()
+        except OSError:
+            continue
+        if OLD_WINDOW.search(t):
+            own.append(f"{rel} (core 1's report window at $FF80)")
+        m = OLD_LIST_MAX.search(t)
+        if m and int(m.group(1)) > 4096:
+            own.append(f"{rel} (SCREEN_LIST_MAX {m.group(1)}, more than the 4K list)")
+    if own:
+        fail(f"{', '.join(own[:3])}: the plugin's own copy of the screen kernel's cart side, from before the quiet "
+             "layout. tools/apply_quiet.py sdk patches it, or do as cvkernel.c and cvscreen.h do")
+    for path in built:
+        found = screen_layouts(path, cart_pins(sdk))
+        if not found:
+            continue
+        shown = os.path.relpath(path, root) if os.path.abspath(path).startswith(root + os.sep) else path
+        bad = sorted({(mb, lst) for mb, lst in found if (mb, lst) != (0x8F00, 0x9000)})
+        if bad:
+            fail(f"{shown}: the screen kernel's mailbox at ${bad[0][0]:04X} and its list at ${bad[0][1]:04X}: a build "
+                 "from before the quiet layout. " + ("Bring sdk/ up to date and build again" if stale else
+                                                     "The kit's copy here has it, so the build is older: build again"))
+        elif not stale and not own:
+            ok(f"the screen kernel reads its mailbox at $8F00 and its lists at $9000, in its own 8K "
+               f"({os.path.basename(path)})")
+        return
+    if built:
+        warn(f"{', '.join(os.path.basename(p) for p in built[:2])}: no screen kernel found in the build, though "
+             "CMakeLists.txt builds with it")
+    elif not stale and not own and os.path.isdir(sdk):
+        ok("the screen kernel reads its mailbox at $8F00 and its lists at $9000, in its own 8K (by sdk/; build "
+           "it, or give --elf, to check the build too)")
+
+
 def check_timing(root, elf=None, cvp=None):
     """core 1's bus loop: the two-sample one for frame lists, and the 150 MHz it's timed for"""
     p = os.path.join(root, "CMakeLists.txt")
@@ -661,6 +774,8 @@ def check_timing(root, elf=None, cvp=None):
                  "loop. " + ("Bring the kit's copy up to date and build again" if old else
                              "The kit's copy here has the two-sample one, so the build is older than it: build again"))
         check_quiet(root, os.path.join(root, "sdk"), ([cvp] if cvp else []) + elves)
+    if re.search(r"\b(parrotcart_screen|cvkernel_use|parrotcart_lua)\s*\(|midihello\.asm", text):
+        check_quiet_screen(root, os.path.join(root, "sdk"), [elf] if elf else ([cvp] if cvp else []) + find_elves(root, cvp))
     bad = []
     for rel in repo_files(root):
         if rel.startswith(("sdk/", "sim/", "test/", "lua/", "lib/")) or not rel.endswith(SOURCES):

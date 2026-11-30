@@ -62,7 +62,7 @@ def lists(path):
 
 
 def sound_records(path):
-    """a screen plugin's sound.bin (test/host/host.c): (us, mailbox $FF00-$FF0C)
+    """a screen plugin's sound.bin (test/host/host.c): (us, the mailbox's first 13 bytes)
     for each change the plugin published, or None if path isn't one"""
     with open(path, "rb") as f:
         data = f.read()
