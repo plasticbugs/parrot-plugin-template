@@ -1,0 +1,255 @@
+# lib/tms9918
+
+For a machine with the console's video chip, a TMS9918A: a ColecoVision
+(with or without the Super Game Module), an MSX1, an SG-1000. `tms.c` is
+the emulated machine's chip as its program sees it, and `mirror.c` copies
+that chip's video RAM and registers to the console's, one frame kernel
+list a frame. Nothing is drawn on the cart. The console's chip draws the
+picture, so it comes out as the machine would show it, sprites and all.
+
+| File | What |
+|---|---|
+| `tms.h`, `tms.c` | the emulated chip: the two ports, the address and read-ahead, the registers, and the status byte (F, 5S, C and the fifth sprite's number) worked out at each vblank |
+| `mirror.h`, `mirror.c` | the lists: what changed in video RAM and the registers, most visible first, within each list's budget, and what the console should already hold, sent again |
+| `test.c` | the smoke test (`lib/test.sh`) |
+| `bench.c` | the cost on the cart, for `tools/armcount` |
+
+## Using it
+
+```cmake
+target_sources(mygame PRIVATE ${PARROTCART_DIR}/lib/tms9918/tms.c ${PARROTCART_DIR}/lib/tms9918/mirror.c)
+parrotcart_frames(mygame)        # or parrotcart_frames(mygame CONTROLLER2): then m.start_t = 660
+```
+
+```c
+#include "tms9918/mirror.h"
+#include "tms9918/tms.h"
+
+static tms_t vdp;                   // the machine's chip
+static mirror_t mirror;             // the console's, as the lists leave it
+static uint8_t list[MIRROR_LIST_MAX];
+
+tms_reset(&vdp);
+mirror_reset(&mirror);
+```
+
+### The ports
+
+| Machine | Data | Control and status | The chip's interrupt |
+|---|---|---|---|
+| ColecoVision | even ports in $A0-$BF (games use $BE) | odd ports in $A0-$BF ($BF) | NMI |
+| MSX | $98 | $99 | INT |
+| SG-1000 | even ports in $80-$BF ($BE) | odd ports in $80-$BF ($BF) | INT (the pause button is the NMI) |
+
+That is MAME 0.288's `coleco.cpp` (`map(0xa0, 0xa1).mirror(0x1e)`),
+`msx.cpp` and `sg1000.cpp`. A ColecoVision board with `lib/z80lite`:
+
+```c
+static uint8_t cv_in(z80lite_t *z, uint16_t port) {
+    if ((port & 0xE0) == 0xA0) {
+        if (!(port & 1)) return tms_read_data(&vdp);
+        const uint8_t s = tms_read_status(&vdp);
+        z80lite_set_nmi(z, tms_irq(&vdp));          // F cleared
+        return s;
+    }
+    ...                                              // the controllers at $E0-$FF
+}
+
+static void cv_out(z80lite_t *z, uint16_t port, uint8_t v) {
+    if ((port & 0xE0) == 0xA0) {
+        if (port & 1) {
+            tms_write_ctrl(&vdp, v);
+            z80lite_set_nmi(z, tms_irq(&vdp));      // R1's interrupt bit may have changed
+        } else {
+            tms_write_data(&vdp, v);
+        }
+    }
+    ...                                              // the SN76489 at $E0-$FF, the controllers' mode at $80 and $C0
+}
+```
+
+### The interrupt
+
+`tms_irq()` is the chip's INT pin: F set and R1's bit 5 on. Look at it
+again after `tms_vblank()`, after each control write (R1 may have
+changed) and after each status read (F cleared).
+
+- MSX, SG-1000: it is the Z80's INT, a level. `z80lite_set_irq(z,
+  tms_irq(&vdp))`, or `z80_set_irq(cpu, ...)` with `lib/z80`.
+- ColecoVision: it is the Z80's NMI, which fires as the line rises.
+  `z80lite_set_nmi()` and `lib/z80`'s `z80_set_nmi()` both take one NMI
+  for each rise, so pass them the line every time. A game that doesn't
+  read the status gets no more NMIs until it does, and one that turns
+  R1's bit 5 on while F is set gets an NMI at once. That is how a
+  ColecoVision behaves, and games count on both.
+
+### A frame
+
+The MSX plugin's frame, which other machines can copy:
+
+1. `tms_vblank(&vdp)`, then the interrupt line as above.
+2. The CPU runs a whole frame: 59,736 cycles (262 lines of 228) at
+   3,579,545 Hz.
+3. The sound bytes (`lib/ay2sn`), then `mirror_frame()`.
+
+`tms_vblank()` sets F and works out 5S, C and the fifth sprite's number
+from the sprite table as it is then. The chip, and MAME, do that line by
+line while they draw. So a program that polls the status during the
+picture (for a split screen), or that changes its sprites mid-frame and
+reads 5S or C, sees the frame's end. The picture is the same: the console
+shows video RAM and the registers as they were when `mirror_frame()` ran.
+
+One difference from the chip: 5S is set even when the program hasn't read
+the status since the last vblank, where the datasheet and MAME leave it
+clear until F has been read. Games read the status in their interrupt
+every frame, so it hardly ever shows.
+
+### A list
+
+```c
+// each frame, once the last list has been taken
+const size_t n = mirror_frame(&mirror, &vdp, psg, npsg, list);
+waiting = !cvf_publish(list, n);
+// and while waiting: cvf_publish(list, n) again, every pass, until it's taken
+```
+
+- One `mirror_frame()` for each list. The sound bytes go first (command
+  2), then the registers, then the video RAM runs.
+- Never drop a list. `mirror` counts it as run as soon as it's made, so
+  offer the same one again until `cvf_publish()` takes it, and make the
+  next one after that.
+- The budget is the template's, by `gbkernel.asm`'s costs: the vblank
+  part ends by 13,960 cycles (the vblank's 15,960 less 2,000) and the
+  list by 55,736 (the frame less 4,000). A byte costs 23 cycles in the
+  vblank and 31 after it, and each run 106 more, so a list carries about
+  1,800 bytes. A program can write about 2,800 bytes a frame (OTIR), so a
+  big change takes a few lists.
+- What goes first, while the list has room: the registers that changed;
+  the sprite attributes, then the names (in the vblank, so sprites and
+  tiles move with the TV frame); the patterns, colours and sprite
+  patterns the registers point at; then the rest of video RAM, a little
+  each list, from where the last one stopped.
+- A table base register (R2 to R6) that moves waits, up to 4 lists,
+  until the table where it now points has arrived.
+- A program that turns its screen off (most do while they fill video
+  RAM) and back on while more than 1,400 bytes are still to go gets the
+  console's screen held off until they have arrived, for up to
+  `MIRROR_HOLD_FRAMES` (20) lists.
+- On the console, R1 always has 16K and the frame interrupt on (the
+  kernel needs its NMI), and R0's external video bit is off.
+- A list starts 480 cycles into the frame (`m.start_t`). With
+  `parrotcart_frames(mygame CONTROLLER2)` the kernel reads controller 2
+  first, so set `mirror.start_t = 660` after `mirror_reset()`.
+- For the note: `mirror.bytes` (video RAM bytes in the last list),
+  `mirror.cost` (its cycles), `mirror.backlog` (bytes still to send),
+  `max_cost`, `max_backlog` and `frames_behind`.
+
+### The heal
+
+The console can't be asked what its video RAM holds. A byte it reads
+wrong off the cart's bus goes into its video RAM wrong, and the mirror
+still thinks it's right. So when everything that changed has been sent,
+a list carries up to `MIRROR_REFRESH_BYTES` (512) bytes of what the
+console should already hold, from where the last list's slice ended, and
+one register, in turn. With nothing else to send, all 16K go round in 32
+lists, about half a second. The slice only uses the first half of the
+frame, so a list that was long already stays as it was.
+
+## Where it came from
+
+The cart's MSX plugin (`parrot-plugin-msx` at 1909886, version 0.1.5,
+`src/tms.c` and `src/mirror.c`). The plugin as a whole is GPL-3.0
+because of its Z80 core, but these files were written for Parrot Cart
+and are MIT here.
+
+What changed on the way:
+
+- The MSX became the emulated machine and `msx.h` is gone.
+  `HOLD_FRAMES` and `REFRESH_BYTES` are `MIRROR_HOLD_FRAMES` and
+  `MIRROR_REFRESH_BYTES`, and a list's start is `m.start_t` (480, as it
+  was, or 660).
+- `test.c` found two bugs, fixed here:
+  - A table smaller than a 64-byte block (Graphics I's colour table is
+    32 bytes) marked its whole block as sent, so the other half of that
+    block never reached the console and the backlog never got to 0. Now
+    only the blocks a table fills are left out of the scan of the rest.
+  - A sprite with the early clock at X 0 (32 pixels left of the screen)
+    was masked by a shift of 32 bits, which C leaves undefined. The M33
+    gave 0 (no collision) and a Mac gave no shift at all (a collision
+    off the screen). It's 0 everywhere now.
+- Nothing else. With both fixes undone, the lib and the MSX plugin's
+  files gave the same lists, status bytes and reads, byte for byte, over
+  three runs of 20,000 frames of random traffic (17 MB each).
+
+## How it was checked
+
+In the MSX plugin (its `docs/design.md`):
+
+- `test/carts/video.asm` on the emulated MSX against openMSX: the status
+  bytes the BIOS read, and the console's picture, pixel for pixel.
+- `test/stats` on 26 games for a minute each: every frame that ended
+  with no backlog left the console's video RAM the same as the MSX's,
+  and every list kept to its limit. A list carried 13 to 99 bytes of
+  video RAM on average, and a game fell behind in 13 frames of the 3,600
+  at most, nearly all at scene changes. With one byte in 10,000 misread, the
+  longest a wrong byte lasted went from 3,586 frames to 53 with the heal.
+- R-Type, Boulder Dash and Nemesis 2 for 30 seconds each through the
+  real kernel in MAME (`tools/mame-replay.sh`): every list ran within its
+  frame, and MAME's picture was the model's.
+
+Here, `test.c` (`lib/test.sh` runs it):
+
+- The ports: writes, reads and the read-ahead, the address's wrap, the
+  register masks, a status read resetting the control pair, INT as F and
+  R1's bit 5 change.
+- Sprite tables made by hand (22 checks): five on a line and the
+  fifth's number, the first such line winning, $D0 ending the table,
+  sprites above the top, collisions by one pixel and not, the fifth
+  sprite not colliding, the early clock and the right edge, 16x16
+  magnified, a blanked screen and text mode, 5S not yet read. Then 40,000 random tables against a model
+  of MAME 0.288's `tms9928a.cpp`, which works the status out line by
+  line: every status the same (27,489 with 5S, 25,536 with C).
+- 4,000 frames of random traffic as games make it (scenes filled with
+  the screen off, sprites, names, tables flipped, registers, reads), and
+  1,000 more with lists from 660. Every list is checked against the
+  kernel's rules and costs and run on a model of the console. The
+  mirror's copy is the console's every frame, the console is the
+  machine whenever the backlog is 0, and the two are the same within a
+  frame of the traffic stopping. The longest list is 55,736 cycles and
+  the longest vblank part 13,960, the limits exactly.
+- The hold: 16K new with the screen off and back on keeps the console's
+  screen off 8 lists, and 20 when the program never lets it catch up. A
+  moved name table waits until its names are there.
+- The heal: the same traffic with one byte in 2,000 misread (data bytes
+  and register values): a wrong byte lasted 53 frames at most. With the
+  traffic stopped, video RAM was right 26 lists after the backlog went
+  and the registers after 1 (the test allows 32 and 8).
+
+`/tmp/tms-test 100000 7` (the build line is at the top of `test.c`)
+runs longer, with another seed. Before the first commit it ran 40,000
+frames on three more seeds: the longest a wrong byte lasted with traffic
+was 84 frames.
+
+## Cost on the cart
+
+`tools/armcount` on `bench.c`: each list a game's frame (the sprite
+table, some names, now and then some patterns, the AY's registers), and
+every 300 frames a scene change written over 6 frames with the screen
+off. Built as an emulator is (`-O3 -fno-data-sections`), with
+`lib/ay2sn`:
+
+```sh
+tools/armcount/build.sh /tmp/tmsbench.elf lib/tms9918/bench.c --hot lib/tms9918/tms.c lib/tms9918/mirror.c lib/ay2sn/ay2sn.c
+~/armcount-venv/bin/python3 tools/armcount/armcount.py /tmp/tmsbench.elf --lists 1800 --from 20
+```
+
+| | Time a list at 150 MHz |
+|---|---|
+| on average | 0.45 ms |
+| 99% of lists | under 1.87 ms |
+| the worst (the lists while the console catches up after a scene change) | 2.45 ms |
+
+That includes the bench's writes through `tms_write_data()`. The code is
+4.8 KB at `-O3` (and `lib/ay2sn`'s 4.4 KB). A `tms_t` is 16.4 KB, a
+`mirror_t` 16.5 KB, the list 4 KB, and `tms_vblank()` keeps 1.1 KB of
+tables (static, not on core 0's small stack).

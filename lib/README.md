@@ -29,6 +29,8 @@ to the plugin's sources, or include it where its README says.
 | `discrete/` | some of MAME's discrete sound nodes: RC and active filters, LFSR noise, square waves, sample-and-hold | BSD 3-Clause (MAME) |
 | `nescv/` | a frame plugin's picture encoder: an emulator's picture as the frame kernel's lists, a band at a time | LGPL 2.1 (the NES plugin) |
 | `arcade/` | an arcade plugin's lists with samples, DAC, picture, loop, coin, and ROMs from the card, and the picture put right after a byte the console misread | MIT |
+| `tms9918/` | for a machine with the console's video chip (ColecoVision, MSX1, SG-1000): that machine's TMS9918A with its status byte, and its video RAM and registers copied to the console's a list at a time, healed after a misread | MIT |
+| `ay2sn/` | a machine's AY-3-8910, SCC or SN76489 played on the console's SN76489, worked out once a frame | MIT |
 
 The MAME cores came from the cart's arcade plugins (Time Pilot, Star
 Trek, Donkey Kong Jr., Robotron). Each was checked by building its
@@ -79,6 +81,14 @@ same 64 pens as MAME running Jungle King. Its README says how.
 beside MAME: every instruction, every POKEY and discrete sample, and
 every vector the same over 6,000 frames. Its board is the place to start
 a port from (`references/porting.md`, "Atari's 6502 vector boards").
+
+`tms9918/` and `ay2sn/` came from the MSX plugin (`tms.c`, `mirror.c`
+and `sound.c`), made general for the ColecoVision, the Super Game Module
+and the SG-1000. They are the Parrot Cart contributors' and MIT here,
+though the MSX plugin as a whole is GPL-3.0. Their READMEs say how a
+board wires them, what changed on the way, and how they were checked.
+`references/porting.md`, "Machines with the console's chips", is where
+to start.
 
 A plugin that uses one keeps its license with it: the folder's `LICENSE`
 and a credit in the plugin's README.
