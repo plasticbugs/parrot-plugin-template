@@ -85,11 +85,15 @@ same_as() {
     fi
 }
 
-# expect PATTERN... -- in the last run's log (grep -E)
+# expect PATTERN... -- in the last run's log (grep -E); one that starts
+# with ! must not be in it
 expect() {
     [ -z "$skip" ] || return 0
     for want in "$@"; do
-        grep -Eq -- "$want" "$o/log.txt" || fail "nothing in $o/log.txt matches: $want"
+        case $want in
+        !*) ! grep -Eq -- "${want#!}" "$o/log.txt" || fail "$o/log.txt has: ${want#!}" ;;
+        *) grep -Eq -- "$want" "$o/log.txt" || fail "nothing in $o/log.txt matches: $want" ;;
+        esac
     done
 }
 

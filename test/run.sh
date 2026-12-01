@@ -56,7 +56,8 @@ if [ $have_mame = 1 ] && ! bios_check; then
 fi
 
 # run NAME DIR [build options] [patterns] -- with PC_* in the environment;
-# then the log must match each pattern (grep -E). The build options come
+# then the log must match each pattern (grep -E), and must not match a
+# pattern that starts with ! ('!psg.* F0': no such line). The build options come
 # first, as test/host/build.sh and sim/run.sh take them, for a plugin with
 # sources outside DIR: --src PATTERN, --vendor PATTERN (someone else's
 # code: no UBSan, no warnings), --include DIR, --define NAME[=V]. (sh keeps
@@ -93,9 +94,7 @@ run_one() {
     PC_OUT=$o "$o/run" || status=1
     # (sh keeps a function's VAR=value prefixes set after it: not into the next run)
     unset PC_SCRIPT PC_OPEN PC_CARD PC_NO_PSRAM PC_END PC_BACK_TO_BACK PC_B2B_T PC_B2B_PSG
-    for want in "$@"; do
-        grep -Eq -- "$want" "$o/log.txt" || { echo "  FAIL: nothing in $o/log.txt matches: $want"; status=1; }
-    done
+    log_check "$o/log.txt" "$@" || status=1
     python3 -I "$kit/tools/png256.py" check "$o/screen.png" >/dev/null || { echo "  FAIL: screen.png isn't a 256x192 screenshot"; status=1; }
     if [ $have_mame = 1 ]; then
         if "$kit/tools/mame-replay.sh" "$o/lists.bin" "$o" 120 >"$o/mame.log" 2>&1 &&
@@ -115,6 +114,21 @@ run_one() {
     fi
 }
 
+# log_check LOG PATTERN... -- LOG must match each pattern (grep -E), and
+# not one that starts with !; 1 if it doesn't, saying why
+log_check() (
+    log=$1; shift
+    ok=0
+    for want in "$@"; do
+        case $want in
+        !*) ! grep -Eq -- "${want#!}" "$log" ||
+                { echo "  FAIL: $log has: ${want#!}"; grep -E -- "${want#!}" "$log" | head -3 | sed 's/^/    /'; ok=1; } ;;
+        *) grep -Eq -- "$want" "$log" || { echo "  FAIL: nothing in $log matches: $want"; ok=1; } ;;
+        esac
+    done
+    exit $ok
+)
+
 wanted() { [ -z "$ONLY" ] && return 0; case " $ONLY " in *" $1 "*) return 0 ;; esac; return 1; }
 ONLY="$*"
 
@@ -123,17 +137,28 @@ ONLY="$*"
 # fails sets status=1 through its exit code.
 
 # a card image: FILESYSTEM:LAYOUT:NAME -> $out/card-NAME.cdr, from a small
-# tree, with more folders if asked (card SPEC /FOLDER ...). FILESYSTEM and
-# LAYOUT are hdiutil's names; tools/mkcard.sh makes it (a plugin's own
-# cards too: it gives the volume a name, which hdiutil needs when the
-# folder's name is longer than 11 characters)
+# tree, with more folders and files if asked:
+#   card SPEC [/FOLDER ...] [FILE=/PATH ...]
+# a FILE=/PATH copies FILE (on this computer) to /PATH on the card, making
+# its folders: card "MS-DOS FAT32:MBRSPUD:game" "$out/game.rom=/GAMES/Game one.rom".
+# FILESYSTEM and LAYOUT are hdiutil's names; tools/mkcard.sh makes it (a
+# plugin's own cards too: it gives the volume a name, which hdiutil needs
+# when the folder's name is longer than 11 characters)
 card() (
     fsname=${1%%:*}; rest=${1#*:}; layout=${rest%%:*}; cname=${rest#*:}
     shift
     tree=$out/tree
     rm -rf "$tree" "$out/card-$cname.cdr"
     mkdir -p "$tree/NOTES" "$tree/PLUGINS"
-    for d in "$@"; do mkdir -p "$tree$d"; done
+    for d in "$@"; do
+        case $d in
+        *=/*) src=${d%%=/*}; dst=/${d#*=/}     # (first: FILE is often a full path)
+            [ -f "$src" ] || { echo "  FAIL: card: no file $src"; exit 1; }
+            mkdir -p "$tree$(dirname "$dst")"; cp "$src" "$tree$dst" ;;
+        /*) mkdir -p "$tree$d" ;;
+        *) echo "  FAIL: card: $d is neither /FOLDER nor FILE=/PATH"; exit 1 ;;
+        esac
+    done
     printf 'Hello from the card.\nThis is the first file.\n' > "$tree/A first file.txt"
     i=1; : > "$tree/NOTES/Long story.txt"
     while [ $i -le 60 ]; do echo "Line $i of a story long enough to scroll, and to wrap around the screen's 30 columns." >> "$tree/NOTES/Long story.txt"; i=$((i + 1)); done
@@ -291,9 +316,13 @@ if wanted open-file; then
     for spec in "MS-DOS FAT32:MBRSPUD:fat32" "ExFAT:GPTSPUD:exfat"; do
         cname=${spec##*:}
         mac_only "$spec" && continue
-        card "$spec"
+        # (and a file of this computer's, added to the card: card's FILE=/PATH)
+        printf 'Brought from elsewhere.\n' > "$out/elsewhere.txt"
+        card "$spec" "$out/elsewhere.txt=/FROM/Elsewhere file.txt" || { status=1; continue; }
         PC_CARD=$out/card-$cname.cdr PC_OPEN="/A first file.txt" PC_END=2000 \
             run "open-file-$cname-short" "$kit/examples/open-file" 'note "Read A first file.txt"'
+        PC_CARD=$out/card-$cname.cdr PC_OPEN="/FROM/Elsewhere file.txt" PC_END=2000 \
+            run "open-file-$cname-added" "$kit/examples/open-file" 'note "Read Elsewhere file.txt"'
         PC_CARD=$out/card-$cname.cdr PC_OPEN="/NOTES/Long story.txt" PC_END=3000 PC_SCRIPT="1500:joy=down 1600:joy= 1700:joy=down+fire 1800:joy=" \
             run "open-file-$cname-long" "$kit/examples/open-file" 'note "Read Long story.txt"'
     done
@@ -528,9 +557,13 @@ if wanted usb; then
         'note "mouse 40,20 w1 b1"' 'note "mouse -300,5 w-2 b0"' 'note "pad1 SWITCH PRO 00000110"' 'note "pad1 at 1500,-900 0,0"' \
         'note "pad2 HID PAD 00000020"' 'note "pad2 at 0,0 -2048,2047"' 'note "pad2 OFF' 'midi 90 3C 64 \(to the MIDI device\)' \
         'note "joy 11 key 5"'
+    # (no SysEx comes in: the cart passes none in)
     PC_END=2000 PC_SCRIPT="$(cat "$kit/test/usb/device.script")" run usb-device "$kit/test/usb" \
-        'note "usb ON A COMPUTER"' ' midi 90 3C 64$' ' midi 80 3C 00$' ' midi C0 05$'
-    grep -q 'note "midi F0' "$out/usb-device/log.txt" && { echo "  FAIL: a SysEx came in (the cart passes none in)"; status=1; }
+        'note "usb ON A COMPUTER"' ' midi 90 3C 64$' ' midi 80 3C 00$' ' midi C0 05$' '!note "midi F0'
+    # (and run's patterns themselves, on that log: a ! one that matches fails)
+    if log_check "$out/usb-device/log.txt" '!midi 90 3C 64' >/dev/null || ! log_check "$out/usb-device/log.txt" '!midi F0' 'midi C0'; then
+        echo "  FAIL: run's ! patterns: one that matches passed, or one that doesn't failed"; status=1
+    fi
 fi
 # the SDK's font and text editor (cvfont.c, cvedit.c), which the models
 # link when a plugin calls them (test/font/main.c): every character, and an

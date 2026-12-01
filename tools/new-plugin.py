@@ -1443,7 +1443,13 @@ def plugin_tests(p):
 
 TESTS_NOTE = """# Each run fails on any rule the models see (test/host/host.c). After a
 # run's folder, add what your plugin's log must show, as grep -E patterns:
-# its note ('note "Saved"'), PSG bytes ('psg 9F'), MIDI ('midi 90 3C').
+# its note ('note "Saved"'), PSG bytes ('psg 9F'), MIDI ('midi 90 3C'). A
+# pattern that starts with ! must not show ('!psg.* F0').
+"""
+
+# test/run.sh's card(), for a card test with files of the plugin's own
+CARD_NOTE = """# card() puts files of yours on a card image too, FILE=/PATH:
+#   card "MS-DOS FAT32:MBRSPUD:fat32" "$out/game.rom=/GAMES/GAME.ROM"
 """
 
 
@@ -1472,6 +1478,8 @@ def test_block(p):
     """test/run.sh's part for the plugin"""
     t = p.test
     out = ["# ---- the plugin in src/ (tools/new-plugin.py rewrites this part) ----", TESTS_NOTE.rstrip("\n")]
+    if p.has("saves") or p.opens:
+        out.append(CARD_NOTE.rstrip("\n"))
     for name, ms, script, want in plugin_tests(p):
         out += [f"if wanted {name}; then",
                 f'    PC_END={ms} PC_SCRIPT="{script}" \\',

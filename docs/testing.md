@@ -103,11 +103,25 @@ folder, before the patterns:
 run mygame "$kit/src" --vendor '../vendor/core/*.c' --include ../vendor/core 'back to the menu'
 ```
 
+Each pattern is `grep -E`, and the log must match it. A pattern that
+starts with `!` must not match: `'!psg.* F0'` fails the run if any line
+has it.
+
 Each event happens at its millisecond, on the plugin's next call to the
 SDK after it. The console reads its controllers once a TV frame, so a
 `joy=` or `key=` reaches the plugin at the next frame, as on the cart.
 USB and MIDI events (`keydown=`, `mouse=`, `midiin=` ...) arrive between
 frames, so a test can time MIDI to the millisecond.
+
+In `test/run.sh`, `card SPEC` makes a small card image as
+`$out/card-NAME.cdr`, for `PC_CARD`. After the SPEC, `/FOLDER` adds an
+empty folder and `FILE=/PATH` copies a file of yours to that path on
+the card, with its folders:
+
+```sh
+card "MS-DOS FAT32:MBRSPUD:game" "$out/game.rom=/GAMES/Game one.rom" /SAVES
+PC_CARD=$out/card-game.cdr PC_OPEN="/GAMES/Game one.rom" PC_END=3000 run game "$kit/src" 'note "Game one"'
+```
 
 `tools/mkcard.sh FOLDER IMAGE [fat16|fat32|exfat] [mbr|gpt]` makes a
 card image from a folder, for `PC_CARD=IMAGE`. On a Mac it uses `hdiutil`
