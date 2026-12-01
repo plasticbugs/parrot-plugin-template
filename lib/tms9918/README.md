@@ -155,6 +155,35 @@ one register, in turn. With nothing else to send, all 16K go round in 32
 lists, about half a second. The slice only uses the first half of the
 frame, so a list that was long already stays as it was.
 
+### More than 4 sprites on a line
+
+The console's chip draws 4 sprites on a line and leaves out the rest,
+as the machine's did. A game that puts more on a line loses them for as
+long as it keeps them there, unless it changes their order itself, as
+many do. Set `m.sprite_turns = true` after `mirror_reset()`, and when a
+line has more than 4, each list sends the sprite table in another order,
+so the ones left out take turns with the others. Every sprite is seen,
+and the crowded lines flicker:
+
+- Turn 0 is the table as it is. Each turn after it starts at the first
+  sprite the turn before left out, and the rest follow in the table's
+  order, round to the start. With 8 on a line that is two turns of 4,
+  with 6 three turns, each sprite in two of them, with 12 three turns.
+- A sprite at the same place as the one before it in the table (two
+  sprites over each other for a third colour) stays with that one, so a
+  turn doesn't start between them and they keep their order.
+- With 4 or fewer on every line the table goes as it is, and the lists
+  are the same byte for byte as with the switch off.
+- Only the console's copy changes. The machine's table, and the status
+  the program reads (5S and the fifth sprite's number), are as on the
+  machine.
+
+The turn is worked out from the table each list, so sprites that move
+are followed, and turning the switch off puts the machine's order back
+in the next list. Leave it for the player to turn off: a game that
+hides sprites with the limit on purpose (blank sprites on a line to
+cover a border) shows them flickering.
+
 ## Where it came from
 
 The cart's MSX plugin (`parrot-plugin-msx` at 1909886, version 0.1.5,
@@ -225,6 +254,16 @@ Here, `test.c` (`lib/test.sh` runs it):
   traffic stopped, video RAM was right 26 lists after the backlog went
   and the registers after 1 (the test allows 32 and 8).
 
+- Sprites taking turns: 5, 6, 8 and 12 on a line, 8x8 and 16x16
+  magnified, each list drawing 4 on the line on a model of the console's
+  chip and every sprite seen within a round, the sprites on other lines
+  every list, the console's table always the machine's in another order;
+  sprites in pairs at one place kept whole and in order; 4 or fewer on a
+  line, and the switch turned off, giving the machine's table. Then 2,000
+  frames of the random traffic with the switch on, checked as above
+  against the table as it was sent. With the switch off, the old
+  `test.c` gives the same output as before, line for line.
+
 `/tmp/tms-test 100000 7` (the build line is at the top of `test.c`)
 runs longer, with another seed. Before the first commit it ran 40,000
 frames on three more seeds: the longest a wrong byte lasted with traffic
@@ -248,6 +287,10 @@ tools/armcount/build.sh /tmp/tmsbench.elf lib/tms9918/bench.c --hot lib/tms9918/
 | on average | 0.45 ms |
 | 99% of lists | under 1.87 ms |
 | the worst (the lists while the console catches up after a scene change) | 2.45 ms |
+
+With `-DBENCH_TURNS` (sprites taking turns, after the `--`; the bench's
+random tables crowd lines in most lists) it is 0.54 ms on average and
+2.52 ms at worst.
 
 That includes the bench's writes through `tms_write_data()`. The code is
 4.8 KB at `-O3` (and `lib/ay2sn`'s 4.4 KB). A `tms_t` is 16.4 KB, a

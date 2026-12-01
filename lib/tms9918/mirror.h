@@ -30,6 +30,21 @@
 // screen off (as most do while they fill video RAM) and turns it back on
 // before the console has caught up, the console's screen stays off until
 // it has, at most MIRROR_HOLD_FRAMES frames.
+//
+// More than 4 sprites on a line. The console's chip draws 4 sprites on a
+// line and leaves out the rest, as the machine's did, so a sprite past the
+// fourth stays unseen for as long as the game keeps it there. With
+// m->sprite_turns set, whenever a line has more than 4, the lists send the
+// sprite table in another order each frame, and the sprites left out take
+// turns with the others: every sprite is seen, flickering. The order is the
+// table's own, turned round to start at the first sprite left out the time
+// before, and a sprite at the same place as the one before it (two sprites
+// over each other for more colours) stays with that one. With 4 or fewer
+// on every line the table goes as it is. Only the console's copy changes:
+// the machine's table, and the status the program reads (5S and the fifth
+// sprite's number), are as on the machine. A game that hides sprites with
+// the limit on purpose (blank sprites on a line to cover a border) shows
+// them flickering, so let the player turn it off.
 #pragma once
 #include <stdbool.h>
 #include <stddef.h>
@@ -53,6 +68,12 @@ typedef struct {
     uint16_t refresh;           // where the next slice sent again starts
     uint8_t refresh_reg;        // the register sent again next
     uint16_t start_t;           // where a list starts, in Z80 cycles: MIRROR_START_T, or 660 with CONTROLLER2
+    bool sprite_turns;          // more than 4 sprites on a line take turns (above); off after mirror_reset
+    // the sprites taking turns
+    uint8_t sat[128];           // the sprite table as the last list sent it, when sat_on
+    bool sat_on;                // the last list sent sat at sat_base in place of the machine's table
+    uint16_t sat_base;
+    uint8_t turn_step;          // which turn the next list shows (0: the table's own order)
     // for the note and the tests
     uint32_t bytes;             // video RAM bytes in the last list (not counting those sent again)
     uint32_t resent;            // video RAM bytes it sent again
@@ -60,6 +81,7 @@ typedef struct {
     uint32_t backlog;           // bytes that still differ after it
     uint32_t max_cost, max_backlog;
     uint32_t frames_behind;     // frames that ended with a backlog
+    uint32_t turned;            // lists with the sprites in an order other than the machine's
 } mirror_t;
 
 // the console as the frame kernel leaves it after its start. A plugin built

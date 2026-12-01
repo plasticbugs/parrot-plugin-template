@@ -84,6 +84,9 @@ int main(void) {
     bench_load(bench_data, sizeof bench_data);
     tms_reset(&t);
     mirror_reset(&m);
+#ifdef BENCH_TURNS
+    m.sprite_turns = true;                      // -DBENCH_TURNS: more than 4 on a line take turns (random tables: most lists)
+#endif
     ay2sn_reset(&snd);
     ay[7] = 0xB8;
     ctrl(0x02, 0x80);                           // Graphics II, as most games

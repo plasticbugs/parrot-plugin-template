@@ -360,6 +360,15 @@ their READMEs have the code a board needs.
   is waiting, each list sends 512 bytes and a register of what the
   console should already hold, so a misread byte is gone within 32
   lists. With `CONTROLLER2`, set `start_t` to 660.
+- **More than 4 sprites on a line.** The console's chip leaves out the
+  fifth sprite on a line and those after it, as the machine did, and it
+  draws the picture, so the limit can't be lifted. What a plugin can do
+  is `m.sprite_turns = true`: when a line has more than 4, the lists send
+  the sprite table in a turning order, and every sprite is seen,
+  flickering, where the machine left some out (`lib/tms9918`'s README,
+  "More than 4 sprites on a line"). It costs about 0.1 ms a list. Give
+  the player a way to turn it off, for games that hide sprites with the
+  limit on purpose.
 - **The frame.** 59,736 Z80 cycles (262 lines of 228). Run the Z80 a
   whole frame, then `tms_vblank()`, the sound bytes and `mirror_frame()`.
   A ColecoVision's Z80 also waits, in two places, and MAME has both:

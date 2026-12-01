@@ -33,6 +33,24 @@ typedef struct {
     bool vblank;
 } list_t;
 
+// What the console should hold: the machine's video RAM, but for the sprite
+// table in its turned order while the sprites take turns (mirror.h). The
+// table is 128 bytes on a 128-byte boundary, so a 64-byte block is all in
+// it or all out of it.
+typedef struct {
+    const uint8_t *vram;
+    const uint8_t *sat;                 // NULL: the machine's own table
+    uint32_t sat_base;
+} view_t;
+
+static inline uint8_t vb(const view_t *v, uint32_t a) {
+    return v->sat && a - v->sat_base < 128 ? v->sat[a - v->sat_base] : v->vram[a];
+}
+static inline const uint8_t *vblock(const view_t *v, uint32_t blk) {
+    const uint32_t a = blk * 64;
+    return v->sat && a - v->sat_base < 128 ? v->sat + (a - v->sat_base) : v->vram + a;
+}
+
 static inline bool is_pending(const mirror_t *m, uint32_t blk) { return m->pending[blk >> 5] >> (blk & 31) & 1; }
 static inline void clear_pending(mirror_t *m, uint32_t blk) { m->pending[blk >> 5] &= ~(1u << (blk & 31)); }
 
@@ -65,13 +83,15 @@ static int room_to(const list_t *l, int32_t limit) {
 
 static int room(const list_t *l) { return room_to(l, LIST_LIMIT); }
 
-static void l_run(list_t *l, mirror_t *m, const uint8_t *src, uint32_t a, uint32_t n) {
+static void l_run(list_t *l, mirror_t *m, const view_t *v, uint32_t a, uint32_t n) {
     l->b[l->n++] = 1;
     l->b[l->n++] = (uint8_t)a;
     l->b[l->n++] = (uint8_t)((a >> 8 & 0x3F) | 0x40);
     l->b[l->n++] = (uint8_t)n;
-    memcpy(l->b + l->n, src + a, n);
-    memcpy(m->vram + a, src + a, n);    // so it will be, once the list has run
+    uint8_t *d = l->b + l->n;
+    if (!v->sat) memcpy(d, v->vram + a, n);
+    else for (uint32_t i = 0; i < n; i++) d[i] = vb(v, a + i);
+    memcpy(m->vram + a, d, n);          // so it will be, once the list has run
     l->n += n;
     l->t += RUN_T + n * (l->vblank ? VB_BYTE_T : ACT_BYTE_T);
     l->bytes += n;
@@ -91,7 +111,7 @@ static void l_resend(list_t *l, const mirror_t *m, uint32_t a, uint32_t n) {
 // The bytes in [a0, a1) that differ, as runs, while the list has time;
 // false when it has run out. A run takes a few right bytes in its way
 // rather than pay for a new run.
-static bool send(list_t *l, mirror_t *m, const uint8_t *want, uint32_t a0, uint32_t a1) {
+static bool send(list_t *l, mirror_t *m, const view_t *v, uint32_t a0, uint32_t a1) {
     uint32_t a = a0;
     bool ok = true;
     while (a < a1) {
@@ -100,14 +120,14 @@ static bool send(list_t *l, mirror_t *m, const uint8_t *want, uint32_t a0, uint3
             a = (blk + 1) << 6;
             continue;
         }
-        if (want[a] == m->vram[a]) {
+        if (vb(v, a) == m->vram[a]) {
             a++;
             continue;
         }
         const uint32_t gap = l->vblank ? 4 : 3;
         uint32_t end = a + 1, p = a + 1;
         while (p < a1 && p - a < 255) {
-            if (want[p] != m->vram[p]) end = ++p;
+            if (vb(v, p) != m->vram[p]) end = ++p;
             else if (++p - end > gap) break;
         }
         uint32_t n = end - a;
@@ -121,13 +141,13 @@ static bool send(list_t *l, mirror_t *m, const uint8_t *want, uint32_t a0, uint3
             break;
         }
         if (n > (uint32_t)fit) n = (uint32_t)fit;
-        l_run(l, m, want, a, n);
+        l_run(l, m, v, a, n);
         a += n;
     }
     // the blocks gone through that now match are done
     const uint32_t last = (a < a1 ? a : a1 - 1) >> 6;
     for (uint32_t blk = a0 >> 6; blk <= last && blk < 256; blk++)
-        if (is_pending(m, blk) && !memcmp(want + blk * 64, m->vram + blk * 64, 64)) clear_pending(m, blk);
+        if (is_pending(m, blk) && !memcmp(vblock(v, blk), m->vram + blk * 64, 64)) clear_pending(m, blk);
     return ok;
 }
 
@@ -158,6 +178,84 @@ static bool region_pending(const mirror_t *m, uint32_t base, uint32_t size) {
     return false;
 }
 
+// ---- more than 4 sprites on a line: turns (mirror.h) ------------------------------------
+// the first sprite the console leaves out of the n in sat (h lines high)
+// with the table turned round to start at sprite turn; n: none
+static int first_left_out(const uint8_t *sat, int n, int h, int turn) {
+    uint8_t cnt[192];
+    memset(cnt, 0, sizeof cnt);
+    for (int k = 0; k < n; k++) {
+        const int i = (turn + k) % n;
+        const int y = sat[4 * i] > 0xE0 ? sat[4 * i] - 255 : sat[4 * i] + 1;   // drawn from the line after its Y
+        bool out = false;
+        for (int line = y < 0 ? 0 : y; line < y + h && line < 192; line++) {
+            if (cnt[line] < 4) cnt[line]++;
+            else out = true;
+        }
+        if (out) return i;
+    }
+    return n;
+}
+
+// two sprites drawn at the same place (one over the other, for more colours)
+static bool same_place(const uint8_t *sat, int a, int b) {
+    const uint8_t *p = sat + 4 * a, *q = sat + 4 * b;
+    return p[0] == q[0] && p[1] == q[1] && (p[3] & 0x80) == (q[3] & 0x80);
+}
+
+// The sprite this list's table starts at (0: the table as it is). Turn 0
+// is the table's own order; each turn after it starts at the first sprite
+// the one before left out (moved back over sprites at its place), until
+// that comes round to a start the round has had, and the round begins
+// again. Worked out from the table as it is now, so sprites that move
+// between frames are followed.
+static int pick_turn(mirror_t *m, const uint8_t *sat, int n, int h) {
+    int first = first_left_out(sat, n, h, 0);
+    if (first == n) {                   // 4 or fewer on every line
+        m->turn_step = 0;
+        return 0;
+    }
+    uint32_t been = 1;
+    int turn = 0;
+    for (int step = 0; step < m->turn_step; step++) {
+        int next = first;
+        for (int k = 0; k < n - 1 && next != turn && same_place(sat, (next + n - 1) % n, next); k++) next = (next + n - 1) % n;
+        if (next == turn) next = first;
+        if (been >> next & 1) {         // the round is done
+            m->turn_step = 1;
+            return 0;
+        }
+        been |= 1u << next;
+        turn = next;
+        first = first_left_out(sat, n, h, turn);
+    }
+    m->turn_step++;
+    return turn;
+}
+
+// the sprite table the console gets this list, into v
+static void turns(mirror_t *m, const tms_t *t, view_t *v) {
+    const uint8_t r1 = t->reg[1];
+    if (!(r1 & 0x40) || (r1 & 0x10)) {  // blanked, or text mode: no sprites
+        m->turn_step = 0;
+        return;
+    }
+    const uint32_t base = (uint32_t)(t->reg[5] & 0x7F) << 7;
+    const uint8_t *sat = t->vram + base;
+    m->pending[base >> 11] |= 3u << (base >> 6 & 31);   // its two blocks are looked at every list
+    int n = 0;
+    while (n < 32 && sat[4 * n] != 0xD0) n++;
+    const int turn = pick_turn(m, sat, n, ((r1 & 2) ? 16 : 8) << (r1 & 1));
+    if (!turn) return;
+    for (int k = 0; k < n; k++) memcpy(m->sat + 4 * k, sat + 4 * ((turn + k) % n), 4);
+    memcpy(m->sat + 4 * n, sat + 4 * n, (size_t)(128 - 4 * n));
+    m->sat_on = true;
+    m->sat_base = (uint16_t)base;
+    v->sat = m->sat;
+    v->sat_base = base;
+    m->turned++;
+}
+
 size_t mirror_frame(mirror_t *m, tms_t *t, const uint8_t *psg, int npsg, uint8_t list[MIRROR_LIST_MAX]) {
     list_t l = {list, 0, m->start_t, 0, true};
     if (npsg > 0) {
@@ -173,9 +271,13 @@ size_t mirror_frame(mirror_t *m, tms_t *t, const uint8_t *psg, int npsg, uint8_t
     tms_take_dirty(t, dirty);
     uint32_t backlog = 0;
     for (int i = 0; i < 8; i++) m->pending[i] |= dirty[i];
+    view_t v = {t->vram, NULL, 0};
+    if (m->sat_on) m->pending[m->sat_base >> 11] |= 3u << (m->sat_base >> 6 & 31);   // the last list's turned table: put back if it's not wanted now
+    m->sat_on = false;
+    if (m->sprite_turns) turns(m, t, &v);
     for (uint32_t blk = 0; blk < 256; blk++) {
         if (!is_pending(m, blk)) continue;
-        const uint8_t *w = t->vram + blk * 64, *c = m->vram + blk * 64;
+        const uint8_t *w = vblock(&v, blk), *c = m->vram + blk * 64;
         uint32_t d = 0;
         for (int i = 0; i < 64; i++) d += w[i] != c[i];
         if (!d) clear_pending(m, blk);
@@ -247,7 +349,7 @@ size_t mirror_frame(mirror_t *m, tms_t *t, const uint8_t *psg, int npsg, uint8_t
         uint32_t base, size;
         table(g, ORDER[i], &base, &size);
         if (!size) continue;
-        ok = send(&l, m, t->vram, base, base + size);
+        ok = send(&l, m, &v, base, base + size);
         // only the blocks the table fills: the rest of a block it shares (a
         // Graphics I colour table is half of one) goes with the rest below
         for (uint32_t blk = (base + 63) >> 6; blk < (base + size) >> 6 && blk < 256; blk++) seen[blk >> 3] |= (uint8_t)(1 << (blk & 7));
@@ -255,7 +357,7 @@ size_t mirror_frame(mirror_t *m, tms_t *t, const uint8_t *psg, int npsg, uint8_t
     for (uint32_t k = 0; k < 256 && ok; k++) {
         const uint32_t blk = (m->cursor + k) & 255;
         if (seen[blk >> 3] >> (blk & 7) & 1 || !is_pending(m, blk)) continue;
-        ok = send(&l, m, t->vram, blk * 64, blk * 64 + 64);
+        ok = send(&l, m, &v, blk * 64, blk * 64 + 64);
         if (!ok) m->cursor = blk;
     }
 
@@ -289,7 +391,7 @@ size_t mirror_frame(mirror_t *m, tms_t *t, const uint8_t *psg, int npsg, uint8_t
     backlog = 0;                        // what is still to go
     for (uint32_t blk = 0; blk < 256; blk++) {
         if (!is_pending(m, blk)) continue;
-        const uint8_t *w = t->vram + blk * 64, *c = m->vram + blk * 64;
+        const uint8_t *w = vblock(&v, blk), *c = m->vram + blk * 64;
         for (int i = 0; i < 64; i++) backlog += w[i] != c[i];
     }
     m->bytes = l.bytes;

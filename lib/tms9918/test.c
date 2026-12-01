@@ -18,6 +18,12 @@
 //   heal      the same with bytes the console reads wrong (data bytes and
 //             register values): with no new traffic every one is put right
 //             within 32 lists of the backlog going, the registers within 8
+//   turns     more than 4 sprites on a line with m.sprite_turns: each list
+//             draws 4 on the line, every sprite within a round, the others
+//             always, sprites at one place kept together and in order, the
+//             machine's table and status as they were; 4 or fewer, or the
+//             switch off, and the console has the machine's table; and the
+//             traffic run again with it on
 //
 // From the kit's folder (lib/test.sh builds it the same way):
 //   cc -std=c11 -O1 -g -fsanitize=address,undefined -Wall -Wextra -I lib
@@ -460,6 +466,15 @@ typedef struct {
     int frames, behind, run, longest_behind, held, caught_up, max_backlog, worst_blank, worst_all;
 } stats_t;
 
+// what the console should hold: the machine's video RAM, with the sprite
+// table in the order the mirror sent it
+static const uint8_t *wanted(void) {
+    static uint8_t w[0x4000];
+    memcpy(w, t.vram, sizeof w);
+    if (m.sat_on) memcpy(w + m.sat_base, m.sat, 128);
+    return w;
+}
+
 static bool one_frame(stats_t *st, bool with_traffic) {
     if (with_traffic) traffic();
     tms_vblank(&t);
@@ -482,7 +497,7 @@ static bool one_frame(stats_t *st, bool with_traffic) {
         CHECK(!memcmp(con_vram, m.vram, sizeof con_vram), "frame %d: the mirror's copy isn't the console's video RAM", frame_no);
         CHECK(!memcmp(con_reg, m.reg, 8), "frame %d: the mirror's registers aren't the console's", frame_no);
         if (!m.backlog) {
-            CHECK(!memcmp(con_vram, t.vram, sizeof con_vram), "frame %d: no backlog, but the console isn't the machine",
+            CHECK(!memcmp(con_vram, wanted(), sizeof con_vram), "frame %d: no backlog, but the console isn't the machine",
                   frame_no);
             st->caught_up++;
         }
@@ -513,11 +528,12 @@ static void start_mirror(uint16_t start_t) {
 static bool same_as_machine(void) {
     uint8_t w[8];
     want_regs(&t, w);
-    return !memcmp(con_vram, t.vram, sizeof con_vram) && !memcmp(con_reg, w, 8);
+    return !memcmp(con_vram, wanted(), sizeof con_vram) && !memcmp(con_reg, w, 8);
 }
 
-static void test_mirror(int frames, uint16_t start_t) {
+static void test_mirror(int frames, uint16_t start_t, bool turns) {
     start_mirror(start_t);
+    m.sprite_turns = turns;
     stats_t st = {0};
     for (int f = 0; f < frames; f++)
         if (!one_frame(&st, true)) return;
@@ -528,9 +544,12 @@ static void test_mirror(int frames, uint16_t start_t) {
     }
     CHECK(same_as_machine(), "the console isn't the machine 100 frames after the traffic stopped");
     CHECK(quiet <= 20, "the console took %d frames to catch up once the traffic stopped", quiet);
-    printf("lib/tms9918: %d frames of traffic (lists from %u): behind in %d, %d in a row at most, %d bytes at most; "
-           "screen held off %d; longest list %d (blank part %d); the same as the machine %d frames after it stopped\n",
-           frames, m.start_t, st.behind, st.longest_behind, st.max_backlog, st.held, st.worst_all, st.worst_blank, quiet);
+    printf("lib/tms9918: %d frames of traffic (lists from %u%s): behind in %d, %d in a row at most, %d bytes at most; "
+           "screen held off %d; longest list %d (blank part %d); the same as the machine %d frames after it stopped",
+           frames, m.start_t, turns ? ", sprites taking turns" : "", st.behind, st.longest_behind, st.max_backlog, st.held,
+           st.worst_all, st.worst_blank, quiet);
+    if (turns) printf("; %u lists with the sprites turned", m.turned);
+    printf("\n");
 }
 
 // the screen turned on before the picture has arrived stays off; a moved table is waited for
@@ -657,6 +676,145 @@ static void test_heal(int frames, uint32_t odds) {
            hits, frames, odds, longest, longest_reg, vram_at, regs_at);
 }
 
+// ---- more than 4 sprites on a line: turns ----------------------------------------------------
+static void put_sprite(int n, int y, int x, int colour) {    // through the ports; its name is its number
+    set_write((uint16_t)(0x1B00 + 4 * n));
+    tms_write_data(&t, (uint8_t)y);
+    tms_write_data(&t, (uint8_t)x);
+    tms_write_data(&t, (uint8_t)n);
+    tms_write_data(&t, (uint8_t)colour);
+}
+static void end_sprites(int n) { set_write((uint16_t)(0x1B00 + 4 * n)); tms_write_data(&t, 0xD0); }
+
+static void settle(int k) {
+    stats_t st = {0};
+    for (int i = 0; i < k; i++) one_frame(&st, false);
+}
+
+// the machine's sprites (by name) the console draws on a line, as its chip
+// does: the first 4 there in its table's order
+static uint32_t drawn_on(int line) {
+    const uint8_t r1 = con_reg[1];
+    const int h = ((r1 & 2) ? 16 : 8) << (r1 & 1);
+    const uint8_t *sat = con_vram + ((con_reg[5] & 0x7F) << 7);
+    uint32_t got = 0;
+    int cnt = 0;
+    for (int i = 0; i < 32 && sat[4 * i] != 0xD0; i++) {
+        const int y = sat[4 * i] > 0xE0 ? sat[4 * i] - 255 : sat[4 * i] + 1;
+        if (line < y || line >= y + h) continue;
+        if (cnt++ == 4) break;
+        got |= 1u << sat[4 * i + 2];
+    }
+    return got;
+}
+static int bits(uint32_t v) { int n = 0; for (; v; v &= v - 1) n++; return n; }
+// where sprite (name) k is in the console's table
+static int con_place(int k) {
+    const uint8_t *sat = con_vram + ((con_reg[5] & 0x7F) << 7);
+    for (int i = 0; i < 32; i++) if (sat[4 * i + 2] == k && sat[4 * i] != 0xD0) return i;
+    return -1;
+}
+// the console's table is the machine's, in some order, with the end where it was
+static bool same_sprites(int n) {
+    const uint8_t *a = t.vram + 0x1B00, *b = con_vram + ((con_reg[5] & 0x7F) << 7);
+    for (int i = 0; i < n; i++) {
+        bool found = false;
+        for (int j = 0; j < n && !found; j++) found = !memcmp(a + 4 * i, b + 4 * j, 4);
+        if (!found) return false;
+    }
+    return !memcmp(a + 4 * n, b + 4 * n, (size_t)(128 - 4 * n));
+}
+
+// n sprites on line 100 (0 to n-1), two on line 21 after them: each list
+// draws 4 on line 100, the two always, and every one within `round` lists
+static void crowd(uint8_t r1, int n, int round) {
+    start_mirror(0);
+    m.sprite_turns = true;
+    scene(r1);
+    for (int i = 0; i < n; i++) put_sprite(i, 99, i * 24, 15);
+    put_sprite(n, 20, 0, 15);
+    put_sprite(n + 1, 20, 40, 15);
+    end_sprites(n + 2);
+    settle(60);
+    const uint32_t all = (1u << n) - 1, two = 3u << n;
+    uint32_t seen = 0;
+    for (int f = 0; f < 3 * round; f++) {
+        settle(1);
+        const uint32_t d = drawn_on(100);
+        CHECK(bits(d) == 4 && !(d & ~all), "%d on a line (R1 %02X), list %d: drew %08X", n, r1, f, d);
+        CHECK((drawn_on(21) & two) == two, "%d on a line (R1 %02X), list %d: the sprites on another line left out", n, r1, f);
+        CHECK(same_sprites(n + 2), "%d on a line (R1 %02X), list %d: the console's table isn't the machine's turned", n, r1, f);
+        seen |= d;
+        if (f == round - 1) CHECK(seen == all, "%d on a line (R1 %02X): seen %08X in %d lists", n, r1, seen, round);
+    }
+    CHECK(m.turned > 0, "%d on a line: never turned", n);
+    CHECK((status_now() & 0x5F) == 0x44, "%d on a line: the machine's status isn't 5S with sprite 4", n);
+}
+
+static void test_turns(void) {
+    crowd(0xC0, 8, 2);                          // 8x8: two turns of 4
+    crowd(0xC0, 6, 3);                          // 6: three turns, each sprite in two of them
+    crowd(0xC0, 5, 2);
+    crowd(0xC3, 8, 2);                          // 16x16 magnified, 32 lines high
+    crowd(0xC0, 12, 3);                         // 12 on a line: three turns of 4
+
+    // sprites in pairs at one place (more colours): a turn keeps each pair whole and in order
+    start_mirror(0);
+    m.sprite_turns = true;
+    scene(0xC0);
+    put_sprite(0, 99, 0, 15);
+    for (int p = 0; p < 3; p++) {
+        put_sprite(1 + 2 * p, 99, 40 + 40 * p, 15);
+        put_sprite(2 + 2 * p, 99, 40 + 40 * p, 6);
+    }
+    end_sprites(7);
+    settle(60);
+    uint32_t seen = 0;
+    int turned = 0;
+    for (int f = 0; f < 6; f++) {
+        settle(1);
+        const uint32_t d = drawn_on(100);
+        seen |= d;
+        if (!m.sat_on) continue;
+        turned++;
+        for (int p = 0; p < 3; p++) {
+            const uint32_t pair = 3u << (1 + 2 * p);
+            CHECK((d & pair) == 0 || (d & pair) == pair, "pairs, list %d: pair %d split (%08X)", f, p, d);
+            CHECK(con_place(1 + 2 * p) < con_place(2 + 2 * p), "pairs, list %d: pair %d in the wrong order", f, p);
+        }
+    }
+    CHECK(seen == 0x7F, "pairs: seen %08X", seen);
+    CHECK(turned >= 2, "pairs: turned in %d lists of 6", turned);
+
+    // 4 on a line at most: the table goes as it is
+    start_mirror(0);
+    m.sprite_turns = true;
+    scene(0xC0);
+    for (int i = 0; i < 8; i++) put_sprite(i, i < 4 ? 99 : 140, i * 24, 15);
+    end_sprites(8);
+    settle(60);
+    for (int f = 0; f < 10; f++) {
+        settle(1);
+        CHECK(!m.sat_on && !memcmp(con_vram + 0x1B00, t.vram + 0x1B00, 128), "4 on a line, list %d: the table turned", f);
+    }
+    CHECK(m.turned == 0, "4 on a line: %u lists turned", m.turned);
+
+    // turned off with the sprites turned: the console gets the machine's order back
+    start_mirror(0);
+    m.sprite_turns = true;
+    scene(0xC0);
+    for (int i = 0; i < 8; i++) put_sprite(i, 99, i * 24, 15);
+    end_sprites(8);
+    settle(61);
+    if (!m.sat_on) settle(1);
+    CHECK(m.sat_on, "off: never turned");
+    m.sprite_turns = false;
+    settle(1);
+    CHECK(!memcmp(con_vram + 0x1B00, t.vram + 0x1B00, 128), "off: the console kept the turned table");
+    printf("lib/tms9918: sprites taking turns: 5 to 12 on a line drawn 4 a list, all within a round; pairs kept; "
+           "4 or fewer and off as the machine\n");
+}
+
 int main(int argc, char **argv) {
     const int frames = argc > 1 ? atoi(argv[1]) : 4000;
     rng = argc > 2 ? (uint32_t)strtoul(argv[2], NULL, 0) : 1;
@@ -664,10 +822,12 @@ int main(int argc, char **argv) {
     test_ports();
     test_status();
     test_status_random(frames * 10);
-    test_mirror(frames, 0);
-    test_mirror(frames / 4, 660);
+    test_mirror(frames, 0, false);
+    test_mirror(frames / 4, 660, false);
     test_hold();
     test_heal(frames, 2000);
+    test_mirror(frames / 2, 0, true);
+    test_turns();
     if (fails) {
         printf("lib/tms9918: %d FAILED\n", fails);
         return 1;
