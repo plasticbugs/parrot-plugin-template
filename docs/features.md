@@ -91,23 +91,38 @@ if (cvusb_pad(0, &p)) {         // pad 0 or 1: false if it isn't there (yet)
     p.buttons                   // GP_SOUTH, GP_EAST, GP_UP, GP_L, GP_ZR ... held (gamepad.h)
     p.lx, p.ly, p.rx, p.ry      // the sticks, -2048..2047, y up
 }
-cvusb_pad_kind(0)               // "SWITCH PRO" or "HID PAD": what it is
+cvusb_pad_kind(0)               // "SWITCH PRO", "HID PAD", "XBOX 360", "XBOX ONE" ...: what it is
 cvusb_pad_dirs(&p)              // GP_UP GP_DOWN GP_LEFT GP_RIGHT: the d-pad, or the left stick past about 40%
 ```
 
 Buttons are named by where they are, so `GP_SOUTH` is the bottom face
 button (B on a Nintendo pad, A on an Xbox one). The Switch Pro
-Controller, pads in Switch mode and plain HID pads are supported. A
-Switch pad takes a moment to start after it's plugged in, so
-`cvusb_pad_kind()` can name it before `cvusb_pad()` returns it. The
-triggers are buttons (`GP_ZL`, `GP_ZR`). On a PS4 pad, Share is
-`GP_MINUS` and Options `GP_PLUS`.
+Controller, pads in Switch mode, plain HID pads and Xbox pads are
+supported. A Switch pad takes a moment to start after it's plugged in, so
+`cvusb_pad_kind()` can name it before `cvusb_pad()` returns it. Other pads
+read as at rest from the moment they're found, even if they send nothing
+until a button is pressed. The triggers are buttons (`GP_ZL`, `GP_ZR`).
+On a PS4 pad, Share is `GP_MINUS` and Options `GP_PLUS`.
+
+These Xbox pads are read:
+
+| Pad | `cvusb_pad_kind()` |
+|---|---|
+| Xbox 360 wired, and pads that act as one (Logitech F310, F510 and F710 with the switch at X) | `XBOX 360` |
+| Xbox 360 wireless pads on Microsoft's receiver, up to the two pads the cart reads | `XBOX 360 WIRELESS` |
+| Xbox One and Series pads, wired | `XBOX ONE` |
+| the original Xbox's pads, on an adapter to USB | `XBOX` |
+
+On a 360 pad, the ring lights the pad's number. View is `GP_MINUS`,
+Menu `GP_PLUS` and the Xbox button `GP_HOME`. Rumble isn't supported.
+With the switch at D, Logitech's pads are plain HID pads.
 
 On a console, the cart has been tried with the Switch Pro Controller, a
 PS4 controller, 8BitDo pads in their Switch mode, and an Anker hub with a
 Genesys GL3523 chip. That hub never reports a change, which is why the
 SDK reads the ports. With it, a pad was found when plugged in, when
-pulled out, and when it was already on the hub at RESET.
+pulled out, and when it was already on the hub at RESET. The Xbox pads
+haven't been tried on a console yet.
 
 `cvinput.h` puts USB pad 1 together with the console's controller, for
 plugins that want one set of controls. The arcade plugins' keys are in

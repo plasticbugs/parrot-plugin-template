@@ -2,7 +2,7 @@
 
 Shows what a USB game pad is doing, with its buttons, both sticks, and the four directions a game would read.
 
-Plug the pad into a powered USB hub, and the hub into the cart. The Nintendo Switch Pro Controller, pads that work like one, and plain HID pads are supported.
+Plug the pad into a powered USB hub, and the hub into the cart. The Nintendo Switch Pro Controller, pads that work like one, plain HID pads and Xbox pads (360, One and Series) are supported.
 
 ## Controls
 

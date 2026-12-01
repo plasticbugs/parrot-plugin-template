@@ -130,10 +130,10 @@ void model_console2(uint8_t held, int key) {
     key2_held = key;
 }
 
-void model_usb_pad(int n, bool in, const gamepad_t *p, bool hid) {
+void model_usb_pad(int n, bool in, const gamepad_t *p, const char *kind) {
     if (n < 0 || n >= CVUSB_PAD_MAX) return;
     pad_in[n] = in;
-    pad_kind[n] = hid ? "HID PAD" : "SWITCH PRO";
+    pad_kind[n] = kind;
     if (in) pad_state[n] = *p;
     else memset(&pad_state[n], 0, sizeof pad_state[n]);
 }

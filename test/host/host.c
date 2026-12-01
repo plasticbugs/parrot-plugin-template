@@ -44,7 +44,8 @@
 //   pad=south+left     a USB pad plugged in, holding these (up down left right south east west
 //                      north l r zl zr minus plus home capture ls rs); pad=off unplugs it
 //   lstick=X,Y rstick=X,Y   its sticks, -2048..2047
-//   padkind=hid        what it is: switch (a Switch Pro Controller, the default) or hid
+//   padkind=hid        what it is: switch (a Switch Pro Controller, the default), hid,
+//                      xbox360, xbox360w, xboxone or xbox
 //   pad2=... lstick2=... rstick2=... pad2kind=...   the same for USB pad 2
 //   keydown=04 keyup=04     a USB keyboard's key, by HID usage (hex); E0-E7 are the modifiers
 //   mods=02            the keyboard's modifiers held (hex, HID's bits: 02 left shift); mods=0 lets go
@@ -335,8 +336,13 @@ static void event(const char *what, const char *v) {
         else memset(&pad_state[k], 0, sizeof pad_state[k]);
     } else if ((k = pad_of(what, "lstick", "")) >= 0 && sscanf(v, "%d,%d", &a, &b) == 2) { pad_state[k].lx = (int16_t)a; pad_state[k].ly = (int16_t)b; }
     else if ((k = pad_of(what, "rstick", "")) >= 0 && sscanf(v, "%d,%d", &a, &b) == 2) { pad_state[k].rx = (int16_t)a; pad_state[k].ry = (int16_t)b; }
-    else if ((k = pad_of(what, "pad", "kind")) >= 0 && (!strcmp(v, "switch") || !strcmp(v, "hid")))
-        pad_kind[k] = v[0] == 's' ? "SWITCH PRO" : "HID PAD";
+    else if ((k = pad_of(what, "pad", "kind")) >= 0) {   // as the cart names them (cvusb_pad_kind)
+        static const char *const kinds[][2] = {{"switch", "SWITCH PRO"}, {"hid", "HID PAD"}, {"xbox360", "XBOX 360"},
+                                               {"xbox360w", "XBOX 360 WIRELESS"}, {"xboxone", "XBOX ONE"},
+                                               {"xbox", "XBOX"}};
+        for (size_t j = 0; j < sizeof kinds / sizeof kinds[0]; j++)
+            if (!strcmp(v, kinds[j][0])) pad_kind[k] = kinds[j][1];
+    }
     else if (!strcmp(what, "keydown") || !strcmp(what, "keyup")) usb_key((uint8_t)strtol(v, NULL, 16), what[3] == 'd');
     else if (!strcmp(what, "mods")) {
         kb_count = 1;
