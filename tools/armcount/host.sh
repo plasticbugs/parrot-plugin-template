@@ -13,7 +13,8 @@
 #   BENCH_LISTS=120 /tmp/bench
 #
 # armcount.py's --load bench_data=FILE is BENCH_DATA=FILE here, through
-# benchclock.h's bench_load() (bench.c calls it).
+# benchclock.h's bench_load() (bench.c calls it). cvpsram.h is
+# tools/armcount/host/cvpsram.h here, 8 MB of this computer's memory.
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
 kit=$(cd "$here/../.." && pwd)
@@ -40,7 +41,7 @@ for f in $files $hot; do
     n=$((n + 1))
     case " $hot " in *" $f "*) opt=-O3 ;; *) opt=-O2 ;; esac
     # shellcheck disable=SC2086
-    $cc -O2 -I"$sdk" -I"$kit/lib" -I"$here" "$@" $opt -c "$f" -o "$o/f$n.o"
+    $cc -O2 -I"$here/host" -I"$sdk" -I"$kit/lib" -I"$here" "$@" $opt -c "$f" -o "$o/f$n.o"
     objs="$objs $o/f$n.o"
 done
 # shellcheck disable=SC2086

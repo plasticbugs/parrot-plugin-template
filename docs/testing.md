@@ -348,8 +348,10 @@ play. Galaga's first bench counted from list 1200 and found no late
 list. The console counted 84, from the power-on test, where armcount
 then found the lists averaging 17.9 ms. And
 `--load 0x11000000=FILE` puts a file in the PSRAM, for a plugin that
-reads its ROM from there (`CVPSRAM_CACHED` is `0x11000000`; a bench
-can't include `cvpsram.h`, so write the address). The report gives the
+reads its ROM from there. A bench includes the SDK's `cvpsram.h` as
+the plugin does, and `CVPSRAM_CACHED` is `0x11000000` there as on the
+cart (`build.sh` gives it the two pico-sdk addresses it needs; with
+`host.sh` the PSRAM is 8 MB of the computer's memory). The report gives the
 average, the worst and the lists that would be late, and `--profile`
 the time by function. `--mhz 150,200` gives a line for each clock, for a
 plugin deciding whether it needs `CLOCK 200`.

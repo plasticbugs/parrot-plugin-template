@@ -10,7 +10,9 @@
 # plugin's CMakeLists.txt sets them per file (porting.md, "Memory and the
 # build"): give each file the flags it has on the cart, or the count is
 # another build's. The SDK's folder, the kit's lib/ and tools/armcount
-# (benchclock.h) are on the include path. It links the same C library as a plugin, the pico-sdk's: newlib in
+# (benchclock.h) are on the include path, and last tools/armcount/include,
+# the two pico-sdk addresses the SDK's cvpsram.h needs, so a bench includes
+# cvpsram.h as the plugin does (CVPSRAM_CACHED is 0x11000000 there too). It links the same C library as a plugin, the pico-sdk's: newlib in
 # full (nosys.specs), not newlib-nano, whose memset and memcmp go a byte at
 # a time and would make a plugin look slower than it is.
 #
@@ -42,10 +44,10 @@ if [ -n "$hot" ]; then
     for f in $hot; do
         n=$((n + 1))
         # shellcheck disable=SC2086
-        $cc -O2 -fdata-sections -I"$sdk" -I"$kit/lib" -I"$here" "$@" -O3 -fno-data-sections -c "$f" -o "$o/hot$n.o"
+        $cc -O2 -fdata-sections -I"$sdk" -I"$kit/lib" -I"$here" "$@" -I"$here/include" -O3 -fno-data-sections -c "$f" -o "$o/hot$n.o"
         objs="$objs $o/hot$n.o"
     done
 fi
 # shellcheck disable=SC2086
-$cc -O2 -fdata-sections -I"$sdk" -I"$kit/lib" -I"$here" "$@" \
+$cc -O2 -fdata-sections -I"$sdk" -I"$kit/lib" -I"$here" "$@" -I"$here/include" \
     $files $objs -nostartfiles -T "$here/bench.ld" --specs=nosys.specs -Wl,--gc-sections -lm -o "$out"
