@@ -87,13 +87,19 @@ void input_set_role(int r) {
     }
 }
 
-static bool is_switch(SDL_Gamepad *p) {
+// what the cart calls this pad (cvusb_pad_kind): an Xbox pad is read by its
+// own driver there, a Switch Pro by swpro.c, any other as a HID pad
+static const char *kind_of(SDL_Gamepad *p) {
     switch (SDL_GetGamepadType(p)) {
+    case SDL_GAMEPAD_TYPE_XBOX360:
+        return "XBOX 360";
+    case SDL_GAMEPAD_TYPE_XBOXONE:
+        return "XBOX ONE";
     case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO:
     case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_PAIR:
-        return true;
+        return "SWITCH PRO";
     default:
-        return false;
+        return "HID PAD";
     }
 }
 
@@ -107,7 +113,7 @@ static void pad_added(SDL_JoystickID id) {
             if (slot[i]) {
                 const char *name = SDL_GetGamepadName(slot[i]);
                 printf("game pad: %s, USB pad %d (%s)%s\n", name ? name : "(no name)", i + 1,
-                       is_switch(slot[i]) ? "SWITCH PRO" : "HID PAD", i == 0 ? ", and the console's controller" : "");
+                       kind_of(slot[i]), i == 0 ? ", and the console's controller" : "");
             }
             return;
         }
@@ -340,7 +346,7 @@ void input_poll(sim_keys_t *k) {
     // USB pads: the desktop's, pad 1 with the keyboard in its "USB pad" role
     if (role == ROLE_USB_PAD) keyboard_pad(ks, &usb[0]);
     for (int i = 0; i < SLOTS; i++)
-        model_usb_pad(i, slot[i] || (i == 0 && role == ROLE_USB_PAD), &usb[i], slot[i] && !is_switch(slot[i]));
+        model_usb_pad(i, slot[i] || (i == 0 && role == ROLE_USB_PAD), &usb[i], slot[i] ? kind_of(slot[i]) : "SWITCH PRO");
 
     // the USB mouse: what moved, and the buttons, when anything did
     if (role == ROLE_USB_KEYBOARD) {
@@ -355,7 +361,8 @@ void input_poll(sim_keys_t *k) {
 //   simrole=controller|pad|keyboard   the keyboard's role, as F2 sets it
 //   simkey=04 simkeyup=04             a key down, up: SDL's scancode, which is the HID usage (hex)
 //   simmouse=DX,DY,BUTTONS[,WHEEL]    the mouse moved, its buttons (1 left, 2 right, 4 middle), its wheel
-//   simpad=switch|hid                 a game pad plugged in: a Switch Pro Controller, or another
+//   simpad=switch|hid|xbox360|xboxone a game pad plugged in: a Switch Pro Controller, another
+//                                     (HID) pad, or an Xbox 360 or One pad
 //   simunplug=N                       the Nth plugged in, unplugged
 //   simbuttons=N:south+l              pad N's buttons held (host.c's pad= names)
 //   simsticks=N:LX,LY,RX,RY           pad N's sticks, as SDL has them (-32768..32767, y down)
@@ -419,7 +426,15 @@ bool input_script(const char *what, const char *v) {
             SDL_PushEvent(&e);
         }
     } else if (!strcmp(what, "pad")) {
-        if ((strcmp(v, "switch") && strcmp(v, "hid")) || n_made >= 8) return false;
+        // each kind's VID:PID, which SDL tells the kind by: Nintendo's Switch
+        // Pro Controller, pid.codes' test ID (no kind of its own: a HID pad),
+        // Microsoft's Xbox 360 and Xbox One S pads
+        static const struct { const char *kind; Uint16 vid, pid; const char *name; } kinds[] = {
+            {"switch", 0x057E, 0x2009, "Made-up Switch Pro Controller"}, {"hid", 0x1209, 0x0001, "Made-up pad"},
+            {"xbox360", 0x045E, 0x028E, "Made-up Xbox 360 pad"}, {"xboxone", 0x045E, 0x02EA, "Made-up Xbox One pad"}};
+        int k = 0;
+        while (k < (int)SDL_arraysize(kinds) && strcmp(v, kinds[k].kind)) k++;
+        if (k == (int)SDL_arraysize(kinds) || n_made >= 8) return false;
         if (!SDL_WasInit(SDL_INIT_GAMEPAD) && !SDL_InitSubSystem(SDL_INIT_GAMEPAD)) {
             fprintf(stderr, "simpad: %s\n", SDL_GetError());
             exit(2);
@@ -431,10 +446,9 @@ bool input_script(const char *what, const char *v) {
         d.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
         d.button_mask = (1u << SDL_GAMEPAD_BUTTON_COUNT) - 1;
         d.axis_mask = (1u << SDL_GAMEPAD_AXIS_COUNT) - 1;
-        const bool sw = v[0] == 's';
-        d.vendor_id = sw ? 0x057E : 0x045E;     // Nintendo's Switch Pro Controller; Microsoft's Xbox 360 pad
-        d.product_id = sw ? 0x2009 : 0x028E;
-        d.name = sw ? "Made-up Switch Pro Controller" : "Made-up pad";
+        d.vendor_id = kinds[k].vid;
+        d.product_id = kinds[k].pid;
+        d.name = kinds[k].name;
         made[n_made] = SDL_AttachVirtualJoystick(&d);
         made_js[n_made] = made[n_made] ? SDL_OpenJoystick(made[n_made]) : NULL;
         if (!made_js[n_made]) { fprintf(stderr, "simpad: %s\n", SDL_GetError()); exit(2); }

@@ -197,7 +197,8 @@ them with a plugin that has `MIDI_OUT`, start the simulator with
 
 **Game pads** (`PADS`). The first two game pads are the plugin's USB pads
 1 and 2, with all their buttons and both sticks. `cvusb_pad_kind()`
-reports a Switch Pro Controller as `SWITCH PRO` and any other pad as
+reports a Switch Pro Controller as `SWITCH PRO`, an Xbox 360 pad as
+`XBOX 360`, an Xbox One or Series pad as `XBOX ONE`, and any other pad as
 `HID PAD`. As on the cart, a pad keeps its number until you unplug it. If
 you unplug pad 1, pad 2 is still pad 2, and the next pad you plug in
 becomes pad 1. A third pad isn't used. Pad 1 is also the console's
@@ -342,7 +343,7 @@ same way input from the window does. They only work in the simulator:
 | `simrole=controller`, `pad` or `keyboard` | sets the keyboard's role, like F2 |
 | `simkey=04`, `simkeyup=04` | presses or releases a key, given as its USB usage in hex (`04` is A, `28` is Enter, `E1` is left Shift) |
 | `simmouse=DX,DY,BUTTONS[,WHEEL]` | moves the mouse, holds its buttons (1 left, 2 right, 4 middle) and turns the wheel |
-| `simpad=switch` or `hid` | plugs in a game pad, either a Switch Pro Controller or another pad |
+| `simpad=switch`, `hid`, `xbox360` or `xboxone` | plugs in a game pad: a Switch Pro Controller, another pad, or an Xbox 360 or One pad |
 | `simbuttons=N:south+l` | holds these buttons on the Nth pad plugged in (with the names `pad=` uses). `simbuttons=N:` releases them all |
 | `simsticks=N:LX,LY,RX,RY` | sets the Nth pad's sticks as the computer reads them, from -32768 to 32767, with y down |
 | `simunplug=N` | unplugs the Nth pad plugged in |

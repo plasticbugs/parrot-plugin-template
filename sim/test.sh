@@ -281,6 +281,9 @@ if wanted usb; then
         'note "pad2 HID PAD 00000820"' 'note "pad2 at 0,0 -2048,-2047"' 'note "pad1 OFF' 'note "pad1 SWITCH PRO 00000080"' 'note "pad2 HID PAD 00000000"'
     expect '^  1935 note "joy 20 key -1"' '^  1952 note "pad1 SWITCH PRO 00000000"' '^  2002 note "pad1 OFF' '^  2052 note "pad1 SWITCH PRO 00000000"'
     grep -q 'note "pad2 OFF' "$o/log.txt" && fail "pad 2 lost its slot when pad 1 was unplugged"
+    # Xbox pads, named as the cart names them (cvusb_pad_kind)
+    run usb-xbox "$kit/test/usb" --usb host --ms 2200 --script "1600:simpad=xbox360 1650:simbuttons=1:south 1700:simpad=xboxone 1750:simbuttons=2:east"
+    expect 'note "pad1 XBOX 360 00000010"' 'note "pad2 XBOX ONE 00000020"'
 fi
 # the SDK's font and text editor (cvfont.c, cvedit.c), linked when a
 # plugin calls them, as test/run.sh's font

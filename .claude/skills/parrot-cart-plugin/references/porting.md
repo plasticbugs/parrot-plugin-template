@@ -417,9 +417,9 @@ the README says how:
 The pads need nothing more from the plugin. The SDK finds a pad that's
 already on a powered hub when the plugin starts, and one plugged in or
 pulled out while it runs (it reads the ports of hubs that never report a
-change). On a console that's been tried with the Switch Pro Controller, a
-PS4 controller, 8BitDo pads in their Switch mode, and an Anker hub with a
-Genesys GL3523 chip. A game whose stick has four ways, not eight, should
+change). It reads Switch, plain HID and Xbox pads. On a console that's
+been tried with the Switch Pro Controller, a PS4 controller, 8BitDo pads
+in their Switch mode, and an Anker hub with a Genesys GL3523 chip. A game whose stick has four ways, not eight, should
 turn a diagonal into one of them the way MAME does: the way that came on
 last wins.
 

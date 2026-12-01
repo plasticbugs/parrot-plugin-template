@@ -58,3 +58,13 @@ also, from elsewhere:
       CLOCK 200 (cvcart_plugin): the clock set before main() and the bus
       loops timed for it, from the cart's clock200 branch (78e802f), not
       yet on main
+  firmware/revc/sdk/xinput.c, xinput.h, cvpad_xi.h, and in cvpad.c/.h,
+  hidpad.c/.h, cvusb.c/.h, cvusb_pvt.h, cvusb_midih.c, cvplugin.cmake
+  and README.md
+      Xbox pads (360 wired and wireless, One and Series, the original
+      Xbox's) through a TinyUSB class driver, ported from OGX-Mini (MIT);
+      HID pads read at rest from the start (Logitech's F310 in D mode
+      sends nothing till something moves), the F310's descriptor kept in
+      case its own doesn't come, failed and stalled receives retried, and
+      a DualShock 4's right stick read from Z and Rz. From the cart's
+      xinput branch, not yet on main
