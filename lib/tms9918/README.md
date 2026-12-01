@@ -209,29 +209,48 @@ frame, so a list that was long already stays as it was.
 The console's chip draws 4 sprites on a line and leaves out the rest,
 as the machine's did. A game that puts more on a line loses them for as
 long as it keeps them there, unless it changes their order itself, as
-many do. Set `m.sprite_turns = true` after `mirror_reset()`, and when a
-line has more than 4, each list sends the sprite table in another order,
-so the ones left out take turns with the others. Every sprite is seen,
-and the crowded lines flicker:
+many do. Set `m.sprite_turns = true` after `mirror_reset()`, and when the
+game keeps a sprite off a line, each list sends the sprite table in
+another order, so the ones left out take turns with the others. Every
+sprite is seen, and the crowded lines flicker.
+
+Sprites take turns only when all of these hold, worked out each list:
+
+- The table in the game's own order leaves out a sprite with a colour.
+  Sprites of colour 0 take their place on a line, as on the chip, but
+  one of them left out doesn't count: many games park unused sprites,
+  invisible, on one line (Super Pac-Man parks up to 32).
+- The same sprite (its pattern and colour, within 8 pixels of where it
+  was) was left out the list before too.
+- The game hasn't changed its table's order for `MIRROR_TURN_CALM` (60)
+  lists. A list where 2 or more sprites with a colour are at another
+  place in the table than the list before counts as a change. A game
+  that flickers its own sprites does that, and turns on top of its own
+  flicker make it worse: shmup went from 192 frames losing a sprite to
+  401, Burgertime's two-frame flicker to 8.
+
+The turns:
 
 - Turn 0 is the table as it is. Each turn after it starts at the first
-  sprite the turn before left out, and the rest follow in the table's
-  order, round to the start. With 8 on a line that is two turns of 4,
-  with 6 three turns, each sprite in two of them, with 12 three turns.
+  sprite with a colour the turn before left out, and the rest follow in
+  the table's order, round to the start. With 8 on a line that is two
+  turns of 4, with 6 three turns, each sprite in two of them, with 12
+  three turns. A turn that leaves none with a colour out ends the round.
 - A sprite at the same place as the one before it in the table (two
   sprites over each other for a third colour) stays with that one, so a
   turn doesn't start between them and they keep their order.
-- With 4 or fewer on every line the table goes as it is, and the lists
-  are the same byte for byte as with the switch off.
+- When none are kept out the table goes as it is, and the lists are the
+  same byte for byte as with the switch off.
 - Only the console's copy changes. The machine's table, and the status
   the program reads (5S and the fifth sprite's number), are as on the
   machine.
 
 The turn is worked out from the table each list, so sprites that move
 are followed, and turning the switch off puts the machine's order back
-in the next list. Leave it for the player to turn off: a game that
-hides sprites with the limit on purpose (blank sprites on a line to
-cover a border) shows them flickering.
+in the next list. Turned on again, it waits 60 lists before the first
+turn. Leave it for the player to turn off: a game that hides sprites
+with the limit on purpose (blank sprites on a line to cover a border)
+shows them flickering.
 
 ## Where it came from
 
@@ -326,6 +345,14 @@ Here, `test.c` (`lib/test.sh` runs it):
   frames of the random traffic with the switch on, checked as above
   against the table as it was sent. With the switch off, the old
   `test.c` gives the same output as before, line for line.
+- When sprites don't take turns: a game turning its own table by 2 each
+  frame (Burgertime's way) and by 1 (shmup's way), never turned, each
+  sprite unseen as long as the game has it; the first turn 61 lists after
+  the game's flicker stops; 4 sprites with colours and 10 of colour 0
+  after them on one line (Super Pac-Man's way), never turned; two the
+  game moves onto a full line by turns, never turned. And 3 with colours
+  behind 3 of colour 0 do take turns, each seen within 3 lists, a turn
+  never starting at one of colour 0.
 
 `/tmp/tms-test 100000 7` (the build line is at the top of `test.c`)
 runs longer, with another seed. Before the first commit it ran 40,000
@@ -351,9 +378,13 @@ tools/armcount/build.sh /tmp/tmsbench.elf lib/tms9918/bench.c --hot lib/tms9918/
 | 99% of lists | under 1.97 ms |
 | the worst (the lists while the console catches up after a scene change) | 2.57 ms |
 
-With `-DBENCH_TURNS` (sprites taking turns, after the `--`; the bench's
-random tables crowd lines in most lists) it is 0.55 ms on average and
-2.63 ms at worst.
+With `-DBENCH_TURNS` (after the `--`) the switch is on. The bench's
+random tables crowd lines in most lists but change every frame, so they
+hardly ever take turns: 0.52 ms on average and 2.63 ms at worst, the
+cost of watching for a sprite kept out. With `-DBENCH_TURNS=2` the
+sprite table is 32 sprites drifting through 56 lines in the same order,
+which take turns in 1,493 lists of 1,800: 0.63 ms on average, 2.65 ms at
+worst (0.58 ms on average before sprites waited to be kept out).
 
 The bench has no beam: `tms_vblank()` works out each frame's lines. The
 status a line at a time cost 0.01 ms a list on average over the status
@@ -363,6 +394,6 @@ beam, each write that changes a byte of the sprite table or patterns
 also asks the board where the beam is.
 
 That includes the bench's writes through `tms_write_data()`. The code is
-7.2 KB at `-O3` (`tms.c` 2.8 KB, `mirror.c` 4.4 KB; `lib/ay2sn`'s is
+8.1 KB at `-O3` (`tms.c` 2.8 KB, `mirror.c` 5.3 KB; `lib/ay2sn`'s is
 4.4 KB). A `tms_t` is 17.6 KB, with 1.1 KB of it the sprites on each
-line, a `mirror_t` 16.6 KB, and the list 4 KB.
+line, a `mirror_t` 16.9 KB, and the list 4 KB.

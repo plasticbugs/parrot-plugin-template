@@ -34,17 +34,26 @@
 // More than 4 sprites on a line. The console's chip draws 4 sprites on a
 // line and leaves out the rest, as the machine's did, so a sprite past the
 // fourth stays unseen for as long as the game keeps it there. With
-// m->sprite_turns set, whenever a line has more than 4, the lists send the
-// sprite table in another order each frame, and the sprites left out take
-// turns with the others: every sprite is seen, flickering. The order is the
-// table's own, turned round to start at the first sprite left out the time
-// before, and a sprite at the same place as the one before it (two sprites
-// over each other for more colours) stays with that one. With 4 or fewer
-// on every line the table goes as it is. Only the console's copy changes:
-// the machine's table, and the status the program reads (5S and the fifth
-// sprite's number), are as on the machine. A game that hides sprites with
-// the limit on purpose (blank sprites on a line to cover a border) shows
-// them flickering, so let the player turn it off.
+// m->sprite_turns set, when the game keeps a sprite off a line, the lists
+// send the sprite table in another order each frame, and the sprites left
+// out take turns with the others: every sprite is seen, flickering.
+//
+// Kept off: the table in the game's own order leaves out a sprite with a
+// colour (those of colour 0 take their place on a line but aren't missed:
+// games park unused ones), the same one was left out the list before, and
+// the game hasn't changed its table's order (2 or more sprites with a
+// colour at other places) for MIRROR_TURN_CALM lists. A game that flickers
+// its own sprites is left to do it.
+//
+// The order is the table's own, turned round to start at the first sprite
+// with a colour left out the time before, and a sprite at the same place
+// as the one before it (two sprites over each other for more colours)
+// stays with that one. When none are kept out the table goes as it is.
+// Only the console's copy changes: the machine's table, and the status the
+// program reads (5S and the fifth sprite's number), are as on the machine.
+// A game that hides sprites with the limit on purpose (blank sprites on a
+// line to cover a border) shows them flickering, so let the player turn it
+// off. README.md has the details.
 #pragma once
 #include <stdbool.h>
 #include <stddef.h>
@@ -56,6 +65,7 @@
 #define MIRROR_HOLD_FRAMES   20     // the longest the console's screen stays off to catch up
 #define MIRROR_REFRESH_BYTES 512    // video RAM sent again a frame at most: all 16K in 32 frames
 #define MIRROR_START_T       480    // where the frame kernel starts a list (660 with CONTROLLER2)
+#define MIRROR_TURN_CALM     60     // sprite turns wait this many lists after the program last changed its table's order
 
 typedef struct {
     uint8_t vram[0x4000];       // the console's video RAM once the lists so far have run
@@ -74,6 +84,12 @@ typedef struct {
     bool sat_on;                // the last list sent sat at sat_base in place of the machine's table
     uint16_t sat_base;
     uint8_t turn_step;          // which turn the next list shows (0: the table's own order)
+    // whether they take turns: the sprites with a colour the program's own
+    // order left out the list before, its table then, and the lists since
+    // it last changed its table's order
+    uint8_t left_prev[32][4], nleft_prev;
+    uint8_t sat_prev[32][4], nsat_prev;
+    uint16_t calm;
     // for the note and the tests
     uint32_t bytes;             // video RAM bytes in the last list (not counting those sent again)
     uint32_t resent;            // video RAM bytes it sent again

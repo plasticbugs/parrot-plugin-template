@@ -179,20 +179,23 @@ static bool region_pending(const mirror_t *m, uint32_t base, uint32_t size) {
 }
 
 // ---- more than 4 sprites on a line: turns (mirror.h) ------------------------------------
-// the first sprite the console leaves out of the n in sat (h lines high)
-// with the table turned round to start at sprite turn; n: none
+static inline int top_of(uint8_t y) { return y > 0xE0 ? y - 255 : y + 1; }   // drawn from the line after its Y
+
+// the first sprite with a colour the console leaves out of the n in sat
+// (h lines high) with the table turned round to start at sprite turn; n:
+// none. Every sprite takes its place on a line, colour 0 too, as on the chip.
 static int first_left_out(const uint8_t *sat, int n, int h, int turn) {
     uint8_t cnt[192];
     memset(cnt, 0, sizeof cnt);
     for (int k = 0; k < n; k++) {
         const int i = (turn + k) % n;
-        const int y = sat[4 * i] > 0xE0 ? sat[4 * i] - 255 : sat[4 * i] + 1;   // drawn from the line after its Y
+        const int y = top_of(sat[4 * i]);
         bool out = false;
         for (int line = y < 0 ? 0 : y; line < y + h && line < 192; line++) {
             if (cnt[line] < 4) cnt[line]++;
             else out = true;
         }
-        if (out) return i;
+        if (out && (sat[4 * i + 3] & 15)) return i;
     }
     return n;
 }
@@ -203,15 +206,70 @@ static bool same_place(const uint8_t *sat, int a, int b) {
     return p[0] == q[0] && p[1] == q[1] && (p[3] & 0x80) == (q[3] & 0x80);
 }
 
+// the same sprite a list later: its pattern and colour, within 8 pixels of where it was
+static bool same_sprite(const uint8_t *a, const uint8_t *b) {
+    const uint8_t dy8 = (uint8_t)(a[0] - b[0]);
+    const int dy = dy8 < 128 ? dy8 : 256 - dy8;
+    const int dx = a[1] > b[1] ? a[1] - b[1] : b[1] - a[1];
+    return a[2] == b[2] && (a[3] & 15) == (b[3] & 15) && dy <= 8 && dx <= 8;
+}
+
+// Is a sprite with a colour kept off a line (mirror.h)? The table in the
+// program's own order leaves one out, it left the same one out the list
+// before, and the program hasn't changed its table's order for
+// MIRROR_TURN_CALM lists. Once a list, with the table as it is (n 0 for no
+// sprites drawn). *first: the first with a colour left out (n: none).
+static bool kept_out(mirror_t *m, const uint8_t *sat, int n, int h, int *first) {
+    uint8_t left[32][4];
+    int nleft = 0;
+    uint8_t cnt[192];
+    memset(cnt, 0, sizeof cnt);
+    for (int i = 0; i < n; i++) {
+        const int y = top_of(sat[4 * i]);
+        bool out = false;
+        for (int line = y < 0 ? 0 : y; line < y + h && line < 192; line++) {
+            if (cnt[line] < 4) cnt[line]++;
+            else out = true;
+        }
+        if (out && (sat[4 * i + 3] & 15)) memcpy(left[nleft++], sat + 4 * i, 4);
+        if (out && (sat[4 * i + 3] & 15) && nleft == 1) *first = i;
+    }
+    if (!nleft) *first = n;
+    // sprites with a colour at another place in the table than the list
+    // before: the program changes its order, flickering its sprites itself
+    uint32_t pats[8] = {0};                     // (the patterns the table had: most sprites need no search)
+    for (int k = 0; k < m->nsat_prev; k++) pats[m->sat_prev[k][2] >> 5] |= 1u << (m->sat_prev[k][2] & 31);
+    int moved = 0;
+    for (int i = 0; i < n && i < m->nsat_prev && moved < 2; i++) {
+        const uint8_t *s = sat + 4 * i;
+        if (!(s[3] & 15) || !(pats[s[2] >> 5] >> (s[2] & 31) & 1) || same_sprite(s, m->sat_prev[i])) continue;
+        for (int k = 0; k < m->nsat_prev; k++)
+            if (k != i && same_sprite(s, m->sat_prev[k])) {
+                moved++;
+                break;
+            }
+    }
+    if (moved >= 2) m->calm = 0;
+    else if (m->calm < 0xFFFF) m->calm++;
+    bool again = false;
+    for (int i = 0; i < nleft && !again; i++)
+        for (int k = 0; k < m->nleft_prev && !again; k++) again = same_sprite(left[i], m->left_prev[k]);
+    memcpy(m->left_prev, left, (size_t)nleft * 4);
+    m->nleft_prev = (uint8_t)nleft;
+    memcpy(m->sat_prev, sat, (size_t)n * 4);
+    m->nsat_prev = (uint8_t)n;
+    return again && m->calm > MIRROR_TURN_CALM;
+}
+
 // The sprite this list's table starts at (0: the table as it is). Turn 0
 // is the table's own order; each turn after it starts at the first sprite
-// the one before left out (moved back over sprites at its place), until
-// that comes round to a start the round has had, and the round begins
-// again. Worked out from the table as it is now, so sprites that move
-// between frames are followed.
-static int pick_turn(mirror_t *m, const uint8_t *sat, int n, int h) {
-    int first = first_left_out(sat, n, h, 0);
-    if (first == n) {                   // 4 or fewer on every line
+// with a colour the one before left out (moved back over sprites at its
+// place), until that comes round to a start the round has had, or a turn
+// leaves none out, and the round begins again. Worked out from the table
+// as it is now, so sprites that move between lists are followed. first:
+// the first with a colour that turn 0 leaves out.
+static int pick_turn(mirror_t *m, const uint8_t *sat, int n, int h, int first) {
+    if (first == n) {                   // none with a colour left out
         m->turn_step = 0;
         return 0;
     }
@@ -221,7 +279,7 @@ static int pick_turn(mirror_t *m, const uint8_t *sat, int n, int h) {
         int next = first;
         for (int k = 0; k < n - 1 && next != turn && same_place(sat, (next + n - 1) % n, next); k++) next = (next + n - 1) % n;
         if (next == turn) next = first;
-        if (been >> next & 1) {         // the round is done
+        if (first == n || (been >> next & 1)) {   // the round is done
             m->turn_step = 1;
             return 0;
         }
@@ -236,16 +294,25 @@ static int pick_turn(mirror_t *m, const uint8_t *sat, int n, int h) {
 // the sprite table the console gets this list, into v
 static void turns(mirror_t *m, const tms_t *t, view_t *v) {
     const uint8_t r1 = t->reg[1];
-    if (!(r1 & 0x40) || (r1 & 0x10)) {  // blanked, or text mode: no sprites
+    const uint32_t base = (uint32_t)(t->reg[5] & 0x7F) << 7;
+    const uint8_t *sat = t->vram + base;
+    const int h = ((r1 & 2) ? 16 : 8) << (r1 & 1);
+    const bool shown = (r1 & 0x40) && !(r1 & 0x10);     // (blanked, or text mode: no sprites)
+    int n = 0;
+    if (shown)
+        while (n < 32 && sat[4 * n] != 0xD0) n++;
+    int first;
+    const bool kept = kept_out(m, sat, n, h, &first);
+    if (!shown) {
         m->turn_step = 0;
         return;
     }
-    const uint32_t base = (uint32_t)(t->reg[5] & 0x7F) << 7;
-    const uint8_t *sat = t->vram + base;
     m->pending[base >> 11] |= 3u << (base >> 6 & 31);   // its two blocks are looked at every list
-    int n = 0;
-    while (n < 32 && sat[4 * n] != 0xD0) n++;
-    const int turn = pick_turn(m, sat, n, ((r1 & 2) ? 16 : 8) << (r1 & 1));
+    if (!kept) {
+        m->turn_step = 0;
+        return;
+    }
+    const int turn = pick_turn(m, sat, n, h, first);
     if (!turn) return;
     for (int k = 0; k < n; k++) memcpy(m->sat + 4 * k, sat + 4 * ((turn + k) % n), 4);
     memcpy(m->sat + 4 * n, sat + 4 * n, (size_t)(128 - 4 * n));
@@ -274,7 +341,13 @@ size_t mirror_frame(mirror_t *m, tms_t *t, const uint8_t *psg, int npsg, uint8_t
     view_t v = {t->vram, NULL, 0};
     if (m->sat_on) m->pending[m->sat_base >> 11] |= 3u << (m->sat_base >> 6 & 31);   // the last list's turned table: put back if it's not wanted now
     m->sat_on = false;
-    if (m->sprite_turns) turns(m, t, &v);
+    if (m->sprite_turns) {
+        turns(m, t, &v);
+    } else {                            // switched on again, it starts from nothing
+        m->turn_step = 0;
+        m->nleft_prev = m->nsat_prev = 0;
+        m->calm = 0;
+    }
     for (uint32_t blk = 0; blk < 256; blk++) {
         if (!is_pending(m, blk)) continue;
         const uint8_t *w = vblock(&v, blk), *c = m->vram + blk * 64;

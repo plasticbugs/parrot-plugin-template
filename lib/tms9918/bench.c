@@ -8,6 +8,11 @@
 // change: the screen off, all 16K written over 6 frames (as fast as a Z80's
 // OTIR goes, 21 cycles a byte), the screen on. Then the frame's status,
 // sound bytes and list, as a plugin makes them.
+//
+// -DBENCH_TURNS turns m.sprite_turns on: the random tables crowd lines, but
+// they change every frame, so they hardly ever take turns, and it's the cost
+// of watching for a sprite kept out. -DBENCH_TURNS=2 makes the sprite table
+// a crowd that does: 32 sprites drifting through 56 lines in the same order.
 #include <stdint.h>
 #include <string.h>
 
@@ -40,6 +45,18 @@ static void fill(uint16_t a, int n) {
     for (int i = 0; i < n; i++) tms_write_data(&t, (uint8_t)rnd());
 }
 
+#if defined(BENCH_TURNS) && BENCH_TURNS == 2
+static void crowd(void) {
+    ctrl(0x00, 0x40 | 0x1B);
+    for (int i = 0; i < 32; i++) {
+        tms_write_data(&t, (uint8_t)(72 + (i * 7) % 40 + (frame / 8 + i) % 3));
+        tms_write_data(&t, (uint8_t)(i * 8 + frame / 4));
+        tms_write_data(&t, (uint8_t)i);
+        tms_write_data(&t, (uint8_t)(1 + i % 15));
+    }
+}
+#endif
+
 static void bench_list(void) {
     frame++;
     const uint32_t scene = frame % 300;
@@ -48,7 +65,11 @@ static void bench_list(void) {
         fill((uint16_t)((scene - 1) * 0x0AAB), scene < 6 ? 0x0AAB : 0x4000 - 5 * 0x0AAB);
         if (scene == 6) ctrl(0xE2, 0x81);
     } else {
+#if defined(BENCH_TURNS) && BENCH_TURNS == 2
+        crowd();                                // the sprites
+#else
         fill(0x1B00, 128);                      // the sprites
+#endif
         fill((uint16_t)(0x1800 + (rnd() & 0x1FF)), 32);   // some names
         if (frame % 8 == 0) fill((uint16_t)(rnd() & 0x17FF), 256);   // some patterns
     }
@@ -85,7 +106,7 @@ int main(void) {
     tms_reset(&t);
     mirror_reset(&m);
 #ifdef BENCH_TURNS
-    m.sprite_turns = true;                      // -DBENCH_TURNS: more than 4 on a line take turns (random tables: most lists)
+    m.sprite_turns = true;                      // -DBENCH_TURNS: more than 4 on a line take turns (above)
 #endif
     ay2sn_reset(&snd);
     ay[7] = 0xB8;

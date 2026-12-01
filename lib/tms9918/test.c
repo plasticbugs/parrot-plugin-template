@@ -1073,6 +1073,169 @@ static void test_status_lines_random(int frames) {
            frames, changes, reads, five, coll);
 }
 
+// ---- turns, and games that don't need them ---------------------------------------------------
+// sprite `name` in table slot n, through the ports
+static void put_at(int n, int name, int y, int x, int colour) {
+    set_write((uint16_t)(0x1B00 + 4 * n));
+    tms_write_data(&t, (uint8_t)y);
+    tms_write_data(&t, (uint8_t)x);
+    tms_write_data(&t, (uint8_t)name);
+    tms_write_data(&t, (uint8_t)colour);
+}
+// the sprites (by name) with a colour the machine's own table draws on a line
+static uint32_t machine_drawn_on(int line) {
+    const uint8_t r1 = t.reg[1];
+    const int h = ((r1 & 2) ? 16 : 8) << (r1 & 1);
+    const uint8_t *sat = t.vram + ((t.reg[5] & 0x7F) << 7);
+    uint32_t got = 0;
+    int cnt = 0;
+    for (int i = 0; i < 32 && sat[4 * i] != 0xD0; i++) {
+        const int y = sat[4 * i] > 0xE0 ? sat[4 * i] - 255 : sat[4 * i] + 1;
+        if (line < y || line >= y + h) continue;
+        if (cnt++ == 4) break;
+        if (sat[4 * i + 3] & 15) got |= 1u << sat[4 * i + 2];
+    }
+    return got;
+}
+// the same on the console, as the lists left it
+static uint32_t console_drawn_on(int line) {
+    const uint8_t *sat = con_vram + ((con_reg[5] & 0x7F) << 7);
+    uint32_t got = drawn_on(line), col = 0;
+    for (int i = 0; i < 32 && sat[4 * i] != 0xD0; i++)
+        if (sat[4 * i + 3] & 15) col |= 1u << sat[4 * i + 2];
+    return got & col;
+}
+
+// the longest any of the sprites in `want` went unseen on line 100, on the
+// machine and on the console, over the lists run by step(f)
+typedef struct {
+    int run_m[32], run_c[32], worst_m, worst_c, first_turn;
+} unseen_t;
+static void unseen_add(unseen_t *u, uint32_t want, int f) {
+    const uint32_t mach = machine_drawn_on(100), con = console_drawn_on(100);
+    for (int k = 0; k < 32; k++) {
+        if (!(want >> k & 1)) continue;
+        u->run_m[k] = mach >> k & 1 ? 0 : u->run_m[k] + 1;
+        u->run_c[k] = con >> k & 1 ? 0 : u->run_c[k] + 1;
+        if (u->run_m[k] > u->worst_m) u->worst_m = u->run_m[k];
+        if (u->run_c[k] > u->worst_c) u->worst_c = u->run_c[k];
+    }
+    if (m.sat_on && u->first_turn < 0) u->first_turn = f;
+}
+
+static void test_turns_games(void) {
+    // A game that flickers its own sprites: 6 on a line, its table turned
+    // by 2 every frame, as Burgertime's two-frame flicker. The console's
+    // table stays the machine's: each sprite unseen 1 list at most, as the
+    // game has it. Then it stops (the same order every frame): the sprites
+    // it leaves out take turns, but not before MIRROR_TURN_CALM lists.
+    start_mirror(0);
+    m.sprite_turns = true;
+    scene(0xC0);
+    unseen_t u = {.first_turn = -1};
+    for (int f = 0; f < 300; f++) {
+        for (int k = 0; k < 6; k++) {
+            const int name = (k + 2 * (f & 1)) % 6;
+            put_at(k, name, 99, name * 24, 15);
+        }
+        end_sprites(6);
+        settle(1);
+        unseen_add(&u, 0x3F, f);
+        CHECK(!m.sat_on, "a game flickering its own sprites, list %d: turned", f);
+    }
+    CHECK(m.turned == 0 && u.worst_c == 1 && u.worst_m == 1, "a game flickering its own sprites: %u turned, unseen %d lists (%d by the game)",
+          m.turned, u.worst_c, u.worst_m);
+    u = (unseen_t){.first_turn = -1};
+    for (int f = 0; f < 200; f++) {
+        settle(1);
+        unseen_add(&u, 0x3F, f);
+    }
+    // (the gate opens after MIRROR_TURN_CALM calm lists, and its first list is turn 0, the table's own order)
+    CHECK(u.first_turn == MIRROR_TURN_CALM + 1, "the flicker stopped: the first turn %d lists on", u.first_turn);
+    CHECK(u.worst_m == 200 && u.worst_c <= MIRROR_TURN_CALM + 1, "the flicker stopped: unseen %d lists on the console (%d by the game)",
+          u.worst_c, u.worst_m);
+
+    // shmup's way, the table turned by one every frame: never turned
+    start_mirror(0);
+    m.sprite_turns = true;
+    scene(0xC0);
+    u = (unseen_t){.first_turn = -1};
+    for (int f = 0; f < 300; f++) {
+        for (int k = 0; k < 6; k++) {
+            const int name = (k + f) % 6;
+            put_at(k, name, 99, name * 24 + (f & 3), 15);   // (and moving a little)
+        }
+        end_sprites(6);
+        settle(1);
+        unseen_add(&u, 0x3F, f);
+    }
+    CHECK(m.turned == 0 && u.worst_c == u.worst_m, "turned by one each frame: %u turned, unseen %d lists (%d by the game)", m.turned,
+          u.worst_c, u.worst_m);
+
+    // Super Pac-Man's way: 4 with colours on line 100, then 10 of colour 0
+    // parked on it after them. The machine shows all 4, and so must the console.
+    start_mirror(0);
+    m.sprite_turns = true;
+    scene(0xC0);
+    for (int i = 0; i < 4; i++) put_at(i, i, 99, i * 40, 15);
+    for (int i = 4; i < 14; i++) put_at(i, i, 99, 200, 0);
+    end_sprites(14);
+    u = (unseen_t){.first_turn = -1};
+    for (int f = 0; f < 200; f++) {
+        settle(1);
+        unseen_add(&u, 0x0F, f);
+    }
+    CHECK(m.turned == 0 && u.worst_c == 0, "4 with colours before 10 parked: %u turned, one unseen %d lists", m.turned, u.worst_c);
+
+    // Two sprites the game moves onto a full line by turns, itself (its
+    // table's order the same), with 3 of colour 0 parked after them: a
+    // sprite with a colour is left out every list, but never the same one
+    // two lists running, so no turns.
+    start_mirror(0);
+    m.sprite_turns = true;
+    scene(0xC0);
+    for (int i = 0; i < 4; i++) put_at(i, i, 99, i * 40, 15);
+    for (int i = 6; i < 9; i++) put_at(i, i, 99, 120 + 30 * (i - 6), 0);
+    end_sprites(9);
+    u = (unseen_t){.first_turn = -1};
+    for (int f = 0; f < 200; f++) {
+        put_at(4, 4, f & 1 ? 150 : 99, 160, 15);
+        put_at(5, 5, f & 1 ? 99 : 150, 200, 15);
+        settle(1);
+        unseen_add(&u, 0x3F, f);
+    }
+    CHECK(m.turned == 0 && u.worst_c == u.worst_m, "two moved onto a full line by turns, 3 parked: %u turned, unseen %d lists (%d by the game)",
+          m.turned, u.worst_c, u.worst_m);
+
+    // and parked in front of them: 3 of colour 0, then 3 with colours. The
+    // machine draws one of the 3; they take turns, each seen within 3 lists
+    start_mirror(0);
+    m.sprite_turns = true;
+    scene(0xC0);
+    for (int i = 0; i < 3; i++) put_at(i, i, 99, 120 + 30 * i, 0);
+    for (int i = 3; i < 6; i++) put_at(i, i, 99, (i - 3) * 40, 15);
+    end_sprites(6);
+    settle(MIRROR_TURN_CALM + 1);
+    u = (unseen_t){.first_turn = -1};
+    for (int f = 0; f < 60; f++) {
+        settle(1);
+        unseen_add(&u, 0x38, f);
+    }
+    CHECK(m.turned > 0 && u.worst_c <= 2 && u.worst_m == 60, "3 with colours behind 3 parked: %u turned, unseen %d lists (%d by the game)",
+          m.turned, u.worst_c, u.worst_m);
+    // a turn starts at a sprite with a colour, never at a parked one
+    for (int f = 0; f < 6; f++) {
+        settle(1);
+        if (!m.sat_on) continue;
+        const uint8_t *sat = con_vram + 0x1B00;
+        CHECK(sat[3] & 15, "3 behind 3 parked, list %d: the turn starts at sprite %d, of colour 0", f, sat[2]);
+    }
+    printf("lib/tms9918: sprite turns: none for a game flickering its own (by 2 or by 1 a frame), with sprites of colour 0 "
+           "parked after its 4, or moving two onto a full line by turns; %d lists after its flicker stops; 3 behind 3 parked take turns, "
+           "each seen within 3 lists\n",
+           MIRROR_TURN_CALM + 1);
+}
+
 int main(int argc, char **argv) {
     const int frames = argc > 1 ? atoi(argv[1]) : 4000;
     rng = argc > 2 ? (uint32_t)strtoul(argv[2], NULL, 0) : 1;
@@ -1088,6 +1251,7 @@ int main(int argc, char **argv) {
     test_turns();
     test_status_lines();
     test_status_lines_random(frames * 5);
+    test_turns_games();
     if (fails) {
         printf("lib/tms9918: %d FAILED\n", fails);
         return 1;
