@@ -276,6 +276,27 @@ envelopes first:
 python3 tools/wavlevel.py --span arcade.wav plugin.wav
 ```
 
+An emulator is different. Its games set their own loudness, and an
+ordinary game for the emulated machine can be well outside the
+cartridges' range: Pitfall II measures -29 dBFS on MAME's ColecoVision,
+and shmup -17 with the Super Game Module. So `--check`'s range, and
+`loudness.sh`'s, would fail a plugin that plays them right. Check an
+emulator against the game itself instead: record the game on the
+emulated machine in MAME and the plugin's lists over the same play, and
+give `--emulator`:
+
+```sh
+python3 tools/wavlevel.py --check --emulator --span mame.wav plugin.wav
+```
+
+It fails the plugin more than 1 dB louder than the game, or clipping.
+Quieter is shown, not failed: the console has one SN76489, which can't
+always reach the emulated machine's loudest (the Super Game Module's AY
+at full volume swings twice as far as an SN tone in MAME, so those games
+are 4 to 6 dB quieter on the cart). Without `--span`, `--emulator` fails
+only clipping. `listlevel.py --check` has the cartridges' range too, so
+for an emulator read its numbers against the game's rather than its OK.
+
 A plugin that scales its samples up and rounds the peaks off with a soft
 knee (`.claude/skills/parrot-cart-plugin/references/porting.md`, "How
 loud") can change the balance between its parts. The knee squeezes the

@@ -316,6 +316,14 @@ arcade plugins measured about 12 dB below it.
 - To compare with the arcade, `tools/wavlevel.py --span arcade.wav
   plugin.wav` measures over the arcade's seconds with sound, and
   `tools/knee.py` says what the knee takes off each part of the mix.
+- An emulator plays games that set their own loudness, often outside
+  the cartridges' range (Pitfall II is -29 dBFS on MAME's ColecoVision),
+  so `loudness.sh`'s OK or FAIL doesn't apply. Record the game on the
+  emulated machine in MAME and the plugin's lists over the same play,
+  and check with `python3 tools/wavlevel.py --check --emulator --span
+  mame.wav plugin.wav`: more than 1 dB louder than the game, or
+  clipping, fails; quieter is shown (the console's one SN76489 can't
+  always reach the machine's loudest).
 
 ## Machines with the console's chips
 

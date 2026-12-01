@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""wavlevel.py [--span REF.wav] [--plain] [--check] FILE.wav ... -- how loud a
+"""wavlevel.py [--span REF.wav] [--plain] [--check [--emulator]] FILE.wav ... -- how loud a
 recording is, to compare a plugin's sound with an ordinary ColecoVision
 cartridge's or with the arcade's (docs/testing.md, "How loud").
 
@@ -29,6 +29,14 @@ below -60 dBFS is silent.
                 in docs/testing.md (-20.5 to -23.9 dBFS rms, about -22):
                 louder than -20.5 fails, and so does quieter than -26 or a
                 peak at full scale (clipping). Exits 1 on a FAIL.
+--emulator      with --check, for a plugin that runs another machine's
+                games: the loudness is the game's own, so the cartridges'
+                range doesn't apply. Alone it fails only clipping. With
+                --span REF.wav (the game on the emulated machine in MAME,
+                over the same play), it fails a file more than 1 dB louder
+                than REF over REF's seconds with sound; quieter is shown,
+                not failed (the console's one SN76489 can't reach every
+                machine's loudest, such as an AY at full volume).
 
 Record the sounds the same way, so the numbers compare: a cartridge or
 the arcade with MAME's -wavwrite, and the plugin's lists with
@@ -190,6 +198,29 @@ def check(name, r):
     return not why
 
 
+# --check --emulator: the game's own loudness, so only louder than the game
+# (with --span) or clipping fails
+EMU_LOUDER = 1.0
+
+
+def check_emulator(name, r, ref=None):
+    """OK or FAIL for a summary() of an emulator's sound, against the game's own (ref, a summary over
+    the same seconds) when there is one; True if OK"""
+    why = []
+    if r.get("peak") is not None and r["peak"] >= CLIP_DB:
+        why.append("a peak at full scale: it clips")
+    if ref is None:
+        note = "an emulator: the level is the game's own, so only clipping fails"
+    else:
+        d = r["rms"] - ref["rms"]
+        if d > EMU_LOUDER:
+            why.append(f"{d:.1f} dB louder than the game ({EMU_LOUDER:.0f} dB more fails)")
+        note = (f"{r['rms']:.1f} against the game's {ref['rms']:.1f} dBFS rms, {d:+.1f} dB" +
+                ("; quieter doesn't fail" if d < -EMU_LOUDER else ""))
+    print(f"{name}: {'FAIL, ' + '; '.join(why) if why else 'OK'} ({note})")
+    return not why
+
+
 def show(name, r, what="with sound"):
     print(f"{name}: rms {r['rms']:.1f}  median {r['median']:.1f}  loudest {r['loudest']:.1f}  "
           f"peak {r['peak']:.1f} dBFS  ({r['s']} seconds {what})")
@@ -233,7 +264,10 @@ def main():
         sys.exit(__doc__)
     plain = "--plain" in args
     want_check = "--check" in args
-    args = [a for a in args if a not in ("--plain", "--check")]
+    emulator = "--emulator" in args
+    if emulator and not want_check:
+        sys.exit("wavlevel.py: --emulator goes with --check")
+    args = [a for a in args if a not in ("--plain", "--check", "--emulator")]
     ok = True
     ref = None
     if args and args[0] == "--span":
@@ -249,7 +283,7 @@ def main():
             r = summary(seconds(rate, v, plain))
             show(path, r)
             if want_check:
-                ok = check(path, r) and ok
+                ok = (check_emulator(path, r) if emulator else check(path, r)) and ok
         sys.exit(0 if ok else 1)
     rr, rv = samples(ref)
     rsec = seconds(rr, rv, plain)
@@ -268,7 +302,9 @@ def main():
         r = summary(span)
         r["s"] = len(span)
         show(f"  over {ref}'s seconds with sound", r, "of them")
-        if want_check:
+        if want_check and emulator:
+            ok = check_emulator(f"  {path}", r, summary([rsec[k] for k in range(n) if db_power(rsec[k][0]) > SILENT_DB])) and ok
+        elif want_check:
             ok = check(f"  {path}", r) and ok
         if rest:
             print(f"  in {ref}'s {len(rest)} silent seconds: {db_power(sum(s[0] for s in rest) / len(rest)):.1f} dBFS rms")

@@ -624,6 +624,32 @@ if wanted vendor; then
         echo "  FAIL: UBSan reported lib/, which --vendor builds without it"; status=1
     else echo "  lib/ (--vendor): no warnings, and nothing from UBSan"; fi
 fi
+# tools/wavlevel.py --check --emulator: an emulator's level is the game's
+# own. Tones made here: a game at -26 dBFS (under the cartridges' range),
+# and the plugin's recordings of it 3 dB quieter, 3 dB louder, and clipping
+if wanted wavlevel; then
+    echo wavlevel
+    w=$out/wavlevel
+    rm -rf "$w"; mkdir -p "$w"
+    python3 -I - "$w" <<'PY'
+import math, os, struct, sys, wave
+def tone(name, db, clip=False):
+    a = 32767 * 10 ** (db / 20) * math.sqrt(2)
+    v = [int(max(-32768, min(32767, a * math.sin(2 * math.pi * 440 * i / 22050)))) for i in range(22050 * 4)]
+    if clip:
+        v[1000] = 32767
+    with wave.open(os.path.join(sys.argv[1], name), "wb") as f:
+        f.setnchannels(1); f.setsampwidth(2); f.setframerate(22050)
+        f.writeframes(struct.pack(f"<{len(v)}h", *v))
+tone("game.wav", -26); tone("quieter.wav", -29); tone("louder.wav", -23); tone("clips.wav", -26, True)
+PY
+    wl() { python3 -I "$kit/tools/wavlevel.py" "$@" >>"$w/out.txt" 2>&1; }
+    if ! wl --check "$w/game.wav" && wl --check --emulator "$w/game.wav" &&
+        wl --check --emulator --span "$w/game.wav" "$w/quieter.wav" && ! wl --check --emulator --span "$w/game.wav" "$w/louder.wav" &&
+        ! wl --check --emulator "$w/clips.wav"; then
+        echo "  --emulator: a game under the cartridges' range passes; 3 dB quieter than it passes, 3 dB louder or clipping fails"
+    else echo "  FAIL: wavlevel.py --emulator:"; grep -E "OK|FAIL" "$w/out.txt" | sed 's/^/    /'; status=1; fi
+fi
 # tools/mame/bios.sh's bios_extract finds the ColecoVision BIOS by its CRC,
 # whatever the file's name: a stand-in with the BIOS's size and CRC (8 KB of
 # 00s and 4 bytes that make the CRC 3aa93ef3), as coleco.rom in a coleco.zip
