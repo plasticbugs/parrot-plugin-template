@@ -182,14 +182,66 @@ the machine time instead, as the Robotron tests do.
 returns 0 when it has the events (and for a NULL path, with none) and -1
 when it can't read the file, so check it with `!= 0`.
 
+## Frame timing
+
+frame_done comes at the start of the first screen's VBLANK. A frame's
+time is the screen's: its pixel clock's period (in attoseconds, rounded)
+times the pixels in a frame. A CPU's cycle is rounded the same way, so
+the frame needn't be a whole number of cycles. The model must end its
+frame at the same cycle, and put what the chips do in the frame (an
+interrupt, a flag) at the same cycles too.
+
+A ColecoVision (`coleco`): the TMS9928A at 10,738,635 Hz / 2, a pixel
+186,243,427,236 attoseconds, 342 pixels a line, 262 lines. The Z80 at
+3,579,545 Hz, a cycle 279,365,114,840 attoseconds. The screen starts at
+its VBLANK at power on. So:
+
+- a line is 228.00002 cycles, and a frame 59,736.0056 cycles, so MAME's
+  frames come a cycle later than 59,736 a frame every 180 frames;
+- frame_done is at the VBLANK, the chip's line 244, at k x 59,736.0056
+  cycles from power on;
+- F (the status's bit 7, and the NMI) is set at line 193 of the picture,
+  the chip's line 233, pixel 37: 251 lines and 37 pixels after the
+  VBLANK, cycle 57,252.67 of the first frame and 59,736.0056 later each
+  time. (The chip's line numbers are MAME's: the picture's line 0 is its
+  line 40.)
+- the chip looks at picture line y's sprites at its pixel 37, (193 - y)
+  x 228 cycles before F (`lib/tms9918`, `tms_lines_by()`).
+
+MAME's scheduler runs the Z80 the whole cycles before a timer's moment,
+so a model that works out each moment in attoseconds and runs the Z80 to
+`moment / 279,365,114,840` cycles gets MAME's cycle for each, over any
+length of run:
+
+```c
+typedef unsigned __int128 u128;
+const u128 PIX = 186243427236u, LINE = PIX * 342, FRAME = LINE * 262, CYCLE = 279365114840u;
+const u128 start = (u128)(k - 1) * FRAME;                                // frame k, from 1
+uint64_t f_at = (uint64_t)((start + 251 * LINE + 37 * PIX) / CYCLE);     // F
+uint64_t done = (uint64_t)((start + FRAME) / CYCLE);                     // frame_done
+```
+
+With 59,736 a frame, a model stays with MAME for about 180 frames, then
+a cycle off, which a game that polls the status shows sooner or later.
+
 ## The files
 
 - `.dump`: a record a frame, as above.
 - `.pix`: for every Nth frame, the frame (u32), the width and height
   (u16), then B G R A a pixel. It is `screen:pixels()` in frame_done:
-  the screen's own bitmap, before MAME turns it, finished at the VBLANK
-  before (the screen keeps two and has just swapped them). The model
-  writes the last picture it finished.
+  the screen's own bitmap, before MAME turns it. The screen keeps two
+  bitmaps and swaps them at the VBLANK, so in frame n's frame_done
+  `pixels()` gives the picture drawn in frame n-1, finished at the
+  VBLANK before, not the one frame n has just drawn. (A snapshot,
+  `-snapname` or `video:snapshot()`, gives frame n's.)
+
+  So the model writes its picture a frame late. A model that draws a
+  line at a time as the beam goes, and ends its frame at the VBLANK as
+  MAME does, has just finished frame n's picture when it writes the
+  record: it keeps two pictures, and writes the one before. A model that
+  draws the whole picture at once at the end of its frame writes the
+  picture it drew at the end of frame n-1, then draws frame n's. Writing
+  frame n's own picture gives every frame that changes a difference.
 
   The colours are the palette's when `pixels()` is called. A screen
   drawn in pens (most arcade boards: `bitmap_ind16` and a palette) keeps

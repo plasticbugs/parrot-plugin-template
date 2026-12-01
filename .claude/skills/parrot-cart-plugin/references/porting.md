@@ -382,6 +382,21 @@ their READMEs have the code a board needs.
   turn it off, for games that hide sprites with the limit on purpose.
 - **The frame.** 59,736 Z80 cycles (262 lines of 228). Run the Z80 a
   whole frame, then `tms_vblank()`, the sound bytes and `mirror_frame()`.
+  To match MAME frame for frame, put each where MAME has it:
+  - MAME's frame_done, where `dump.lua` dumps a frame, comes at the
+    screen's VBLANK (line 244 of the chip's 262). MAME's screen starts
+    there, so frame k ends at k x 59,736 cycles from power on. End the
+    model's frame there.
+  - F comes earlier in the frame, at line 193 of the picture: the first
+    at cycle 57,252 from power on, then every 59,736. Call `tms_vblank()`
+    there, not at the frame's end.
+  - MAME's frame is 59,736.0056 cycles, not 59,736 (its pixel clock and
+    the Z80's clock don't divide evenly in its attoseconds), so its
+    frames come a cycle later every 180 or so. A model that must stay
+    with MAME for minutes works its times out as MAME does (the Super
+    Game Module plugin's `test/cv/model.c`); the plugin itself keeps
+    59,736. `tools/mame-compare/README.md`, "Frame timing", has the sums.
+
   A ColecoVision's Z80 also waits, in two places, and MAME has both:
   - One cycle on each opcode fetch (`z80_set_m1_cycles(4+1)`). With
     `lib/z80`, `#define Z80_M1_CYCLES 5`. `z80lite` has no waits, but R
@@ -391,9 +406,13 @@ their READMEs have the code a board needs.
     cycles with `Z80_M1_CYCLES 5`, but for one cycle more at each
     interrupt (MAME puts no wait on the acknowledge) and code that writes
     R (`LD R,A`), which games hardly use.
-  - 32 cycles after each SN76489 write, while the chip's READY holds the
-    Z80 (about 29 on a console): `Z80_OUT_WAIT` in `lib/z80`, or add
-    them in the OUT hook.
+  - The SN76489's READY holds the Z80 at each write to it: MAME 0.288
+    lets it go 32 cycles after the write, and a console about as long.
+    The OUT's own 4-cycle I/O access is part of those 32, so the wait on
+    top of the instruction is 28: `#define Z80_OUT_WAIT(cpu, port)
+    (((port) & 0xE0) == 0xE0 ? 28 : 0)` with `lib/z80`, or 28 more
+    cycles in the OUT hook with `z80lite`. 28 gives MAME's traces cycle
+    for cycle; 32 runs 4 cycles slow at each write.
 
   Without the waits, whatever a game times by counting cycles runs fast.
 - **The sound.** `lib/ay2sn` turns the machine's chips into the frame's
@@ -820,7 +839,9 @@ MAME's own tools have pitfalls:
 | A trace's `tracelog` action writes to the trace of the CPU the debugger shows, with that CPU's registers, whichever CPU runs it, and the debugger's first stop shows the main CPU | one CPU with registers a run, shown with `debugger.visible_cpu`, after `debugger.execution_state = "run"`; `mame-trace.sh` does a run per CPU |
 | `focus TAG` doesn't change the CPU `dasm` reads. It makes the debugger ignore every other CPU, so their traces stop | never use `focus`; give `dasm` its CPU: `dasm FILE,ADDR,LENGTH,1,:audiocpu` |
 | The debugger reads numbers as hex, and a bare one can be a register (`A`, `BC`) | write `0x10` or `#16` |
+| `screen:pixels()` in frame n's `frame_done` is the picture drawn in frame n-1, not the one frame n just drew (the screen swaps its two bitmaps at the VBLANK) | write the model's picture a frame late: keep two, and write the one before (`tools/mame-compare/README.md`, "The files") |
 | `screen:pixels()` looks the bitmap's pens up in the palette as it is when it's called, so frame n's picture is frame n-1's pens in frame n's colours | compare a model's picture made the same way: the last bitmap's pens through the palette as it is now |
+| MAME's ColecoVision frame is 59,736.0056 Z80 cycles, so after 180 frames or so a model running 59,736 a frame is a cycle early | work out frame_done (the VBLANK) and F in attoseconds as MAME does (`tools/mame-compare/README.md`, "Frame timing") |
 | A ROT180 or ROT90 game's `.pix` pictures are the bitmap before MAME turns it | `pix2png.py` and `png256.py` turn them by `mame.rot`; `mc_pix_rot()` writes one for a model's `.pix`, and `--rot` overrides |
 | The MCS-48's Lua state has no PSW | read it from the debugger's trace, or leave it out of the dump |
 | An input set in frame n's `frame_done` is first read in frame n+1 | apply frame n's events after the model runs frame n (`mame_compare.h`); `frames_by_time` numbers frames by machine time when the script starts late |

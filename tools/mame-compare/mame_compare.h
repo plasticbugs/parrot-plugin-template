@@ -14,9 +14,11 @@
 //       mc_u16(dump, pc); mc_u8(dump, cc);        // registers little-endian, as dump.lua packs them
 //   }
 //
-// The picture MAME's screen:pixels() gives in frame_done is the one
-// finished at the VBLANK before (the screen keeps two bitmaps and has just
-// swapped them), so keep the last one drawn and write that. Its colours are
+// The picture MAME's screen:pixels() gives in frame n's frame_done is the
+// one drawn in frame n-1 (the screen keeps two bitmaps and swaps them at
+// the VBLANK), not the one frame n has just drawn. So write the picture a
+// frame late: a model that has just finished frame n's picture keeps two,
+// and writes the one before (README.md, "The files"). Its colours are
 // the palette's as it is in frame_done (a screen drawn in pens keeps pens,
 // and pixels() looks them up when it's called): write the last bitmap's
 // pens through the palette as it is now. mc_pix_rot() says how MAME turns

@@ -121,6 +121,16 @@ Inline, with no sync. These must not call the cycle functions:
 The waits work like MAME's taps that call `adjust_icount(-n)`: they are
 taken after the access. A wait that is 0 at compile time costs nothing.
 
+A wait is on top of the access's own cycles. MAME's ColecoVision holds
+the Z80 for 32 cycles from each write to the SN76489 (its READY), and the
+OUT's 4-cycle I/O access is part of those, so the wait is 28. With it,
+the core gives MAME 0.288's traces cycle for cycle:
+
+```c
+#define Z80_M1_CYCLES 5                                                  // coleco.cpp: z80_set_m1_cycles(4+1)
+#define Z80_OUT_WAIT(cpu, port) (((port) & 0xE0) == 0xE0 ? 28 : 0)      // the SN76489 at E0-FF
+```
+
 ### The refresh callback
 
 Some boards take a signal from the Z80's refresh cycle. Popeye's takes
