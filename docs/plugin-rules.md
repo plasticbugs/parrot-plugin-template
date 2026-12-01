@@ -95,8 +95,10 @@ the file in its launch block (`examples/open-file`).
   reads.
 - The menu opens ColecoVision games and movies itself: `.rom` and `.col`
   files that start with the ColecoVision header (`$AA55` or `$55AA`).
-  Every other type, `.gb` and `.gbc` too, opens with whichever plugins
-  list it.
+  Up to firmware 1.8 it does that even in another plugin's home folder,
+  so a plugin for ColecoVision games (with the Super Game Module, say)
+  lists another extension, such as `.sgm`, until firmware 1.9. Every
+  other type, `.gb` and `.gbc` too, opens with whichever plugins list it.
 - A plugin can list `.rom` too, because other machines' cartridges use it
   (an MSX cartridge starts with `AB`). It gets the `.rom` files that don't
   have the ColecoVision header. Menus from before November 19, 2026 hide

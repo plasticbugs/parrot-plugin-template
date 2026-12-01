@@ -7,6 +7,7 @@ The published plugins are worked examples, each with its full source:
 | NES | `parrot-plugin-nes` | QuickNES (LGPL-2.1) | `src/nescv.c`, the picture encoder the others reuse (now in the kit as `lib/nescv`), and `nesapu.h` for sound |
 | Game Boy | `parrot-plugin-gameboy` | Peanut-GB (MIT) | saves written in `cvf_on_exit()`, a speed-up that skips the game's wait loops |
 | Master System, Game Gear | `parrot-plugin-sms-gamegear` | SMS Plus (GPL) | another machine on `nescv` |
+| MSX | `parrot-plugin-msx` | the Z80 from pico-smsplus (GPL-3.0), C-BIOS | a machine with the console's chips: its video RAM mirrored, not drawn (now in the kit as `lib/tms9918`), its sound on the console's SN76489 (`lib/ay2sn`) |
 | PC Engine | `parrot-plugin-pcengine` | PCE-GO (GPL-2.0) | a picture bigger than the TV: view keys and squeezing |
 | Vectrex | `parrot-plugin-vectrex` | its own, following MAME's Vectrex driver (BSD-3-Clause) | vectors drawn into a bitmap |
 | Star Wars, The Empire Strikes Back | `parrot-plugin-starwars`, `parrot-plugin-esb` | their own boards, following MAME's Atari Star Wars driver (BSD-3-Clause) | an arcade vector game drawn into a bitmap, the TMS5220's speech through the DAC, a flight yoke on the stick |
@@ -315,6 +316,108 @@ arcade plugins measured about 12 dB below it.
 - To compare with the arcade, `tools/wavlevel.py --span arcade.wav
   plugin.wav` measures over the arcade's seconds with sound, and
   `tools/knee.py` says what the knee takes off each part of the mix.
+
+## Machines with the console's chips
+
+A ColecoVision (with or without the Super Game Module), an MSX1 and an
+SG-1000 are built from the console's chips: a Z80 at the same clock, a
+TMS9918A for the picture, and an SN76489 for the sound, or an AY-3-8910
+on the MSX and the Super Game Module. The MSX plugin works this way.
+`lib/tms9918` is its video and `lib/ay2sn` its sound, made general, and
+their READMEs have the code a board needs.
+
+- **Mirror, don't draw.** The console's video chip is the machine's, so
+  there is no picture to make, scale or map to 15 colours. Emulate the
+  chip as the program sees it (`lib/tms9918/tms.c`: the ports, the
+  address, the read-ahead, the registers) and copy its video RAM and
+  registers to the console's (`mirror.c`). The console draws them, every
+  mode and sprite as the machine would. That costs the M33 about 0.5 ms a
+  list, and a frame of the Z80 about 4 ms (`lib/z80lite`'s README), so it
+  fits at 150 MHz.
+- **The status the console can't report back.** The cart can't read the
+  console's video chip, so the emulated chip works out the status byte
+  itself: F, 5S with the fifth sprite's number, and C. `tms_vblank()`
+  does it once a frame, from the sprite table as it is then. The chip
+  does it line by line, so a program that polls the status mid-picture
+  sees the frame's end. Video RAM reads come from the emulated chip's copy too.
+- **NMI or INT.** On a ColecoVision the chip's interrupt is the Z80's
+  NMI, on an MSX and an SG-1000 its INT. Give the line `tms_irq()` after
+  `tms_vblank()`, after each control write and after each status read.
+  An NMI fires on a rise (`z80lite_set_nmi()`, `lib/z80`'s
+  `z80_set_nmi()`), so a game that never reads the status gets one, and
+  a game that turns R1's interrupt bit on while F is set gets one at
+  once, as on the machine. The INT is a level, cleared by the status
+  read in the program's handler.
+- **What a list can carry, and in what order.** About 1,800 bytes of
+  video RAM a list, and a Z80 can write 2,800 a frame, a whole 16K in six.
+  `mirror_frame()` sends the registers that changed, then the sprite
+  attributes and names in the vertical blank, then the tables the
+  registers point at, then the rest a little each list. A moved table
+  base waits for its table, up to 4 lists, and a screen turned back on
+  with more than 1,400 bytes still to go stays dark on the console, up to
+  20 lists, so a new scene comes in whole a few frames late. Offer each
+  list until `cvf_publish()` takes it and never drop one. Once nothing
+  is waiting, each list sends 512 bytes and a register of what the
+  console should already hold, so a misread byte is gone within 32
+  lists. With `CONTROLLER2`, set `start_t` to 660.
+- **The frame.** 59,736 Z80 cycles (262 lines of 228). Run the Z80 a
+  whole frame, then `tms_vblank()`, the sound bytes and `mirror_frame()`.
+  A ColecoVision's Z80 also waits, in two places, and MAME has both:
+  - One cycle on each opcode fetch (`z80_set_m1_cycles(4+1)`). With
+    `lib/z80`, `#define Z80_M1_CYCLES 5`. `z80lite` has no waits, but R
+    counts the fetches, so read `z80lite_r(z)` before each
+    `z80lite_step()` and add `(z80lite_r(z) - before) & 0x7F` cycles
+    after it. Over 3 million random instructions that gave `lib/z80`'s
+    cycles with `Z80_M1_CYCLES 5`, but for one cycle more at each
+    interrupt (MAME puts no wait on the acknowledge) and code that writes
+    R (`LD R,A`), which games hardly use.
+  - 32 cycles after each SN76489 write, while the chip's READY holds the
+    Z80 (about 29 on a console): `Z80_OUT_WAIT` in `lib/z80`, or add
+    them in the OUT hook.
+
+  Without the waits, whatever a game times by counting cycles runs fast.
+- **The sound.** `lib/ay2sn` turns the machine's chips into the frame's
+  SN76489 bytes: an MSX's AY and SCC, or what a ColecoVision game writes
+  to its SN76489 with the Super Game Module's AY on top, on the one chip
+  the console has. It works once a frame, so samples played through the
+  volume registers (speech, drums) are lost. For those, the sample path
+  above ("The sound") needs lists back to back, which `mirror_frame()`
+  doesn't make yet.
+- **MAME's drivers**, at 0.288 (`tools/mame-src.sh get PATH`):
+  - `src/mame/coleco/coleco.cpp`: the BIOS at `0000`-`1FFF`, 1K of RAM
+    at `6000` mirrored to `7FFF`, the cartridge from `8000`; ports `80`
+    and `C0` set the controllers' mode, `A0`-`BF` the video chip (even
+    data, odd control), `E0`-`FF` the SN76489 when written and the
+    controllers when read (A1 picks which). The controllers' bits are in
+    `coleco_m.cpp`.
+  - `src/devices/bus/coleco/expansion/sgm.cpp`: the Super Game Module.
+    Its AY at 7.15909 MHz / 4 on ports `50` (register), `51` (write) and
+    `52` (read). Port `53` bit 0 puts 24K of RAM at `2000`-`7FFF`, and
+    port `7F` with bit 1 clear puts 8K of RAM over the BIOS. Both are off
+    at reset. MAME runs it as `mame coleco -exp sgm`, headless as the
+    kit's tools run it.
+  - `src/devices/bus/coleco/cartridge/megacart.cpp`: the MegaCart, 16K
+    pages, the last one fixed at `8000`, `C000` picked by a read of
+    `FFC0`-`FFFF`.
+  - `src/mame/msx/msx.cpp`: the video chip at `98` and `99`, the AY at
+    `A0`-`A2`. `src/mame/sega/sg1000.cpp`: the video chip at `80`-`BF`,
+    the SN76489 at `40`-`7F`, the pause button on the NMI.
+  - `src/devices/video/tms9928a.cpp`, `src/devices/sound/sn76496.cpp`
+    and `ay8910.cpp` for the chips.
+- **The BIOS is never shipped.** For the ColecoVision it is
+  `/BIOS/COLECO.ROM` on the card: the console's BIOS, which firmware 1.9
+  and later copies there from the console itself (8K). A plugin reads it
+  from there (`fs_find(&fs, "/BIOS/COLECO.ROM", &e)`, with `CARD` in
+  `cvcart_features()`), and if it's missing or not 8,192 bytes, says so
+  in its note, such as `Need /BIOS/COLECO.ROM: fw 1.9+`. Its README says
+  what to do: start the cart once with firmware 1.9 or later, or put
+  your own copy there. On the Mac, tests take it from the user's
+  `coleco.zip` (below, "Testing on the Mac first"). The MSX plugin uses
+  C-BIOS, which may be shipped. The SG-1000 has no BIOS.
+- **Which games it gets.** The menu gives `.rom` and `.col` files with
+  the ColecoVision header to the built-in ColecoVision plugin, so a
+  plugin for ColecoVision games opens another extension, such as `.sgm`,
+  until firmware 1.9 (`sdk-api.md`, "CMake").
 
 ## Arcade games
 

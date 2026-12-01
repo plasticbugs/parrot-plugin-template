@@ -46,6 +46,13 @@ reads the console's controller 2, for `cvf_input2()`. A Lua plugin uses
 `parrotcart_lua(target MAIN src/main.lua FILES ... HOME /FOLDER)` instead
 of `parrotcart_screen()` (`docs/lua.md`).
 
+The menu gives a `.rom` or `.col` file that has the ColecoVision header
+(`55 AA` or `AA 55`) to the built-in ColecoVision plugin, wherever it
+is, even in another plugin's `HOME` folder (firmware 1.4 to 1.8). A
+plugin for ColecoVision games, such as one with the Super Game Module,
+must open an extension of its own, for example `.sgm`, until firmware
+1.9 hands such games to it.
+
 ## The screen kernel
 
 `SDK/cvkernel.h`, `SDK/cvscreen.h`, `MH/vdp.h`. `src/main.c` in the kit is
