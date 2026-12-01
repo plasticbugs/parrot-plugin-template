@@ -325,6 +325,23 @@ set -e
 grep -q "one CPU a run" "$work/te.txt" && grep -q "no debugger: MAME needs -debug -debugger none" "$work/te.txt" &&
     ok "trace.lua stops on registers for two CPUs in a run, and on a MAME without -debug" || { fail "trace.lua's checks"; cat "$work/te.txt"; }
 
+# ---- mc_list: lists.bin's records, as test/host/host.c writes them
+cat > "$work/lists.c" <<'CEOF'
+#include "mame_compare.h"
+int main(int argc, char **argv) {
+    (void)argc;
+    FILE *f = fopen(argv[1], "wb");
+    const uint8_t a[3] = {0x9F, 0xBF, 0xDF}, b[2] = {0xFF, 0x00};
+    mc_list(f, mc_frame_ms(1, 59736, 3579545), a, 3, 0);
+    mc_list(f, mc_frame_ms(600, 59736, 3579545), b, 2, MC_LIST_CONTROLLER2 | MC_LIST_BACK_TO_BACK);
+    return fclose(f) != 0;
+}
+CEOF
+cc -std=c11 -Wall -Wextra -Werror -I"$here" "$work/lists.c" -o "$work/lists" && "$work/lists" "$work/lists.bin"
+[ "$(od -An -tx1 -v "$work/lists.bin" | tr -s ' \n' '  ')" = " 46 00 00 03 00 10 00 00 00 9f bf df 46 01 00 02 00 1c 27 00 01 ff 00 " ] &&
+    ok "mc_list: 'F' records, 16 ms after frame 1 and 10,012 after frame 600, controller 2 and back to back in the second" ||
+    fail "mc_list: $(od -An -tx1 -v "$work/lists.bin")"
+
 # ---- mc_script_load: 0 when it has the script, -1 when it can't read it
 set +e; "$work/model" "$work/b" -script "$work/no-such-script.txt" 2> "$work/ns.txt"; got=$?; set -e
 [ $got = 1 ] && grep -q "can't read" "$work/ns.txt" && ok "mc_script_load: a missing script is an error, not an empty one" ||

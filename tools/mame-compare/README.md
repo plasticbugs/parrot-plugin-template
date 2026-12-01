@@ -271,6 +271,27 @@ a cycle off, which a game that polls the status shows sooner or later.
   each CPU runs its timeslice ahead of the others, so times on different
   CPUs can go back. A model on lib/sched runs them in the same order.
 
+## The plugin's lists
+
+A model that runs a frame plugin's machine, and its mirror
+(`lib/tms9918`'s `mirror_frame()`), makes the lists the plugin would send
+the console. Written to `lists.bin`, as `test/host/host.c` writes a
+plugin's, `tools/mame-replay.sh` plays them to the SDK's real frame
+kernel in MAME, and `tools/listlevel.py` says how loud they are. So the
+console's side is checked over the same frames as the machine's.
+`mame_compare.h` writes the records:
+
+```c
+FILE *lists = fopen("out/lists.bin", "wb");
+// each frame n, after mirror_frame() made the list:
+mc_list(lists, mc_frame_ms(n, 59736, 3579545), list, len, MC_LIST_CONTROLLER2);
+```
+
+`MC_LIST_CONTROLLER2` when the plugin has `CONTROLLER2`, and
+`MC_LIST_BACK_TO_BACK` for a list that runs straight into the next.
+`mc_frame_ms()` is the time at frame n's end, which the replay and
+`listlevel.py` go by.
+
 ## What fails
 
 `compare.py` prints each part's matching frames and its first difference.
@@ -431,6 +452,8 @@ It checks that:
   `trace.lua` stops on registers for two CPUs in one run and on a MAME
   without `-debug`
 - `mc_script_load` fails on a script it can't read
+- `mc_list` writes `lists.bin`'s records byte for byte as
+  `test/host/host.c` does, with the time, controller 2 and back to back
 - `mame-dump.sh`, with a stand-in `mame`, passes every headless flag and
   `-seconds_to_run`, never `-fullscreen`, puts the zips in the rompath,
   and fails when MAME stops early; with `-media` it passes a cartridge

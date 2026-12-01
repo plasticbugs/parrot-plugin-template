@@ -789,7 +789,8 @@ an `item` for a member), so a difference shows the frame it starts.
   writes to log (a sound chip's registers). `mame-dump.sh` runs MAME
   headless with its `dump.lua` (a console's cartridge and slots with
   `-media cart game.col -media exp sgm`), the model writes the same
-  records with `mame_compare.h`, and `compare.py` gives each part's matching frames
+  records with `mame_compare.h` (and the plugin's lists, `mc_list()`,
+  for `tools/mame-replay.sh`), and `compare.py` gives each part's matching frames
   and first difference. Run a minute of attract mode, then a played
   game: the model's own bot plays, its inputs go into the script, and
   MAME plays the same script. `compare.py --taps` checks that the

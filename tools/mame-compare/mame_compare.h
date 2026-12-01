@@ -186,3 +186,30 @@ static inline unsigned mc_apply(unsigned held, unsigned masks, unsigned v) {
     if (!masks) return v;
     return (held & ~masks) | (v & masks);
 }
+
+// ---- lists.bin: a frame plugin's lists, from a model that runs the plugin's
+// own machine and mirror (lib/tms9918's mirror_frame) a frame at a time, for
+// tools/mame-replay.sh (the lists played to the SDK's real frame kernel in
+// MAME: the console's picture and sound) and tools/listlevel.py (how loud).
+// A record a list, as test/host/host.c writes them: 'F' (the frame
+// kernel's), 1 if the plugin has CONTROLLER2 (the replay then answers the
+// kernel's reads of controller 2), 0 (the screen kernel's sequence), the list's length
+// (u16), the time in milliseconds (u24), 1 if the list runs back to back
+// with the next, then the list.
+//
+//   FILE *lists = fopen("lists.bin", "wb");
+//   // each frame n, after mirror_frame() made the list:
+//   mc_list(lists, mc_frame_ms(n, 59736, 3579545), list, len, MC_LIST_CONTROLLER2);
+#define MC_LIST_CONTROLLER2  1          // mc_list's flags: the plugin reads controller 2
+#define MC_LIST_BACK_TO_BACK 2          // the list runs straight into the next (lists longer than a frame)
+static inline void mc_list(FILE *f, uint32_t ms, const uint8_t *list, size_t n, unsigned flags) {
+    const uint8_t h[9] = {'F', (uint8_t)(flags & MC_LIST_CONTROLLER2 ? 1 : 0), 0, (uint8_t)n, (uint8_t)(n >> 8),
+                          (uint8_t)ms, (uint8_t)(ms >> 8), (uint8_t)(ms >> 16), (uint8_t)(flags & MC_LIST_BACK_TO_BACK ? 1 : 0)};
+    fwrite(h, 1, 9, f);
+    fwrite(list, 1, n, f);
+}
+// the milliseconds at the end of frame `frame`, from power on: a frame of
+// `cycles` at `hz` (a ColecoVision: 59,736 at 3,579,545)
+static inline uint32_t mc_frame_ms(uint32_t frame, uint32_t cycles, uint32_t hz) {
+    return (uint32_t)((uint64_t)frame * cycles * 1000 / hz);
+}
