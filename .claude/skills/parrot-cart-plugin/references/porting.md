@@ -1348,13 +1348,18 @@ Put the same options on the plugin's `run` lines in `test/run.sh` and
   against the real kernel in MAME.
 
 Every MAME step needs the ColecoVision BIOS. MAME calls it `coleco.zip`,
-a zip holding `313_10031-4005_73108a.u2` (8,192 bytes, CRC 3aa93ef3).
-The kit can't include it, so ask the user which folder has theirs, and
-pass it as `MAME_ROMPATH`:
+a zip holding one file of 8,192 bytes with the CRC 3aa93ef3. The kit
+can't include it, so ask the user which folder has theirs, and pass it
+as `MAME_ROMPATH`:
 
 ```sh
 MAME_ROMPATH=/path/to/folder/with/coleco.zip test/run.sh
 ```
+
+MAME's name for the file in the zip is `313_10031-4005_73108a.u2`, but
+many sets name it `coleco.rom`, and MAME finds it by the CRC either way.
+Find it by the CRC too: a model that runs the BIOS gets it with
+`bios_extract OUT` (`tools/mame/bios.sh`), never by the file's name.
 
 Without it, `test/run.sh` skips the MAME steps, and it, `loudness.sh`,
 `mame-replay.sh` and `mame-controllers.sh` all say what's missing: no

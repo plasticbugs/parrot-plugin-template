@@ -61,8 +61,13 @@ You can also put it where MAME already looks: the `rompath` in its
 the test from. If MAME can't find it, `test/run.sh` says so and skips the
 MAME step, as `NO_MAME=1` does. It says what's missing: no
 `MAME_ROMPATH`, a folder that isn't there, no `coleco.zip` in it, or a
-`coleco.zip` without the BIOS in it (MAME wants
-`313_10031-4005_73108a.u2`, 8,192 bytes, CRC 3aa93ef3).
+`coleco.zip` without the BIOS in it (a file of 8,192 bytes with the CRC
+3aa93ef3; MAME finds it by the CRC, so its name in the zip can be
+MAME's `313_10031-4005_73108a.u2` or the `coleco.rom` many sets use).
+A model that runs the BIOS on the Mac gets the same file with
+`bios_extract OUT` from `tools/mame/bios.sh`, which looks for it by CRC
+in `CV_BIOS` (the file, or a zip with it), then in `coleco.zip` in each
+folder of `MAME_ROMPATH`.
 `tools/loudness.sh`, `tools/mame-replay.sh` and
 `tools/mame-controllers.sh` say the same (`tools/mame/bios.sh`).
 

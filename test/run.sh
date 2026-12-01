@@ -624,6 +624,50 @@ if wanted vendor; then
         echo "  FAIL: UBSan reported lib/, which --vendor builds without it"; status=1
     else echo "  lib/ (--vendor): no warnings, and nothing from UBSan"; fi
 fi
+# tools/mame/bios.sh's bios_extract finds the ColecoVision BIOS by its CRC,
+# whatever the file's name: a stand-in with the BIOS's size and CRC (8 KB of
+# 00s and 4 bytes that make the CRC 3aa93ef3), as coleco.rom in a coleco.zip
+if wanted bios-extract; then
+    echo bios-extract
+    b=$out/bios-extract
+    rm -rf "$b"; mkdir -p "$b/one" "$b/two" "$b/wrong"
+    python3 -I - "$b" <<'PY'
+import os, sys, zipfile, zlib
+b = sys.argv[1]
+def crc_with(tail):
+    return zlib.crc32(bytes(8188) + tail)
+# the 4 bytes: the CRC is affine in their bits, so solve for them over GF(2)
+c0 = crc_with(bytes(4))
+cols = [crc_with((1 << i).to_bytes(4, "little")) ^ c0 for i in range(32)]
+want = 0x3AA93EF3 ^ c0
+# Gaussian elimination: each bit of x is a column; reduce the 32 columns to a basis
+basis = {}                      # pivot bit -> (column value, the x bits that make it)
+for i, v in enumerate(cols):
+    x = 1 << i
+    for p in sorted(basis, reverse=True):
+        if v >> p & 1:
+            v ^= basis[p][0]; x ^= basis[p][1]
+    if v:
+        basis[v.bit_length() - 1] = (v, x)
+x, v = 0, want
+for p in sorted(basis, reverse=True):
+    if v >> p & 1:
+        v ^= basis[p][0]; x ^= basis[p][1]
+assert v == 0
+data = bytes(8188) + x.to_bytes(4, "little")
+assert zlib.crc32(data) == 0x3AA93EF3 and len(data) == 8192
+open(os.path.join(b, "standin.rom"), "wb").write(data)
+with zipfile.ZipFile(os.path.join(b, "two", "coleco.zip"), "w") as z:
+    z.writestr("coleco.rom", data)
+with zipfile.ZipFile(os.path.join(b, "wrong", "coleco.zip"), "w") as z:
+    z.writestr("313_10031-4005_73108a.u2", data[:-1] + bytes([data[-1] ^ 1]))
+PY
+    if (MAME_ROMPATH="$b/one;$b/wrong;$b/two"; unset CV_BIOS; bios_extract "$b/got.rom") && cmp -s "$b/got.rom" "$b/standin.rom" &&
+        ! (MAME_ROMPATH="$b/one;$b/wrong"; unset CV_BIOS; bios_extract "$b/no.rom" 2>/dev/null) &&
+        (CV_BIOS=$b/two/coleco.zip bios_extract "$b/got2.rom") && cmp -s "$b/got2.rom" "$b/standin.rom"; then
+        echo "  the BIOS by its CRC: coleco.rom in the third folder's coleco.zip, not the wrong CRC under MAME's name; CV_BIOS a zip"
+    else echo "  FAIL: bios_extract"; status=1; fi
+fi
 # (tools/new-plugin.py finds the end of the tests by this line's start)
 [ $status = 0 ] && if [ $have_mame = 1 ]; then echo "all checks passed (pictures: $out/*/screen.png)"
 else echo "all checks passed on the models, with no MAME step (above: why) (pictures: $out/*/screen.png)"; fi
