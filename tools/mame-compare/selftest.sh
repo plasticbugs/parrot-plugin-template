@@ -14,7 +14,9 @@
 #    turned by mame.rot (dump.lua's, from the screen's orientation) or a
 #    model's .rot, or by --rot, and not at all for a .pix without one.
 # 5. mame-dump.sh, with a stand-in `mame` that writes down how it was run,
-#    passes every headless flag and a time limit, and copies the zip in.
+#    passes every headless flag and a time limit, and copies the zip in;
+#    -media passes a cartridge and a slot before them, and refuses options
+#    that would change how MAME runs.
 # 6. mame-trace.sh, with a stand-in `mame` that runs the fake MAME with a
 #    fake debugger (as MAME 0.288's: tracelog writes for the CPU it shows),
 #    writes each CPU's trace with its registers, a run each, and the dasm.
@@ -236,6 +238,29 @@ FAKE_MAME_FAIL=1 PATH="$work/bin:$PATH" "$here/mame-dump.sh" "$desc" "$work/w/ou
 got=$?
 set -e
 [ $got = 1 ] && ok "mame-dump.sh fails when MAME stops early" || fail "mame-dump.sh exit $got when MAME stopped early"
+# -media: a cartridge (relative: made a full path) and a slot, before the headless flags, which stay
+echo cart > "$work/w/game one.col"
+cart=$(cd "$work/w" && pwd)/"game one.col"
+(cd "$work/w" && PATH="$work/bin:$PATH" "$here/mame-dump.sh" "$desc" "$work/w/outm" -roms some-set.zip \
+    -media cart "game one.col" -media -exp sgm -media ctrl2 "") > /dev/null || fail "mame-dump.sh -media"
+args=$work/w/outm/args.txt
+missing=
+for flag in SDL_VIDEODRIVER=dummy -video none -videodriver dummy -window -nomaximize -sound -nothrottle -skip_gameinfo \
+    -seconds_to_run; do
+    grep -qxF -- "$flag" "$args" || missing="$missing $flag"
+done
+[ "$(sed -n 2,8p "$args" | tr '\n' '|')" = "fakeboard|-cart|$cart|-exp|sgm|-ctrl2||" ] && [ -z "$missing" ] &&
+    [ "$(grep -n -x -- -video "$args" | cut -d: -f1)" -gt 8 ] && ! grep -qx -- -fullscreen "$args" &&
+    ok "mame-dump.sh -media: -cart with a full path, -exp sgm, an empty slot, then the headless flags" ||
+    fail "mame-dump.sh -media: missing$missing; $(tr '\n' ' ' < "$args")"
+refused=
+for o in fullscreen window nomaximize video videodriver sound seconds_to_run nothrottle rompath cfg_directory debug \
+    autoboot_script wavwrite readconfig; do
+    if PATH="$work/bin:$PATH" "$here/mame-dump.sh" "$desc" "$work/w/outx" -roms "$work/w/some-set.zip" -media "$o" 1 \
+        > /dev/null 2>&1; then refused="$refused $o"; fi
+done
+[ -z "$refused" ] && ok "mame-dump.sh -media refuses options that would change how MAME runs (-fullscreen, -video, ...)" ||
+    fail "mame-dump.sh -media let through:$refused"
 
 # ---- mame-trace.sh with a stand-in mame that runs the fake, with its debugger
 mkdir -p "$work/bin2"
@@ -283,6 +308,11 @@ FAKE_UNSTEADY=1 trace "$work/tru" -frames 2 > "$work/tru.txt" 2>&1; got=$?
 set -e
 [ $got = 1 ] && grep -q "dumped other bytes than the first" "$work/tru.txt" &&
     ok "mame-trace.sh fails when its runs don't dump the same (exit 1)" || { fail "unsteady runs: exit $got"; cat "$work/tru.txt"; }
+(cd "$work/w" && trace "$work/trm" -frames 2 -cpu :maincpu -media cart "game one.col" -media exp sgm) > /dev/null 2>&1 &&
+    grep -qxF -- "$cart" "$work/args.log" && [ "$(grep -A1 -x -- -exp "$work/args.log" | tail -n 1)" = sgm ] &&
+    ! grep -qx -- -fullscreen "$work/args.log" && grep -qxF -- -nomaximize "$work/args.log" &&
+    ok "mame-trace.sh -media: passed on to MAME, a file as a full path, still headless" ||
+    { fail "mame-trace.sh -media"; cat "$work/args.log"; }
 trace "$work/trd" -cpu none -dasm :maincpu 0x8000 0x800f > /dev/null 2>&1 && [ ! -e "$work/trd/trace-maincpu.txt" ] &&
     [ -s "$work/trd/dasm-maincpu-8000-800F.txt" ] && ok "mame-trace.sh -cpu none: the dasm only" || fail "mame-trace.sh -cpu none"
 mkdir -p "$work/te"

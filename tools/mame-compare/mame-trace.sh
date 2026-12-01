@@ -18,6 +18,8 @@
 #   -script FILE       the input script, as mame-dump.sh
 #   -loops             let MAME fold loops ("loops for N instructions")
 #   -seconds N         mame-dump.sh's time limit
+#   -media OPT VALUE   a media or slot option, as mame-dump.sh (-media cart
+#                      game.col, -media exp sgm). Again for more
 #
 # OUTDIR gets trace-TAG.txt for each CPU, dasm-TAG-FIRST-LAST.txt for each
 # dasm, and the run's mame.dump, mame.taps and mame.done.
@@ -30,12 +32,14 @@
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
 die() { echo "mame-trace.sh: $*" >&2; exit 2; }
-[ $# -ge 2 ] || die "usage: mame-trace.sh DESC OUTDIR [-roms ZIP]... [-from F] [-frames N] [-cpu TAG[=REG:SIZE,...]]... [-dasm TAG FIRST LAST]... [-script FILE] [-loops] [-seconds N]"
+[ $# -ge 2 ] || die "usage: mame-trace.sh DESC OUTDIR [-roms ZIP]... [-from F] [-frames N] [-cpu TAG[=REG:SIZE,...]]... [-dasm TAG FIRST LAST]... [-script FILE] [-loops] [-seconds N] [-media OPT VALUE]..."
 desc=$1; out=$2; shift 2
 [ -f "$desc" ] || die "no description $desc"
 abs() { (cd "$(dirname "$1")" && echo "$(pwd)/$(basename "$1")"); }
 desc=$(abs "$desc")
-roms=; from=0; frames=; cpus=; nocpu=; dasm=; script=; loops=; secs=
+nl='
+'
+roms=; from=0; frames=; cpus=; nocpu=; dasm=; script=; loops=; secs=; media=
 while [ $# -gt 0 ]; do
     case $1 in
     -roms) [ $# -ge 2 ] && [ -f "$2" ] || die "-roms needs a zip"; roms="$roms -roms $(abs "$2")"; shift 2 ;;
@@ -47,6 +51,10 @@ while [ $# -gt 0 ]; do
     -script) [ -f "$2" ] || die "no script $2"; script=$(abs "$2"); shift 2 ;;
     -loops) loops=1; shift ;;
     -seconds) secs=$2; shift 2 ;;
+    -media) [ $# -ge 3 ] || die "-media OPT VALUE"
+        case $2$3 in *"$nl"*) die "-media: a new line" ;; esac
+        v=$3; [ ! -f "$v" ] || v=$(abs "$v")      # (MAME runs in another folder)
+        media="${media:+$media$nl}-media$nl$2$nl$v"; shift 3 ;;
     *) die "what is $1?" ;;
     esac
 done
@@ -90,10 +98,14 @@ for r in $runs; do
     echo "== mame-trace.sh: frames $((from + 1)) to $frames:$(echo " $these" | sed 's/=[^ ]*//g; s/^ *$/ no trace, dasm only/')" >&2
     # (MAME runs in the run's folder: the debugger writes its files there)
     # shellcheck disable=SC2086
-    (cd "$run" && MC_TRACE="$here/trace.lua" MC_TRACE_CPUS="$these" MC_TRACE_FROM="$from" \
+    (cd "$run" && set -- && if [ -n "$media" ]; then while IFS= read -r a; do set -- "$@" "$a"; done <<EOF
+$media
+EOF
+    fi &&
+    MC_TRACE="$here/trace.lua" MC_TRACE_CPUS="$these" MC_TRACE_FROM="$from" \
         MC_TRACE_DASM="$([ -z "$first" ] && echo "$dasm")" MC_TRACE_LOOPS="$loops" \
         "$here/mame-dump.sh" "$desc" "$run/dump" $roms -frames "$frames" -pixevery 0 -debug \
-        ${script:+-script "$script"} ${secs:+-seconds "$secs"} > /dev/null) || { status=1; break; }
+        ${script:+-script "$script"} ${secs:+-seconds "$secs"} "$@" > /dev/null) || { status=1; break; }
     if [ -z "$first" ]; then
         first=$run
         for x in dump taps done; do [ ! -f "$run/dump/mame.$x" ] || cp "$run/dump/mame.$x" "$out/"; done

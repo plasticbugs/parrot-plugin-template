@@ -60,6 +60,25 @@ the same. `-wav FILE` records MAME's sound as well, and `-debug` turns on
 its debugger, headless (`mame-trace.sh` uses it). The script exits 1 if
 MAME stopped before the last frame, with the end of `mame.log`.
 
+`-media OPT VALUE` gives MAME one of the system's media or slot options,
+as `-OPT VALUE`. Again for more. A console takes its game this way, and
+a slot its device:
+
+```sh
+tools/mame-compare/mame-dump.sh coleco-sgm.desc out -roms ~/roms/coleco.zip \
+    -media cart game.col -media exp sgm -frames 1800
+```
+
+That is a ColecoVision with the Super Game Module in its expansion slot
+(`mame coleco -listslots` names a system's slots, `-listmedia` its
+media). A VALUE that is a file goes as a full path. An empty one
+(`-media exp ""`) leaves the slot empty. The options go before the
+headless flags, so those win, and the script refuses options that would
+change how MAME runs rather than what it runs: the window and video,
+sound, the time limit and throttle, paths and folders, the config, the
+debugger, autoboot, and recording (`-media fullscreen 1` stops with an
+error). `mame-trace.sh` takes `-media` too and passes it on.
+
 ## The description
 
 One line each, `#` to the end of a line is a comment, and a part's name
@@ -362,7 +381,12 @@ It checks that:
 - `mc_script_load` fails on a script it can't read
 - `mame-dump.sh`, with a stand-in `mame`, passes every headless flag and
   `-seconds_to_run`, never `-fullscreen`, puts the zips in the rompath,
-  and fails when MAME stops early
+  and fails when MAME stops early; with `-media` it passes a cartridge
+  (as a full path, with a space in its name), a slot and an empty slot
+  before the headless flags, which are all still there, and it refuses
+  `-media` with 14 options that would change how MAME runs (`fullscreen`,
+  `window`, `video`, `seconds_to_run`, `rompath`, `debug`, ...).
+  `mame-trace.sh -media` passes them on, headless
 
 ## How it was proven
 

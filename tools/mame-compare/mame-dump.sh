@@ -14,6 +14,13 @@
 #                  trace (mame-trace.sh); dump.lua skips the frame_done it
 #                  calls at time 0
 #   -seconds N     the time limit (default: frames / fps + 30)
+#   -media OPT VALUE
+#                  MAME's -OPT VALUE: a media or slot option of the system, as
+#                  -media cart game.col or -media exp sgm (a ColecoVision with
+#                  the Super Game Module). VALUE is made a full path when it is
+#                  a file. Again for more. Options that would change how MAME
+#                  runs (the display, sound, time, paths, debugger, recording)
+#                  are refused, and the headless flags come after these.
 #
 # MAME always runs headless: SDL's dummy video driver, no video, no window
 # that could take the screen, no sound, no throttle, and -seconds_to_run so
@@ -23,10 +30,31 @@
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
 die() { echo "mame-dump.sh: $*" >&2; exit 2; }
-[ $# -ge 2 ] || die "usage: mame-dump.sh DESC OUTDIR [-roms ZIP]... [-frames N] [-script FILE] [-pixevery N] [-wav FILE] [-debug] [-seconds N]"
+[ $# -ge 2 ] || die "usage: mame-dump.sh DESC OUTDIR [-roms ZIP]... [-frames N] [-script FILE] [-pixevery N] [-wav FILE] [-debug] [-seconds N] [-media OPT VALUE]..."
 desc=$1; out=$2; shift 2
 [ -f "$desc" ] || die "no description $desc"
-roms=; frames=; script=; pixevery=; wav=; debug=; secs=
+abs() { (cd "$(dirname "$1")" && echo "$(pwd)/$(basename "$1")"); }
+nl='
+'
+# a media or slot option: its name checked, its value a full path if it's a file
+media_opt() {
+    o=${1#-}
+    case $o in
+    ''|*[!a-z0-9_:.]*) die "-media $1: not a MAME option name" ;;
+    esac
+    case ${o#no} in
+    window*|maximize*|full*|video*|sound*|audio*|samplerate*|seconds_to_run|str|throttle*|frameskip|fs|speed|\
+    refreshspeed|rompath|rp|*path|*_directory|autoboot*|debug*|wavwrite|aviwrite|mngwrite|snapname|readconfig|\
+    skip_gameinfo|keepaspect|switchres|resolution*|screen*|view*|console|plugin*|script|record|playback|state|autosave|\
+    sdl*|gl*|bgfx*|ui*|*config*|*provider|language)
+        die "-media $1: that would change how MAME runs (headless, timed, in its own folders), not what it runs" ;;
+    esac
+    v=$2
+    case $v in *"$nl"*) die "-media $1: a value with a new line" ;; esac
+    [ ! -f "$v" ] || v=$(abs "$v")
+    media="${media:+$media$nl}-$o$nl$v"
+}
+roms=; frames=; script=; pixevery=; wav=; debug=; secs=; media=
 while [ $# -gt 0 ]; do
     case $1 in
     -roms) [ $# -ge 2 ] || die "-roms needs a zip"; roms="$roms
@@ -37,6 +65,7 @@ $2"; shift 2 ;;
     -wav) wav=$2; shift 2 ;;
     -debug) debug=1; shift ;;
     -seconds) secs=$2; shift 2 ;;
+    -media) [ $# -ge 3 ] || die "-media OPT VALUE"; media_opt "$2" "$3"; shift 3 ;;
     *) die "what is $1?" ;;
     esac
 done
@@ -71,9 +100,16 @@ printf '%s\n' "$roms" | while IFS= read -r z; do
 done
 mkdir "$rp/cfg" "$rp/nvram" "$rp/snap"
 
+# the -media options, as arguments (before the headless flags, so those win)
+set --
+if [ -n "$media" ]; then
+    while IFS= read -r a; do set -- "$@" "$a"; done <<EOF
+$media
+EOF
+fi
 status=0
 MC_DESC="$desc" MC_OUT="$out" MC_FRAMES="$frames" MC_SCRIPT="$script" MC_PIXEVERY="$pixevery" \
-SDL_VIDEODRIVER=dummy mame "$system" -noreadconfig -rompath "$rp" ${debug:+-debug -debugger none} \
+SDL_VIDEODRIVER=dummy mame "$system" "$@" -noreadconfig -rompath "$rp" ${debug:+-debug -debugger none} \
     -video none -videodriver dummy -window -nomaximize -sound none \
     -nothrottle -frameskip 0 -skip_gameinfo -seconds_to_run "$secs" \
     -cfg_directory "$rp/cfg" -nvram_directory "$rp/nvram" -snapshot_directory "$rp/snap" \
