@@ -266,17 +266,20 @@ uses RAM too. Here's what each feature adds to a plugin with no features
 
 | Features | Code | Data |
 |---|---|---|
-| `PADS` | 41.7K | 4.8K |
-| `KEYBOARD` | 32.5K | 3.8K |
-| `MOUSE` | 30.2K | 3.7K |
-| `MIDI_IN` | 28.9K | 3.4K |
-| `MIDI_OUT` | 14.1K | 7.1K |
-| `PADS MIDI_OUT` | 53.8K | 12.0K |
-| all five USB features | 60.8K | 13.2K |
+| `PADS` | 34.1K | 7.0K |
+| `KEYBOARD` | 20.1K | 4.1K |
+| `MOUSE` | 19.5K | 4.0K |
+| `MIDI_IN` | 19.4K | 3.7K |
+| `MIDI_OUT` | 11.8K | 6.8K |
+| `PADS MIDI_OUT` | 43.9K | 14.0K |
+| all five USB features | 46.7K | 15.2K |
 
 Most of that is the USB host code, which the host features share, so
-each one after the first adds only a few KB. `PSRAM` and `CARD` only
-cost what your plugin calls.
+each one after the first adds only a few KB. The SDK builds its USB code
+for size (`-Os`), since it runs from a 1 ms interrupt on core 0; at the
+plugin's own `-O3` it would take about half as much again
+(`sdk/firmware/revc/sdk/README.md`). `PSRAM` and `CARD` only cost what
+your plugin calls.
 
 ## Trying it on a Mac
 

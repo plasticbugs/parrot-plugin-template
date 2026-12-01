@@ -86,6 +86,26 @@
 set(CVSDK_DIR ${CMAKE_CURRENT_LIST_DIR})
 get_filename_component(CVSDK_REVC ${CMAKE_CURRENT_LIST_DIR}/.. ABSOLUTE)
 
+# The USB code (TinyUSB and the SDK's USB files) is built for size. It runs on
+# core 0, from a 1 ms timer interrupt, and doesn't need the speed. At -O3,
+# TinyUSB's RP2 host driver that polls every interrupt endpoint in software
+# costs about 17K more, which took a dozen plugins past 0x2007EC00.
+# -DCVUSB_OPTIMIZE= (empty) builds it with the plugin's own flags again.
+set(CVUSB_OPTIMIZE "-Os" CACHE STRING "the USB code's optimisation (core 0 only); empty: the plugin's own flags")
+
+# cvusb_small(TARGET source...): CVUSB_OPTIMIZE for TinyUSB's sources and these
+function(cvusb_small TARGET)
+    if (NOT CVUSB_OPTIMIZE)
+        return()
+    endif()
+    set(src ${ARGN})
+    if (PICO_TINYUSB_PATH)
+        file(GLOB_RECURSE tusb ${PICO_TINYUSB_PATH}/src/*.c)
+        list(APPEND src ${tusb})
+    endif()
+    set_property(SOURCE ${src} TARGET_DIRECTORY ${TARGET} APPEND PROPERTY COMPILE_OPTIONS ${CVUSB_OPTIMIZE})
+endfunction()
+
 # the kernel's image and the handoff, once a build directory
 function(cvkernel_generate)
     get_property(done DIRECTORY PROPERTY CVKERNEL_GEN)
@@ -210,6 +230,8 @@ function(cvpad_use TARGET)
         message(FATAL_ERROR "cvpad_use(${TARGET}) with cvcart_features()'s USB features: PADS there takes its place")
     endif()
     target_sources(${TARGET} PRIVATE ${CVSDK_DIR}/cvpad.c ${CVSDK_DIR}/swpro.c ${CVSDK_DIR}/hidpad.c ${CVSDK_DIR}/xinput.c)
+    cvusb_small(${TARGET} ${CVSDK_DIR}/cvpad.c ${CVSDK_DIR}/swpro.c ${CVSDK_DIR}/hidpad.c ${CVSDK_DIR}/xinput.c
+        ${CVSDK_REVC}/midihello/tinyusb_fix/hub.c)
     if (NOT CVPAD_TINYUSB_VENDORED)
         # the pico-sdk's TinyUSB 0.18 (no cvpad_tinyusb.cmake): its hub
         # driver asks for the hub descriptor with wValue 0, which a VIA
@@ -307,6 +329,7 @@ function(cvcart_features TARGET)
             list(APPEND usb_src ${CVSDK_DIR}/cvusb_midi.c)
         endif()
         target_sources(${TARGET} PRIVATE ${usb_src})
+        cvusb_small(${TARGET} ${usb_src})
         target_include_directories(${TARGET} BEFORE PRIVATE ${CVSDK_DIR}/cvusb_tusb)
         target_include_directories(${TARGET} PRIVATE ${CVSDK_DIR})
         target_link_libraries(${TARGET} pico_stdlib hardware_timer)

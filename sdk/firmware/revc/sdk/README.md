@@ -160,18 +160,22 @@ for (;;) {
 - Calling a getter for a feature that's off is a build error that names
   the switch (`cvusb.h`, using GCC's `error` attribute).
 - Here's what each feature costs, compared with a plugin with none (GCC
-  9.2.1, `-O3`). A plugin runs from RAM, so its code uses RAM too. Most
-  of the cost is TinyUSB's host code, which the host features share:
+  9.2.1). A plugin runs from RAM, so its code uses RAM too. Most of the
+  cost is TinyUSB's host code, which the host features share. The SDK
+  builds the USB code with `-Os` (`CVUSB_OPTIMIZE` in `cvplugin.cmake`):
+  it runs on core 0 from a 1 ms interrupt and doesn't need the speed.
+  `-DCVUSB_OPTIMIZE=` builds it with the plugin's own flags, `-O3` in the
+  last column:
 
-  | Features | Code | Data |
-  |---|---|---|
-  | `PADS` | 41.7K | 4.8K |
-  | `KEYBOARD` | 32.5K | 3.8K |
-  | `MOUSE` | 30.2K | 3.7K |
-  | `MIDI_IN` | 28.9K | 3.4K |
-  | `MIDI_OUT` | 14.1K | 7.1K |
-  | `PADS MIDI_OUT` | 53.8K | 12.0K |
-  | all five | 60.8K | 13.2K |
+  | Features | Code | Data | Code at `-O3` |
+  |---|---|---|---|
+  | `PADS` | 34.1K | 7.0K | 53.1K |
+  | `KEYBOARD` | 20.1K | 4.1K | 38.5K |
+  | `MOUSE` | 19.5K | 4.0K | 36.3K |
+  | `MIDI_IN` | 19.4K | 3.7K | 35.0K |
+  | `MIDI_OUT` | 11.8K | 6.8K | 14.3K |
+  | `PADS MIDI_OUT` | 43.9K | 14.0K | 65.1K |
+  | all five | 46.7K | 15.2K | 72.0K |
 
   `PSRAM` and `CARD` cost only what the plugin calls. The Xbox pads
   added about 5.8K of code and 2.1K of data to `PADS` after this table

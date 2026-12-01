@@ -76,3 +76,8 @@ also, from elsewhere:
       driver, usbh 19597d5a), a pad replugged between two hub port reads
       found again, a port the hub keeps turning off given up on, and
       SET_IDLE 32 ms for HID pads. Not yet on the cart's main
+  firmware/revc/sdk/cvplugin.cmake
+      the kit's own: cvusb_small() and CVUSB_OPTIMIZE (-Os by default),
+      TinyUSB's sources and the SDK's USB files built for size, from
+      cvpad_use() and cvcart_features(). Not in the cart's repository yet:
+      put it there before the next tools/update-sdk.sh

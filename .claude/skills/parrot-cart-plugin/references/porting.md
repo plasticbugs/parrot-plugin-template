@@ -1294,6 +1294,8 @@ files with the rest.
   is fine for a sound CPU or a console's Z80, not for a board that has
   to match MAME cycle for cycle (`lib/z80lite/README.md`, "Which Z80").
 - If it doesn't fit below `0x2007EC00`, try `-Os` for cold code first.
+  The SDK already builds its USB code (TinyUSB, `cvpad`, `cvusb`) with
+  `-Os`, which `-DCVUSB_OPTIMIZE=` turns off.
   `XIP` (run from flash) is the last step, and the code that talks to the
   console still has to be in RAM (`cvxip.h`).
 
