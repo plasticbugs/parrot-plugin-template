@@ -9,7 +9,7 @@ picture, so it comes out as the machine would show it, sprites and all.
 
 | File | What |
 |---|---|
-| `tms.h`, `tms.c` | the emulated chip: the two ports, the address and read-ahead, the registers, and the status byte (F, 5S, C and the fifth sprite's number) worked out at each vblank |
+| `tms.h`, `tms.c` | the emulated chip: the two ports, the address and read-ahead, the registers, and the status byte (F, 5S, C and the fifth sprite's number) worked out a line at a time, as MAME's is |
 | `mirror.h`, `mirror.c` | the lists: what changed in video RAM and the registers, most visible first, within each list's budget, and what the console should already hold, sent again |
 | `test.c` | the smoke test (`lib/test.sh`) |
 | `bench.c` | the cost on the cart, for `tools/armcount` |
@@ -42,7 +42,8 @@ mirror_reset(&mirror);
 | SG-1000 | even ports in $80-$BF ($BE) | odd ports in $80-$BF ($BF) | INT (the pause button is the NMI) |
 
 That is MAME 0.288's `coleco.cpp` (`map(0xa0, 0xa1).mirror(0x1e)`),
-`msx.cpp` and `sg1000.cpp`. A ColecoVision board with `lib/z80lite`:
+`msx.cpp` and `sg1000.cpp`. A ColecoVision board with `lib/z80lite`
+(for the status a line at a time, add the beam: "The status", below):
 
 ```c
 static uint8_t cv_in(z80lite_t *z, uint16_t port) {
@@ -92,17 +93,65 @@ The MSX plugin's frame, which other machines can copy:
    3,579,545 Hz.
 3. The sound bytes (`lib/ay2sn`), then `mirror_frame()`.
 
-`tms_vblank()` sets F and works out 5S, C and the fifth sprite's number
-from the sprite table as it is then. The chip, and MAME, do that line by
-line while they draw. So a program that polls the status during the
-picture (for a split screen), or that changes its sprites mid-frame and
-reads 5S or C, sees the frame's end. The picture is the same: the console
+The picture is the same whenever the program changed things: the console
 shows video RAM and the registers as they were when `mirror_frame()` ran.
+The status isn't (below).
 
-One difference from the chip: 5S is set even when the program hasn't read
-the status since the last vblank, where the datasheet and MAME leave it
-clear until F has been read. Games read the status in their interrupt
-every frame, so it hardly ever shows.
+### The status
+
+The chip works the status out a line at a time as it draws, and `tms.c`
+does it the same way, as MAME 0.288's `tms9928a.cpp` does:
+
+- At each of the 192 picture lines the chip looks through the sprite
+  table and stops at the end mark (Y 208), at the line's fifth sprite,
+  or after all 32. Where it stopped is the line's number.
+- While 5S is clear, each line puts its number in bits 0-4. A fifth
+  sprite on the line sets 5S, but only while F is clear: a program that
+  hasn't read the status since the last vblank gets no 5S.
+- Two of the line's first four sprites with a pixel at the same place on
+  the screen set C, whatever their colours (colour 0 too).
+- A status read clears F, 5S and C and leaves the last line's number in
+  bits 0-4 (`vdp.fifth`).
+- In text mode a line's number is 31 and the status stays as it is. With
+  the screen off the lines change nothing.
+
+When each line is worked out depends on `vdp.beam`. Set it, after
+`tms_reset()`, to a function that says how many picture lines (0 to 192)
+the chip has drawn this frame, and the lines are worked out as the beam
+passes them: before each status read, and before each write that changes
+what the lines after it see (a byte of the sprite table or of the sprite
+patterns, R1, R5 or R6). A program that reads the status mid-picture, or
+moves its sprites mid-picture and reads C or 5S, then sees what it would
+on the machine. Pitfall II's collision bit needs it to match MAME.
+
+`tms_lines_by(now, f_at)` is that count from the CPU's cycle and the
+cycle this frame's F comes at. The chip looks at line y's sprites
+`(193 - y) * 228` cycles before F (MAME times both at the line's 37th
+pixel). On a ColecoVision F first comes at cycle 57,252 from power on,
+and every 59,736 after (`tools/mame-compare/README.md`, "Frame timing").
+Call `tms_vblank()` at the cycle F comes, and move `f_at` on to the next
+F before the CPU runs again, so the new frame's lines start from 0. With
+`lib/z80`:
+
+```c
+static uint64_t next_f = 57252;                     // a ColecoVision's first F
+static int beam(void *ctx) { (void)ctx; return tms_lines_by(z80_total(0), next_f); }
+
+tms_reset(&vdp);
+vdp.beam = beam;
+// each frame: the Z80 to next_f, then
+tms_vblank(&vdp);
+next_f += 59736;
+z80_set_nmi(0, tms_irq(&vdp));
+```
+
+Without `beam`, `tms_vblank()` works out the whole frame's lines at once
+from the sprite table as it is then. That costs less, and a game that
+reads the status in its interrupt and doesn't move sprites mid-picture
+sees the same. A program that polls the status during the picture (for
+a split screen), or moves sprites mid-picture and reads 5S or C, sees the
+frame's end. A board that writes `vdp.vram` or `vdp.reg` itself, not
+through the ports, sets `vdp.spr_stale = true` after it.
 
 ### A list
 
@@ -189,7 +238,10 @@ cover a border) shows them flickering.
 The cart's MSX plugin (`parrot-plugin-msx` at 1909886, version 0.1.5,
 `src/tms.c` and `src/mirror.c`). The plugin as a whole is GPL-3.0
 because of its Z80 core, but these files were written for Parrot Cart
-and are MIT here.
+and are MIT here. The status a line at a time came later, from the
+Super Game Module plugin's `src/cv.c` (MIT), which matched MAME 0.288
+frame for frame on seven games with it. MAME's `tms9928a.cpp` (BSD
+3-Clause) is what it follows; no code was taken from it.
 
 What changed on the way:
 
@@ -235,9 +287,20 @@ Here, `test.c` (`lib/test.sh` runs it):
   fifth's number, the first such line winning, $D0 ending the table,
   sprites above the top, collisions by one pixel and not, the fifth
   sprite not colliding, the early clock and the right edge, 16x16
-  magnified, a blanked screen and text mode, 5S not yet read. Then 40,000 random tables against a model
+  magnified, a blanked screen and text mode, 5S not yet read, and a
+  read leaving the last line's number. Then 40,000 random tables against a model
   of MAME 0.288's `tms9928a.cpp`, which works the status out line by
   line: every status the same (27,489 with 5S, 25,536 with C).
+- With the beam (14 checks): sprites that touch until line 104 and are
+  then moved apart give C (and without the beam, not); moved together
+  after their lines were drawn, C the frame after; F unread, no 5S but
+  the number; reads mid-picture; the screen off, text mode and R5 moved
+  mid-picture. Then 20,000 frames of random tables with up to 8 changes
+  each at random lines, through the ports (sprite bytes, sprite
+  patterns, R1, R5, R6, status reads, F set and not), against a model of
+  `tms9928a.cpp`'s `update_line` run a line at a time: every read, and
+  every frame's status and number, the same (9,896 reads mid-picture,
+  8,636 frames with 5S, 5,553 with C).
 - 4,000 frames of random traffic as games make it (scenes filled with
   the screen off, sprites, names, tables flipped, registers, reads), and
   1,000 more with lists from 660. Every list is checked against the
@@ -285,14 +348,21 @@ tools/armcount/build.sh /tmp/tmsbench.elf lib/tms9918/bench.c --hot lib/tms9918/
 | | Time a list at 150 MHz |
 |---|---|
 | on average | 0.45 ms |
-| 99% of lists | under 1.87 ms |
-| the worst (the lists while the console catches up after a scene change) | 2.45 ms |
+| 99% of lists | under 1.97 ms |
+| the worst (the lists while the console catches up after a scene change) | 2.57 ms |
 
 With `-DBENCH_TURNS` (sprites taking turns, after the `--`; the bench's
-random tables crowd lines in most lists) it is 0.54 ms on average and
-2.52 ms at worst.
+random tables crowd lines in most lists) it is 0.55 ms on average and
+2.63 ms at worst.
+
+The bench has no beam: `tms_vblank()` works out each frame's lines. The
+status a line at a time cost 0.01 ms a list on average over the status
+once a frame before it, and 0.11 ms in the worst list, most of it a test
+for the beam in each of a scene change's 2,731 writes a list. With the
+beam, each write that changes a byte of the sprite table or patterns
+also asks the board where the beam is.
 
 That includes the bench's writes through `tms_write_data()`. The code is
-4.8 KB at `-O3` (and `lib/ay2sn`'s 4.4 KB). A `tms_t` is 16.4 KB, a
-`mirror_t` 16.5 KB, the list 4 KB, and `tms_vblank()` keeps 1.1 KB of
-tables (static, not on core 0's small stack).
+7.2 KB at `-O3` (`tms.c` 2.8 KB, `mirror.c` 4.4 KB; `lib/ay2sn`'s is
+4.4 KB). A `tms_t` is 17.6 KB, with 1.1 KB of it the sprites on each
+line, a `mirror_t` 16.6 KB, and the list 4 KB.

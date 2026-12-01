@@ -24,6 +24,10 @@
 //             machine's table and status as they were; 4 or fewer, or the
 //             switch off, and the console has the machine's table; and the
 //             traffic run again with it on
+//   lines     the status with the beam (t.beam): sprites moved and the
+//             status read mid-picture, made by hand, then random changes at
+//             random lines through the ports against tms9928a.cpp's
+//             update_line run a line at a time
 //
 // From the kit's folder (lib/test.sh builds it the same way):
 //   cc -std=c11 -O1 -g -fsanitize=address,undefined -Wall -Wextra -I lib
@@ -133,6 +137,7 @@ static void sprite(int n, int y, int x, int name, int colour) {
     s[1] = (uint8_t)x;
     s[2] = (uint8_t)name;
     s[3] = (uint8_t)colour;
+    t.spr_stale = true;                         // (written straight into video RAM, not through the ports)
 }
 static uint8_t status_now(void) {
     t.status = 0;
@@ -238,7 +243,8 @@ static void test_status(void) {
     sprite(4, 0xC0, 0, 0, 0);
     tms_vblank(&t);
     CHECK(t.status == (0x80 | 0x40 | 4), "5S unread keeps its number: %02X", t.status);
-    CHECK(tms_read_status(&t) == (0x80 | 0x40 | 4) && t.status == 4, "a read leaves the number: %02X", t.status);
+    // a read leaves the last line's number (MAME's m_FifthSprite): line 191 looked at all 32, no end mark
+    CHECK(tms_read_status(&t) == (0x80 | 0x40 | 4) && t.status == 31, "a read leaves the last line's number: %02X", t.status);
 }
 
 // ---- the status: random tables against MAME's way -----------------------------------------
@@ -815,6 +821,258 @@ static void test_turns(void) {
            "4 or fewer and off as the machine\n");
 }
 
+// ---- the status a line at a time, with the beam ---------------------------------------------
+// tms9928a.cpp's update_line for picture line y, the sprite part: what it
+// does to the status and m_FifthSprite, from video RAM and the registers
+// as they are when the beam is at that line
+static void mame_line(const uint8_t *vram, const uint8_t reg[8], int y, uint8_t *status, uint8_t *fifth_sprite) {
+    if (!(reg[1] & 0x40)) return;               // the screen off: the backdrop, nothing else
+    if ((reg[1] & 0x50) != 0x40) {
+        *fifth_sprite = 31;
+        return;
+    }
+    const uint16_t sat = (uint16_t)((reg[5] & 0x7F) << 7), spt = (uint16_t)((reg[6] & 7) << 11);
+    const int size = reg[1] & 2 ? 16 : 8, mag = reg[1] & 1, height = size * (mag + 1);
+    uint8_t drawn[32 + 256 + 32] = {0};
+    int num = 0, fifth = 0;
+    for (int a = 0; a < 128; a += 4) {
+        int sy = vram[sat + a];
+        *fifth_sprite = (uint8_t)(a / 4);
+        if (sy == 208) break;
+        if (sy > 0xE0) sy -= 256;
+        sy++;
+        if (sy <= y && y < sy + height) {
+            int sx = vram[sat + a + 1];
+            const uint8_t code = vram[sat + a + 2], col = vram[sat + a + 3];
+            uint16_t pat = (uint16_t)(spt + (size == 16 ? code & ~3 : code) * 8);
+            if (++num == 5) {
+                fifth = 1;
+                break;
+            }
+            pat = (uint16_t)(pat + (mag ? ((y - sy) & 0x1F) >> 1 : (y - sy) & 0x0F));
+            uint8_t p = vram[pat & 0x3FFF];
+            if (col & 0x80) sx -= 32;
+            for (int s = 0; s < size; s += 8) {
+                for (int i = 0; i < 8; p = (uint8_t)(p << 1), i++) {
+                    int ci = sx + (mag ? i * 2 : i) + 32;
+                    for (int z = 0; z <= mag; ci++, z++)
+                        if ((p & 0x80) && ci >= 32 && ci < 32 + 256) {
+                            if (drawn[ci]) *status |= 0x20;
+                            drawn[ci] = 1;
+                        }
+                }
+                p = vram[(pat + 16) & 0x3FFF];
+                sx += mag ? 16 : 8;
+            }
+        }
+    }
+    if (!(*status & 0x40)) {
+        *status = (uint8_t)((*status & 0xE0) | *fifth_sprite);
+        if (fifth && !(*status & 0x80)) *status |= 0x40;
+    }
+}
+
+static int beam_at;                             // the lines the test's beam has passed
+static int test_beam(void *ctx) {
+    (void)ctx;
+    return beam_at;
+}
+
+// a still picture with sprites put through the ports, the beam on
+static void beam_scene(uint8_t r1) {
+    scene(r1);
+    t.beam = test_beam;
+    beam_at = 0;
+    t.status = 0;
+}
+static void move_x(int n, int x) { set_write((uint16_t)(0x1B00 + 4 * n + 1)); tms_write_data(&t, (uint8_t)x); }
+
+static void test_status_lines(void) {
+    // the beam's lines by the cycle: a ColecoVision's first F at 57,252, line 0 at 13,248
+    CHECK(tms_lines_by(13247, 57252) == 0 && tms_lines_by(13248, 57252) == 1 && tms_lines_by(13248 + 191 * 228, 57252) == 192 &&
+              tms_lines_by(57252, 57252) == 192 && tms_lines_by(0, 57252) == 0 && tms_lines_by(5, 100) == 192,
+          "tms_lines_by");
+
+    // two sprites touching on lines 100-107, one moved away once the beam is at line 104: C, as the lines saw it
+    beam_scene(0x40);
+    memset(t.vram + 0x3800, 0x80, 8);           // pattern 0: its left column
+    memset(t.vram + 0x3808, 0x01, 8);           // pattern 1: its right column
+    put_sprite(0, 99, 107, 15);                 // (put_sprite gives sprite n pattern n)
+    put_sprite(1, 99, 100, 15);                 // its right column at 107 too
+    end_sprites(2);
+    beam_at = 104;
+    move_x(1, 120);
+    tms_vblank(&t);
+    CHECK(t.status == (0x80 | 0x20 | 2), "touching until line 104, then apart: %02X", t.status);
+    // the same frame without the beam: the frame's end, apart
+    t.beam = NULL;
+    t.status = 0;
+    move_x(1, 100);
+    move_x(1, 120);
+    tms_vblank(&t);
+    CHECK(t.status == (0x80 | 2), "without the beam, the sprites as they are at the end: %02X", t.status);
+    // moved into each other below line 108's start: no C this frame, C the next
+    t.beam = test_beam;
+    t.status = 0;
+    beam_at = 120;
+    move_x(1, 100);
+    tms_vblank(&t);
+    CHECK(t.status == (0x80 | 2), "touching from line 120 on, after they were drawn: %02X", t.status);
+    beam_at = 0;                                // (the next frame: the beam at its top)
+    (void)tms_read_status(&t);
+    tms_vblank(&t);
+    CHECK(t.status == (0x80 | 0x20 | 2), "touching, the frame after: %02X", t.status);
+
+    // a fifth sprite sets 5S only while F is clear; the number goes on changing
+    beam_scene(0x40);
+    memset(t.vram + 0x3800, 0xFF, 8 * 8);
+    for (int i = 0; i < 5; i++) put_sprite(i, 49, 40 * i, 15);
+    end_sprites(5);
+    t.status = 0x80;                            // F not read since the last vblank
+    tms_vblank(&t);
+    CHECK(t.status == (0x80 | 5), "F set: no 5S, the last line's number: %02X", t.status);
+    CHECK(tms_read_status(&t) == (0x80 | 5) && t.status == 5, "the read: %02X", t.status);
+    tms_vblank(&t);
+    CHECK(t.status == (0x80 | 0x40 | 4), "F read: 5S with sprite 4: %02X", t.status);
+
+    // a read mid-picture sees the lines so far, and the lines after it set 5S again
+    beam_scene(0x40);
+    memset(t.vram + 0x3800, 0xFF, 32 * 8);
+    for (int i = 0; i < 5; i++) put_sprite(i, 49, 40 * i, 15);
+    for (int i = 5; i < 10; i++) put_sprite(i, 149, 40 * (i - 5), 15);
+    end_sprites(10);
+    beam_at = 40;
+    CHECK(tms_read_status(&t) == 10 && t.status == 10, "read at line 40: the end mark's number: %02X", t.status);
+    beam_at = 100;
+    CHECK(tms_read_status(&t) == (0x40 | 4) && t.status == 10, "read at line 100: 5S with sprite 4, then 10: %02X", t.status);
+    tms_vblank(&t);
+    CHECK(t.status == (0x80 | 0x40 | 9), "line 150's fifth after the read: %02X", t.status);
+    // the screen turned off at line 100: the lines after it change nothing
+    beam_at = 0;
+    (void)tms_read_status(&t);
+    beam_at = 100;
+    set_reg(1, 0x00);
+    tms_vblank(&t);
+    CHECK(t.status == (0x80 | 0x40 | 4), "off at line 100: only line 50's fifth: %02X", t.status);
+    // text mode from line 100: the lines after it have the number 31, and no 5S
+    beam_scene(0x40);
+    memset(t.vram + 0x3800, 0xFF, 32 * 8);
+    for (int i = 0; i < 5; i++) put_sprite(i, 149, 40 * i, 15);
+    end_sprites(5);
+    beam_at = 100;
+    set_reg(1, 0x50);
+    tms_vblank(&t);
+    CHECK(t.status == (0x80 | 5) && t.fifth == 31, "text mode from line 100: %02X, number %d", t.status, t.fifth);
+    // the sprite table moved (R5) at line 100: the lines after it look at the new one
+    beam_scene(0x40);
+    memset(t.vram + 0x3800, 0xFF, 32 * 8);
+    for (int i = 0; i < 5; i++) put_sprite(i, 149, 40 * i, 15);
+    end_sprites(5);
+    set_write(0x1B80);
+    tms_write_data(&t, 0xD0);                   // the table at $1B80 is empty
+    beam_at = 100;
+    set_reg(5, 0x37);
+    tms_vblank(&t);
+    CHECK(t.status == (0x80 | 0), "R5 to an empty table at line 100: %02X", t.status);
+}
+
+// random sprite tables with random changes mid-picture, through the ports,
+// against MAME's way a line at a time: every status read and every frame
+static void test_status_lines_random(int frames) {
+    static uint8_t rv[0x4000];
+    uint8_t rr[8], rst = 0, rfifth = 31;
+    int reads = 0, five = 0, coll = 0, changes = 0;
+    for (int k = 0; k < frames; k++) {
+        if (k % 4 == 0) {                       // a new table every 4 frames
+            tms_reset(&t);
+            t.beam = test_beam;
+            beam_at = 0;
+            set_reg(1, (uint8_t)(0x40 | (rnd() & 3) | (below(16) == 0 ? 0x10 : 0)));
+            set_reg(5, (uint8_t)(rnd() & 0x7F));
+            set_reg(6, (uint8_t)(rnd() & 7));
+            const int used = (int)below(33), crowd = (int)below(120) + 1;
+            set_write((uint16_t)((t.reg[5] & 0x7F) << 7));
+            for (int i = 0; i < 32; i++) {
+                const uint8_t y = (uint8_t)(i >= used ? (i == used && below(2) ? 0xD0 : 0xC0) : below(8) ? 60 + below(crowd) : rnd());
+                tms_write_data(&t, y == 0xD0 && i < used ? 0xD1 : y);
+                tms_write_data(&t, (uint8_t)(below(8) ? 100 + below(48) : rnd()));
+                tms_write_data(&t, (uint8_t)rnd());
+                tms_write_data(&t, (uint8_t)(rnd() & 0x8F));
+            }
+            set_write((uint16_t)((t.reg[6] & 7) << 11));
+            for (int i = 0; i < 0x800; i++) tms_write_data(&t, (uint8_t)(below(3) ? 0 : rnd() & rnd()));
+            t.status = (uint8_t)(below(4) ? 0 : rnd());          // F set now and then: not read since the last vblank
+            memcpy(rv, t.vram, sizeof rv);
+            memcpy(rr, t.reg, 8);
+            rst = t.status;
+            rfifth = 31;
+        }
+        // the changes this frame, at lines in order
+        int at[8];
+        const int n = (int)below(9);
+        for (int i = 0; i < n; i++) at[i] = (int)below(193);
+        for (int i = 1; i < n; i++)
+            for (int j = i; j > 0 && at[j - 1] > at[j]; j--) { const int x = at[j]; at[j] = at[j - 1]; at[j - 1] = x; }
+        int y = 0;
+        for (int i = 0; i < n; i++) {
+            for (; y < at[i]; y++) mame_line(rv, rr, y, &rst, &rfifth);
+            beam_at = at[i];
+            const uint16_t sat = (uint16_t)((t.reg[5] & 0x7F) << 7), spt = (uint16_t)((t.reg[6] & 7) << 11);
+            switch (below(8)) {
+            case 0: case 1: case 2: {            // a sprite's byte: its Y now and then
+                const uint16_t a = (uint16_t)(sat + below(128));
+                const uint8_t v = (a & 3) == 0 && below(2) ? (uint8_t)(below(6) ? 40 + below(150) : 0xD0) : (uint8_t)rnd();
+                set_write(a);
+                tms_write_data(&t, v);
+                rv[a] = v;
+                break;
+            }
+            case 3: {                            // a sprite pattern's byte
+                const uint16_t a = (uint16_t)(spt + below(0x800));
+                const uint8_t v = (uint8_t)rnd();
+                set_write(a);
+                tms_write_data(&t, v);
+                rv[a] = v;
+                break;
+            }
+            case 4: {                            // R1: off, on, text, sizes
+                static const uint8_t R1[6] = {0x40, 0x41, 0x42, 0x43, 0x00, 0x50};
+                set_reg(1, R1[below(6)]);
+                rr[1] = t.reg[1];
+                break;
+            }
+            case 5: set_reg(5, (uint8_t)(rnd() & 0x7F)); rr[5] = t.reg[5]; break;
+            case 6: set_reg(6, (uint8_t)(rnd() & 7)); rr[6] = t.reg[6]; break;
+            default: {                           // a status read
+                const uint8_t got = tms_read_status(&t);
+                CHECK(got == rst, "frame %d: a read at line %d: tms.c %02X, MAME's way %02X", k, at[i], got, rst);
+                rst = rfifth;
+                reads++;
+                break;
+            }
+            }
+            changes++;
+        }
+        for (; y < 192; y++) mame_line(rv, rr, y, &rst, &rfifth);
+        rst |= 0x80;
+        tms_vblank(&t);
+        CHECK(t.status == rst && t.fifth == rfifth, "frame %d: tms.c %02X (number %d), MAME's way %02X (%d)", k, t.status, t.fifth,
+              rst, rfifth);
+        five += (rst & 0x40) != 0;
+        coll += (rst & 0x20) != 0;
+        if (below(4)) {                         // the program's read in its interrupt, as most do
+            beam_at = 0;
+            const uint8_t got = tms_read_status(&t);
+            CHECK(got == rst, "frame %d: the read after F: %02X, MAME's way %02X", k, got, rst);
+            rst = rfifth;
+        }
+        beam_at = 0;
+    }
+    printf("lib/tms9918: %d frames with %d changes mid-picture through the ports, the status as MAME works it out a line at a "
+           "time (%d reads mid-picture; %d frames with 5S, %d with C)\n",
+           frames, changes, reads, five, coll);
+}
+
 int main(int argc, char **argv) {
     const int frames = argc > 1 ? atoi(argv[1]) : 4000;
     rng = argc > 2 ? (uint32_t)strtoul(argv[2], NULL, 0) : 1;
@@ -828,6 +1086,8 @@ int main(int argc, char **argv) {
     test_heal(frames, 2000);
     test_mirror(frames / 2, 0, true);
     test_turns();
+    test_status_lines();
+    test_status_lines_random(frames * 5);
     if (fails) {
         printf("lib/tms9918: %d FAILED\n", fails);
         return 1;

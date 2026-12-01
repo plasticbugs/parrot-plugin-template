@@ -336,10 +336,16 @@ their READMEs have the code a board needs.
   fits at 150 MHz.
 - **The status the console can't report back.** The cart can't read the
   console's video chip, so the emulated chip works out the status byte
-  itself: F, 5S with the fifth sprite's number, and C. `tms_vblank()`
-  does it once a frame, from the sprite table as it is then. The chip
-  does it line by line, so a program that polls the status mid-picture
-  sees the frame's end. Video RAM reads come from the emulated chip's copy too.
+  itself: F, 5S with the fifth sprite's number, and C, a line at a time
+  as MAME's chip does (5S only while F is clear, a read leaving the last
+  line's number). Give it `beam`, a function that says how many picture
+  lines the chip has drawn this frame (`tms_lines_by()` works it out from
+  the Z80's cycle), and each line is worked out as the beam passes it, so
+  a game that moves sprites or reads the status mid-picture sees what it
+  would on the machine. Pitfall II's collision bit needs that to match
+  MAME. Without `beam`, `tms_vblank()` works out the frame's lines at
+  once, from the sprite table as it is then (`lib/tms9918`'s README,
+  "The status"). Video RAM reads come from the emulated chip's copy too.
 - **NMI or INT.** On a ColecoVision the chip's interrupt is the Z80's
   NMI, on an MSX and an SG-1000 its INT. Give the line `tms_irq()` after
   `tms_vblank()`, after each control write and after each status read.
