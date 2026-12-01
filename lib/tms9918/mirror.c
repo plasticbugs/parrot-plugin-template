@@ -301,7 +301,7 @@ static void turns(mirror_t *m, const tms_t *t, view_t *v) {
     int n = 0;
     if (shown)
         while (n < 32 && sat[4 * n] != 0xD0) n++;
-    int first;
+    int first = 0;  // kept_out() sets it; 0 keeps -Wmaybe-uninitialized quiet
     const bool kept = kept_out(m, sat, n, h, &first);
     if (!shown) {
         m->turn_step = 0;
