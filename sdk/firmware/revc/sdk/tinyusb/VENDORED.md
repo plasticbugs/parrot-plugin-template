@@ -56,3 +56,14 @@ Changed, each marked `cvcart`:
   does, instead of `panic("Data Seq Error")`. Pulling a pad out of the hub
   during Mega Man 2 (NES 0.4.5) did that: the menu's note read
   "panic Data Seq Error 200244ab", hcd_rp2040.c's panic line.
+- `src/host/hub.c`, `hub.h` and `usbh.c`: a hub's ports are read at its
+  start and then one every 100 ms (`hub_poll()`), as a Genesys GL3523 (the
+  Anker hubs) never reports a change on its status endpoint. A port read
+  connected but disabled, or empty while usbh still has a device there, with
+  no change flagged, is taken as an unplug and a plug (or an unplug): a pad
+  whose mode switch makes it re-enumerate between two reads was missed on
+  the GL3523. A port the hub disabled with a device on it (C_PORT_ENABLE) is
+  the same, as Linux does it. Weak callbacks show all this on Pad Test.
+- `src/portable/raspberrypi/rp2040/hcd_rp2040.c`: `CFG_TUH_RP2_IRQ_HOOK`,
+  if the configuration defines it, sees each interrupt's status before it is
+  handled (Pad Test counts the errors with it). Nothing otherwise.

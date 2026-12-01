@@ -424,6 +424,9 @@ static void __tusb_irq_path_func(sof_service)(void) {
 static void __tusb_irq_path_func(hcd_rp2040_irq)(void) {
   if (TUH_SYSVIEW_ISR_TRACED) { TU_SYSVIEW_ISR_ENTER(); }
   const uint32_t status = usb_hw->ints;
+  #ifdef CFG_TUH_RP2_IRQ_HOOK
+  CFG_TUH_RP2_IRQ_HOOK(status); // cvcart: a diagnostic screen's look at each interrupt, before it is handled
+  #endif
 
   if (status & USB_INTS_HOST_CONN_DIS_BITS) {
     uint8_t speed = dev_speed();
