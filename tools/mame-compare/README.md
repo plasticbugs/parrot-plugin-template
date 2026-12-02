@@ -91,7 +91,10 @@ compared with settings other than MAME's defaults. A line a switch:
 ```
 
 The mask, default and value are the switch's from `mame -listxml`
-(`lib/dips`'s table has them too). Dig Dug's `test/dd/compare.sh` makes
+(`lib/dips`'s table has them too). The type is `DIPSWITCH` for a
+`<dipswitch>` there and `CONFIG` for a `<configuration>`, as Pac-Man's
+Difficulty and Ghost Names are: MAME passes over a line of the wrong
+type without saying so, and the run has MAME's default for it. Dig Dug's `test/dd/compare.sh` makes
 one from `DD_DSW`.
 
 ## The description

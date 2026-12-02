@@ -29,6 +29,26 @@ static const dips_option_t opt[] = {
 };
 static const dips_game_t game = {"DIG DUG", "digdug", 2, 3, 0, {0x99, 0x24}, {0xf8, 0x03}, sw, opt};
 
+// Dragon's Lair's Difficulty, as MAME has it: three "EASY"s in mode 2,
+// HARD and three in mode 1 (port 0's 0x04)
+static const dips_switch_t dl_sw[] = {
+    {"DIFF MODE", 0, 0x04, 0, 2},
+    {"DIFFICULTY", 1, 0x90, 2, 8},
+};
+static const dips_option_t dl_opt[] = {
+    {0x04, DIPS_ALWAYS, 0, 0, "MODE 1"},
+    {0x00, DIPS_ALWAYS, 0, 0, "MODE 2"},
+    {0x00, 0, 0x04, 0x00, "INCREASE AFTER 5"},
+    {0x10, 0, 0x04, 0x00, "INCREASE AFTER 9"},
+    {0x80, 0, 0x04, 0x00, "EASY"},
+    {0x90, 0, 0x04, 0x00, "EASY"},
+    {0x00, 0, 0x04, 0x04, "HARD"},
+    {0x10, 0, 0x04, 0x04, "EASY"},
+    {0x80, 0, 0x04, 0x04, "EASY"},
+    {0x90, 0, 0x04, 0x04, "EASY"},
+};
+static const dips_game_t dl_game = {"DRAGON'S LAIR", "dlair", 2, 2, 0, {0x00, 0x10}, {0x04, 0x90}, dl_sw, dl_opt};
+
 static int fails;
 #define CHECK(c)                                                         \
     do {                                                                 \
@@ -92,6 +112,19 @@ int main(void) {
     dips_draw(&d, text, NULL);
     CHECK(shows(3, "20K ONLY") && shows(18, "CHANGES START THE GAME AGAIN"));
     CHECK(shows(19, "NOT SAVED"));                  // no file to keep it in (dips_load() not called)
+    // every line clear of the TV's edges (columns 1-30), with the longest title too
+    for (int r = 0; r < 24; r++) CHECK(screen[r][0] == ' ' && screen[r][31] == ' ');
+    {
+        static dips_game_t lg;
+        lg = game;
+        lg.title = "ABCDEFGHIJKLMNOPQRST";
+        CHECK(strlen(lg.title) == DIPS_TITLE_MAX);
+        const dips_game_t *was = d.g;
+        d.g = &lg;
+        dips_draw(&d, text, NULL);
+        d.g = was;
+        CHECK(shows(1, "QRST SETTINGS") && screen[1][31] == ' ');
+    }
     d.kept = true;
     dips_draw(&d, text, NULL);
     CHECK(!shows(19, "NOT SAVED"));
@@ -153,6 +186,30 @@ int main(void) {
     CHECK(!dips_decode(&e, f));
     memset(f, 0, sizeof f);
     CHECK(!dips_decode(&e, f));
+
+    // a press always changes what the page shows: the repeated EASYs are passed over
+    {
+        static dips_t l;
+        dips_init(&l, &dl_game);
+        tap(&l, DIPS_KEY);
+        tap(&l, DIPS_DOWN);
+        const char *seen[4];
+        for (int i = 0; i < 4; i++) {
+            tap(&l, DIPS_RIGHT);
+            seen[i] = dips_label(&l, 1, l.edit);
+        }
+        CHECK(!strcmp(seen[0], "EASY") && l.edit[1] == 0x80 &&                  // 9 -> EASY -> 5 -> 9 -> EASY
+              !strcmp(seen[1], "INCREASE AFTER 5") && !strcmp(seen[2], "INCREASE AFTER 9") &&
+              !strcmp(seen[3], "EASY"));
+        tap(&l, DIPS_UP);
+        tap(&l, DIPS_RIGHT);                                                     // mode 1: 0x80 is EASY there too
+        CHECK(l.edit[0] == 0x04 && l.edit[1] == 0x80 && !strcmp(dips_label(&l, 1, l.edit), "EASY"));
+        tap(&l, DIPS_DOWN);
+        tap(&l, DIPS_RIGHT);
+        CHECK(l.edit[1] == 0x00 && !strcmp(dips_label(&l, 1, l.edit), "HARD"));
+        tap(&l, DIPS_LEFT);
+        CHECK(!strcmp(dips_label(&l, 1, l.edit), "EASY") && l.edit[1] == 0x90);
+    }
 
     if (fails) {
         fprintf(stderr, "dips test: %d failed\n", fails);

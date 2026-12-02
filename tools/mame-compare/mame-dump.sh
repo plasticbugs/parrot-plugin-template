@@ -17,7 +17,10 @@
 #   -cfg FILE      MAME's cfg file for the system (its DIP switches, as
 #                  MAME keeps a change made in its menu), into the run's cfg
 #                  folder: <port tag=":DSWA" type="DIPSWITCH" mask="192"
-#                  defvalue="128" value="192" />
+#                  defvalue="128" value="192" />. type is DIPSWITCH for a
+#                  <dipswitch> of mame -listxml and CONFIG for a
+#                  <configuration> (Pac-Man's Difficulty and Ghost Names):
+#                  MAME ignores a line of the wrong type without a word
 #   -media OPT VALUE
 #                  MAME's -OPT VALUE: a media or slot option of the system, as
 #                  -media cart game.col or -media exp sgm (a ColecoVision with

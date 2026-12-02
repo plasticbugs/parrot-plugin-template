@@ -31,10 +31,13 @@ const char *dips_label(const dips_t *d, int s, const uint8_t *ports) {
     return NULL;
 }
 
-// switch s in edit to its next setting shown (dir 1) or the one before (-1)
+// switch s in edit to its next setting shown (dir 1) or the one before (-1).
+// Settings with the label it has now are passed over (MAME gives Dragon's
+// Lair's Difficulty three "Easy"s), so a press always shows a change.
 static void turn(dips_t *d, int s, int dir) {
     const dips_switch_t *w = &d->g->sw[s];
     const uint8_t v = d->edit[w->port] & w->mask;
+    const char *now = dips_label(d, s, d->edit);
     int at = -1;
     for (int i = 0; i < w->n; i++) {
         const dips_option_t *o = &d->g->opt[w->first + i];
@@ -44,7 +47,7 @@ static void turn(dips_t *d, int s, int dir) {
         // from where it is (or, with no setting shown, from the first)
         const int i = at < 0 ? (dir > 0 ? k - 1 : w->n - k) : ((at + dir * k) % w->n + w->n) % w->n;
         const dips_option_t *o = &d->g->opt[w->first + i];
-        if (!shown(o, d->edit)) continue;
+        if (!shown(o, d->edit) || (now && !strcmp(o->label, now))) continue;
         d->edit[w->port] = (uint8_t)((d->edit[w->port] & ~w->mask) | o->value);
         return;
     }
@@ -132,7 +135,7 @@ void dips_draw(dips_t *d, dips_text_fn *text, void *ctx) {
             put(line, 2, g->flags & DIPS_LIVE ? "CHANGED" : "CHANGES START THE GAME AGAIN");
             colour = CYAN;
         } else if (row == 19 && !d->kept && memcmp(d->edit, d->port, g->nports)) {
-            put(line, 2, "NOT SAVED: NEEDS FIRMWARE 1.14");
+            put(line, 2, "NOT SAVED: GET FIRMWARE 1.14");
         } else if (row == 20) {
             put(line, 2, "STICK: PICK AND CHANGE");
         } else if (row == 21) {

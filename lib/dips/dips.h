@@ -42,6 +42,7 @@
 #define DIPS_NAME_MAX   11              // a switch's name on the page, in characters
 #define DIPS_LABEL_MAX  17              // a setting's label
 #define DIPS_LINES_MAX  15              // switches on the page
+#define DIPS_TITLE_MAX  20              // the page's title (" SETTINGS" follows it)
 
 // a setting's condition (MAME's PORT_CONDITION): shown only when another
 // switch is set so. cport is the port's index, or DIPS_ALWAYS; DIPS_NE
@@ -67,7 +68,7 @@ enum {
 
 typedef struct {
     const char *title;                  // the page's top line ("DIG DUG")
-    const char *set;                    // MAME's set: <set>.dip (dipscard.c names it after NEEDS's first file)
+    const char *set;                    // the set's file name, MAME's set or its parent: <set>.dip (dipscard.c names it after NEEDS's first file)
     uint8_t nports, nswitches;
     uint8_t flags;                      // DIPS_LIVE
     uint8_t defaults[DIPS_PORTS_MAX];   // MAME's default for each port's switches

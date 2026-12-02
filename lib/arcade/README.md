@@ -222,9 +222,15 @@ the heal came round to it again.
 ## A board model on the Mac
 
 A Mac model of the board that reads its ROMs from a zip in memory
-(`arc_roms_take_mem`) can build `arcroms.c` with `-DARC_ROMS_NO_CARD`.
+(`arc_roms_take_mem`) builds `arcroms.c` with `-DARC_ROMS_NO_CARD`.
 That leaves out `arc_roms_load()` and `arc_roms_need()`, so it needs the SDK's `swzip.c` and
-`-I sdk/firmware/revc/sdk`, but not `cvsd.h`'s file system.
+`-I sdk/firmware/revc/sdk`, but not `cvsd.h`'s file system or the menu's
+`cvsd_need()`. A model that links the whole of `arcroms.c` against stubs
+of fsro's functions instead, as some plugins' older ones do, breaks on
+`cvsd_need()` since `arc_roms_need()` came in (firmware 1.11's NEEDS):
+build it with `-DARC_ROMS_NO_CARD` and drop the stubs. `lib/dips`'s
+`dips.c` builds on its own for such a model; `dipscard.c` is the card's
+side and wants `cvsd_need()` too.
 
 ## The numbers
 
