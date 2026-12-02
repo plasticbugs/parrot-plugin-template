@@ -6,9 +6,8 @@
 // Header only: include it in the one file that draws the page, which can
 // share font8 with the plugin's messages.
 //
-//   case DIPS_OPENED: dips_arc_open(&screen); ... (then as DIPS_PAGE)
-//   case DIPS_PAGE:   if (dips.dirty) dips_draw(&dips, dips_arc_text, &screen);
-//                     n = arc_screen_plain_list(&screen, list, silence, ns);
+//   open(ctx):  dips_arc_open(&screen);
+//   page(ctx):  send(dips_arc_list(&dips, &screen, list, silence, ns));
 //
 // The lists send only what changed, so the page costs the console a
 // screen's worth of bytes when it opens, and a line's when it changes. The
@@ -52,4 +51,11 @@ static inline void dips_arc_text(void *ctx, int col, int row, const char *str, u
         }
     }
     arc_screen_band(s, (unsigned)row);
+}
+
+// a list of the page: drawn again if it changed, then a plain list with
+// psg's n bytes (arc_dac_silence()'s, the sound off). Returns its length.
+static inline size_t dips_arc_list(dips_t *d, arc_screen_t *s, uint8_t *out, const uint8_t *psg, int n) {
+    if (d->dirty) dips_draw(d, dips_arc_text, s);
+    return arc_screen_plain_list(s, out, psg, n);
 }

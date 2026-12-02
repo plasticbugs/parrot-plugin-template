@@ -31,7 +31,7 @@ to the plugin's sources, or include it where its README says.
 | `arcade/` | an arcade plugin's lists with samples, DAC, picture, loop, coin, and ROMs from the card, and the picture put right after a byte the console misread | MIT |
 | `tms9918/` | for a machine with the console's video chip (ColecoVision, MSX1, SG-1000): that machine's TMS9918A with its status byte, and its video RAM and registers copied to the console's a list at a time, healed after a misread | MIT |
 | `ay2sn/` | a machine's AY-3-8910, SCC or SN76489 played on the console's SN76489, worked out once a frame | MIT |
-| `dips/` | an arcade board's DIP switches on a settings page (keypad 3), by MAME's names, kept on the card as `<set>.dip`; `tools/mkdips.py` makes the table from MAME | MIT |
+| `dips/` | an arcade board's DIP switches on a settings page (keypad 3), by MAME's names, kept on the card as `<set>.dip` (`USES dips`); `tools/mkdips.py` makes the table from MAME; `dips_frame()` runs the page in the plugin's loop | MIT |
 
 The MAME cores came from the cart's arcade plugins (Time Pilot, Star
 Trek, Donkey Kong Jr., Robotron). Each was checked by building its

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Parrot Cart contributors
 //
-// dipscard.c -- the switches on the card: <set>.dip beside the set (see
-// dipscard.h). A file of its own, so a Mac model of a board can build
-// dips.c without the card's code.
+// dipscard.c -- the switches on the card: <set>.dip beside the set, and
+// the page in the plugin's loop (see dipscard.h). A file of its own, so a
+// Mac model of a board can build dips.c without the card's code.
 #include "dipscard.h"
 
 #include <string.h>
@@ -15,14 +15,55 @@
 
 #define SET_MAX 12                      // a set's name, as far as the file's name takes it
 
+// the file's name without ".dip": the first NEEDS file's default name
+// without its extension, as the menu (1.14) makes it, else the table's set
+static int base(const dips_t *d, const char **at) {
+#ifdef CVPLUGIN_NEED0
+    (void)d;
+    const char *s = CVPLUGIN_NEED0, *b = s;
+    for (; *s; s++)
+        if (*s == '/') b = s + 1;
+#else
+    const char *b = d->g->set;
+#endif
+    int n = 0;
+    while (b[n] && b[n] != '.' && n < SET_MAX) n++;
+    *at = b;
+    return n;
+}
+
+const char *dips_folder(fs_t *fs, const char *home, char *out) {
+    fs_file_t f;
+    const char *path = NULL;
+#ifdef CVPLUGIN_NEED0
+    path = cvsd_need(0, NULL);
+    if (!path && fs_find(fs, CVPLUGIN_NEED0, &f) == FS_OK && !f.is_dir) path = CVPLUGIN_NEED0;
+#endif
+    size_t len = 0;
+    if (path) {
+        for (size_t i = 0; path[i]; i++)
+            if (path[i] == '/') len = i;
+    } else if (home && fs_find(fs, home, &f) == FS_OK && f.is_dir) {
+        path = home;
+        len = strlen(home);
+        while (len && home[len - 1] == '/') len--;
+    }
+    if (!len || len >= FS_LNAME) return "/";
+    memcpy(out, path, len);
+    out[len] = 0;
+    return out;
+}
+
 // "<folder>/<set>.dip", for fs_find()
 static bool path_of(const dips_t *d, const char *folder, char *p) {
     size_t n = strlen(folder);
     if (n + 1 + SET_MAX + 5 > FS_LNAME) return false;
     memcpy(p, folder, n);
     if (!n || p[n - 1] != '/') p[n++] = '/';
-    for (int k = 0; k < SET_MAX && d->g->set[k]; k++) p[n++] = d->g->set[k];
-    memcpy(p + n, ".dip", 5);
+    const char *b;
+    const int k = base(d, &b);
+    memcpy(p + n, b, (size_t)k);
+    memcpy(p + n + k, ".dip", 5);
     return true;
 }
 
@@ -44,6 +85,11 @@ static uint32_t find(const dips_t *d, fs_t *fs, const char *folder) {
 bool dips_load(dips_t *d, fs_t *fs, const char *folder, uint8_t sector[512]) {
     d->loaded = false;
     const uint32_t lba = find(d, fs, folder);
+#ifdef DIPS_NO_CREATE
+    d->kept = lba != 0;                 // (the menu, from 1.14, has made it)
+#else
+    d->kept = true;
+#endif
     if (!lba || !fs->read(lba, sector)) return false;
     d->loaded = dips_decode(d, sector);
     return d->loaded;
@@ -56,8 +102,9 @@ bool dips_save(const dips_t *d, fs_t *fs, const char *folder, uint8_t sector[512
 #else
     // "<set>.dip" as UTF-16, as fs_create() wants it: made if it isn't there
     uint16_t name[SET_MAX + 4];
-    int n = 0;
-    for (const char *s = d->g->set; *s && n < SET_MAX; s++) name[n++] = (uint8_t)*s;
+    const char *b;
+    int n = base(d, &b);
+    for (int k = 0; k < n; k++) name[k] = (uint8_t)b[k];
     for (const char *s = ".dip"; *s; s++) name[n++] = (uint8_t)*s;
     fs_file_t f;
     bool made;
@@ -68,4 +115,27 @@ bool dips_save(const dips_t *d, fs_t *fs, const char *folder, uint8_t sector[512
     memset(sector, 0, 512);
     dips_encode(d, sector);
     return fs->write(lba, sector);
+}
+
+bool dips_frame(dips_t *d, unsigned keys, fs_t *fs, const char *folder, uint8_t sector[512], const dips_calls_t *c,
+                void *ctx) {
+    switch (dips_step(d, keys)) {
+    case DIPS_GAME:
+        return true;
+    case DIPS_OPENED:
+        c->open(ctx);
+        c->page(ctx);
+        break;
+    case DIPS_PAGE:
+        c->page(ctx);
+        break;
+    case DIPS_SAME:
+        c->back(ctx, false);
+        break;
+    case DIPS_CHANGED:
+        d->saved = fs && dips_save(d, fs, folder, sector);
+        c->back(ctx, true);
+        break;
+    }
+    return false;
 }

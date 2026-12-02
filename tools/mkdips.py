@@ -12,7 +12,14 @@ page (lib/dips/README.md).
 Left out unless --show names them: switches a player shouldn't change on
 the cart, or that the plugin decides (Cabinet, Service Mode, Freeze, Flip
 Screen, Rack Test, cheats, Unused and Unknown ones, MAME's video and
-monitor settings). Their bits stay as the plugin sets them.
+monitor settings), and Coin B: the cart's coin keys are coin 1's, so the
+second slot's price changes nothing. Their bits stay as the plugin sets
+them.
+
+The card's file is <set>.dip, named after the plugin's first NEEDS file
+(lib/dips/dipscard.h), which the menu makes by that name: the set must be
+that file's name. Run in the plugin's folder, the tool checks it against
+CMakeLists.txt's NEEDS (or --need /ARCADE/digdug.zip).
 
 The game's own switches come first and the coins' after, in MAME's
 order. Names go to DIPS_NAME_MAX (11) characters and labels to DIPS_LABEL_MAX
@@ -26,6 +33,7 @@ run with a list, for --name and --label:
     --label "30K, 120K, Every 120K=30K,120K,+120K"
     --hide "Demo Sounds"   --show "Rack Test (Cheat)"
     --live                 the game reads its switches as it runs (no restart)
+    --need PATH            the plugin's first NEEDS file (default: from ./CMakeLists.txt)
     --var NAME             the table's name (default SET_dips)
 
 MAME runs only to list the set (-listxml starts no machine), with SDL's
@@ -41,7 +49,7 @@ import xml.etree.ElementTree as ET
 NAME_MAX, LABEL_MAX, LINES_MAX, TITLE_MAX = 11, 17, 15, 21
 HIDE = re.compile(r"^(cabinet|service( mode)?|freeze|demo freeze mode|flip screen|unused|unknown|rack test.*|"
                   r"video hardware|monitor|interlace mode|copyright|engineering mode|sound test|.*\(cheat\).*|"
-                  r".*\bcheat\b.*|infinite lives|unlimited .*)$", re.I)
+                  r".*\bcheat\b.*|infinite lives|unlimited .*|coin b)$", re.I)
 FONT = set(chr(c) for c in range(32, 96)) - set('"$%;<=>@[\\]^')
 NAMES = {"ALLOW CONTINUE": "CONTINUE", "STARTING SHIELDS": "SHIELDS", "PHOTON TORPEDOES": "TORPEDOES",
          "DIFFICULTY OF EXTRA": "EXTRA", "BONUS CREDIT FOR DIAMOND": "DIAMOND", "JEDI-LETTER MODE": "JEDI LETTER",
@@ -76,7 +84,18 @@ def main():
     ap.add_argument("--hide", action="append", default=[])
     ap.add_argument("--show", action="append", default=[])
     ap.add_argument("--live", action="store_true")
+    ap.add_argument("--need")
     a = ap.parse_args()
+
+    need = a.need
+    if not need and os.path.exists("CMakeLists.txt"):
+        m = re.search(r"\bNEEDS\s+\"?(/[^\s\")]+)", open("CMakeLists.txt", encoding="utf-8").read())
+        need = m.group(1) if m else None
+    if need:
+        stem = need.rsplit("/", 1)[-1].split(".")[0]
+        if stem.lower() != a.set.lower():
+            sys.exit("mkdips.py: the set is %s, but the plugin's first NEEDS file is %s: the menu makes %s.dip "
+                     "beside it, and the plugin reads that (give the set by that name, or --need)" % (a.set, need, stem))
 
     if a.xml:
         text = open(a.xml, encoding="utf-8").read()

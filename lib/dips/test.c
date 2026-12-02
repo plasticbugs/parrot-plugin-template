@@ -62,6 +62,10 @@ int main(void) {
     CHECK(dips_port(&d, 1, 0xff) == 0xfc);          // the page's bits, the rest the board's
     CHECK(!strcmp(dips_label(&d, 0, d.port), "20K AND 60K ONLY"));
 
+    // the keys as every plugin gives them
+    CHECK(dips_keys(true, false, false, true, false, 5, 0, false) == (DIPS_UP | DIPS_RIGHT | DIPS_ZERO));
+    CHECK(dips_keys(false, false, false, false, true, -1, 3, false) == (DIPS_OK | DIPS_KEY));
+    CHECK(dips_keys(false, false, false, false, false, -1, -1, true) == DIPS_KEY);
     // closed: the game; the key opens it once, held it does nothing more
     CHECK(dips_step(&d, 0) == DIPS_GAME);
     CHECK(dips_step(&d, DIPS_OK) == DIPS_GAME);
@@ -87,6 +91,10 @@ int main(void) {
     CHECK(!strcmp(dips_label(&d, 0, d.edit), "20K ONLY"));
     dips_draw(&d, text, NULL);
     CHECK(shows(3, "20K ONLY") && shows(18, "CHANGES START THE GAME AGAIN"));
+    CHECK(shows(19, "NOT SAVED"));                  // no file to keep it in (dips_load() not called)
+    d.kept = true;
+    dips_draw(&d, text, NULL);
+    CHECK(!shows(19, "NOT SAVED"));
     tap(&d, DIPS_RIGHT);                            // wraps round to 1
     CHECK((d.edit[0] & 0xc0) == 0x00);
     tap(&d, DIPS_LEFT);

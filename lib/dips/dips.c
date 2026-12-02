@@ -131,6 +131,8 @@ void dips_draw(dips_t *d, dips_text_fn *text, void *ctx) {
         } else if (row == 18 && memcmp(d->edit, d->port, g->nports)) {
             put(line, 2, g->flags & DIPS_LIVE ? "CHANGED" : "CHANGES START THE GAME AGAIN");
             colour = CYAN;
+        } else if (row == 19 && !d->kept && memcmp(d->edit, d->port, g->nports)) {
+            put(line, 2, "NOT SAVED: NEEDS FIRMWARE 1.14");
         } else if (row == 20) {
             put(line, 2, "STICK: PICK AND CHANGE");
         } else if (row == 21) {

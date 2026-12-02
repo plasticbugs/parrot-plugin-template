@@ -16,16 +16,19 @@
 //
 //   static dips_t dips;
 //   dips_init(&dips, &game_dips);                   // MAME's defaults
-//   dips_load(&dips, &fs, folder, sector);          // <set>.dip, if the card has one (dipscard.c)
+//   dips_load(&dips, &fs, folder, sector);          // <set>.dip, if the card has one (dipscard.h)
 //   ... the board's ports from dips_port(), then the board starts
-//   once a list:
-//   switch (dips_step(&dips, keys)) {               // DIPS_KEY for keypad 3 (or a pad's Home) ...
-//   case DIPS_GAME:    run the board, its list; break;
-//   case DIPS_OPENED:  the screen black, the sound off   (then as DIPS_PAGE)
-//   case DIPS_PAGE:    dips_draw(&dips, text, ctx) if dips.dirty; a plain list; break;
-//   case DIPS_SAME:    the game's picture drawn again; it carries on; break;
-//   case DIPS_CHANGED: dips_save(); the ports from dips_port(); the board restarted; break;
+//   once a list, dips_frame() (dipscard.h) with the plugin's three calls:
+//   if (dips_frame(&dips, dips_keys(...), &fs, folder, sector, &calls, ctx)) {
+//       ... the game's list, as before
 //   }
+//
+// or the same by hand, with dips_step():
+//   case DIPS_GAME:    run the board, its list
+//   case DIPS_OPENED:  the screen black, the sound off   (then as DIPS_PAGE)
+//   case DIPS_PAGE:    dips_draw(&dips, text, ctx) if dips.dirty; a plain list
+//   case DIPS_SAME:    the game's picture drawn again; it carries on
+//   case DIPS_CHANGED: dips_save(); the ports from dips_port(); the board restarted
 //
 // Most games read their switches once, at power on, so a change restarts
 // the board (its NVRAM or EAROM kept). A game that reads them as it runs can
@@ -64,7 +67,7 @@ enum {
 
 typedef struct {
     const char *title;                  // the page's top line ("DIG DUG")
-    const char *set;                    // MAME's set: the card's file is <set>.dip (8 letters at most)
+    const char *set;                    // MAME's set: <set>.dip (dipscard.c names it after NEEDS's first file)
     uint8_t nports, nswitches;
     uint8_t flags;                      // DIPS_LIVE
     uint8_t defaults[DIPS_PORTS_MAX];   // MAME's default for each port's switches
@@ -98,11 +101,21 @@ typedef struct {
     bool open;
     bool dirty;                         // the page wants drawing again
     bool loaded;                        // dips_load() found a good file
+    bool kept;                          // a change can be kept on the card (else the page says it isn't)
+    bool saved;                         // dips_frame(): the last change was written
     uint8_t held;                       // last list's keys
     uint8_t rep;                        // lists a direction has been held
 } dips_t;
 
 void dips_init(dips_t *d, const dips_game_t *g);
+// the keys, the same in every plugin: the stick (or a pad's d-pad), a fire
+// button, keypad 3 or a pad's Home to open and close, keypad 0 for the
+// factory's settings (key1, key2: each controller's keypad key, 0-9, or
+// anything else for none)
+static inline unsigned dips_keys(bool up, bool down, bool left, bool right, bool fire, int key1, int key2, bool home) {
+    return (up ? DIPS_UP : 0u) | (down ? DIPS_DOWN : 0u) | (left ? DIPS_LEFT : 0u) | (right ? DIPS_RIGHT : 0u) |
+           (fire ? DIPS_OK : 0u) | (key1 == 3 || key2 == 3 || home ? DIPS_KEY : 0u) | (key1 == 0 || key2 == 0 ? DIPS_ZERO : 0u);
+}
 // once a list, with the keys held (DIPS_*): what the plugin does this list
 int dips_step(dips_t *d, unsigned keys);
 // port p for the board: the page's bits from the settings, the rest from board

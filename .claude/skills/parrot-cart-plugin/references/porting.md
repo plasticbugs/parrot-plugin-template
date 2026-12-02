@@ -488,6 +488,11 @@ by MAME's names, in the cart's font, kept on the card beside the set as
 again, as most games read their switches only at power on. On the page
 the stick picks and changes, fire or 3 goes back, and 0 puts back the
 factory's settings. Leave keypad 3 free for it in every arcade plugin.
+Give the plugin `USES dips` (with its set as the first `NEEDS` file):
+from firmware 1.14 the menu makes the settings file before the plugin
+starts, so a plugin short of RAM can leave out the code that makes files
+(`DIPS_NO_CREATE`). `dips_frame()` runs the page in the loop with three
+calls of the plugin's: open, a list of the page, and back to the game.
 
 If the game also starts on a fire button, keep that. A one-player game
 leaves keypad 2 unused. A game with two fire buttons can give each one

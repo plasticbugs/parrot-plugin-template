@@ -45,6 +45,10 @@ $cc $flags -DARC_ROMS_NO_CARD -I"$kit/lib" -I"$sdk" -c "$kit/lib/arcade/arcroms.
 # shellcheck disable=SC2086
 $cc $flags -I"$kit/lib" -I"$sdk" -c "$kit/lib/dips/dipscard.c" -o "$out/dipscard.o"
 # shellcheck disable=SC2086
-$cc $flags -DDIPS_NO_CREATE -I"$kit/lib" -I"$sdk" -c "$kit/lib/dips/dipscard.c" -o "$out/dipscard-nocreate.o"
+$cc $flags -DDIPS_NO_CREATE '-DCVPLUGIN_NEED0="/ARCADE/game.zip"' -I"$kit/lib" -I"$sdk" -c "$kit/lib/dips/dipscard.c" -o "$out/dipscard-nocreate.o"
+# and its page on lib/arcade's screen
+printf '#include "dips/dipsarc.h"\n' > "$out/dipsarc.c"
+# shellcheck disable=SC2086
+$cc $flags -I"$kit/lib" -I"$sdk" -I"$sdk/../midihello" -c "$out/dipsarc.c" -o "$out/dipsarc.o"
 # tools/samplecmp.py, which lib/ay8910's README uses: on made-up sound
 python3 -I "$kit/tools/samplecmp.py" --self-test

@@ -39,7 +39,10 @@ cvcart_plugin(myplugin ID you.myplugin NAME "My Plugin" VERSION 0.1.0 BY "You"
 `cmake/parrotcart.cmake` explains `parrotcart_*`, and
 `SDK/cvplugin.cmake` explains the rest. `cvcart_features()` sets the
 `.CVP`'s USES for you. `USES standalone` is for a plugin with `OPENS`
-that can also start without a file (`docs/plugin-rules.md`).
+that can also start without a file (`docs/plugin-rules.md`). `USES dips`
+is for an arcade plugin with a settings page (`lib/dips/README.md`): the
+menu (1.14 and later) makes its settings file beside the first `NEEDS`
+file.
 `NEEDS` names files the plugin can't start without, by their default
 paths, up to 4 (`docs/plugin-rules.md`, "Files it needs"). From
 firmware 1.11 the menu finds each one, or asks the user for it, before
