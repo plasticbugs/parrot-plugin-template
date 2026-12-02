@@ -78,7 +78,11 @@ int dips_step(dips_t *d, unsigned keys) {
         memcpy(d->edit, d->port, sizeof d->edit);
         return DIPS_OPENED;
     }
-    if (pressed & (DIPS_KEY | DIPS_OK)) {
+    // fire, 3 or Home closes it when let go, so the game never sees the
+    // press (a fire button is a jump in most games)
+    if (d->closing || (pressed & (DIPS_KEY | DIPS_OK))) {
+        d->closing = (now & (DIPS_KEY | DIPS_OK)) != 0;
+        if (d->closing) return DIPS_PAGE;
         d->open = false;
         const size_t n = d->g->nports;
         if (!memcmp(d->edit, d->port, n)) return DIPS_SAME;
