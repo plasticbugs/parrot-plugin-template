@@ -479,7 +479,15 @@ them all:
 | coin | keypad * or # | - (minus; Share on a PS4 pad) |
 | one-player start | keypad 1 | + (plus; Options on a PS4 pad) |
 | two-player start | keypad 2 | |
+| the board's settings (DIP switches) | keypad 3 | Home |
 | back to the menu | RESET, or both fire buttons and * held 2 s (the SDK does it) | Select and Start held 2 s (the SDK does it) |
+
+Keypad 3 opens the game's settings page (`lib/dips`): its DIP switches
+by MAME's names, in the cart's font, kept on the card beside the set as
+`<set>.dip`. The game stops while it's up, and a change starts the board
+again, as most games read their switches only at power on. On the page
+the stick picks and changes, fire or 3 goes back, and 0 puts back the
+factory's settings. Leave keypad 3 free for it in every arcade plugin.
 
 If the game also starts on a fire button, keep that. A one-player game
 leaves keypad 2 unused. A game with two fire buttons can give each one
@@ -617,6 +625,13 @@ they are.
   and the game is between waves or at its high-score table. A sector
   write holds the loop up for a few milliseconds, and one a list doesn't
   make a list late. Writing a whole file at once would.
+
+The DIP switches the settings page sets are `<set>.dip` in the same
+folder (`lib/dips/README.md`). Settings a board keeps in its NVRAM and
+changes in its own service mode (Robotron's adjustments, Q*bert's
+options, Star Wars' X2212) are better on that page too, written into the
+NVRAM image with the game's own check before the board starts: its test
+screens are seldom readable at the console's scale.
 
 ### The arcade picture
 

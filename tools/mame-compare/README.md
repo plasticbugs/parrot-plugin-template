@@ -79,6 +79,21 @@ sound, the time limit and throttle, paths and folders, the config, the
 debugger, autoboot, and recording (`-media fullscreen 1` stops with an
 error). `mame-trace.sh` takes `-media` too and passes it on.
 
+`-cfg FILE` puts MAME's cfg file for the system in the run's cfg folder,
+as if its DIP switches had been changed in MAME's menu, so a board can be
+compared with settings other than MAME's defaults. A line a switch:
+
+```xml
+<?xml version="1.0"?>
+<mameconfig version="10"><system name="digdug"><input>
+<port tag=":DSWA" type="DIPSWITCH" mask="192" defvalue="128" value="192" />
+</input></system></mameconfig>
+```
+
+The mask, default and value are the switch's from `mame -listxml`
+(`lib/dips`'s table has them too). Dig Dug's `test/dd/compare.sh` makes
+one from `DD_DSW`.
+
 ## The description
 
 One line each, `#` to the end of a line is a comment, and a part's name

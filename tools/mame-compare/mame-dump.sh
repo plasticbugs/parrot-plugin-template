@@ -14,6 +14,10 @@
 #                  trace (mame-trace.sh); dump.lua skips the frame_done it
 #                  calls at time 0
 #   -seconds N     the time limit (default: frames / fps + 30)
+#   -cfg FILE      MAME's cfg file for the system (its DIP switches, as
+#                  MAME keeps a change made in its menu), into the run's cfg
+#                  folder: <port tag=":DSWA" type="DIPSWITCH" mask="192"
+#                  defvalue="128" value="192" />
 #   -media OPT VALUE
 #                  MAME's -OPT VALUE: a media or slot option of the system, as
 #                  -media cart game.col or -media exp sgm (a ColecoVision with
@@ -30,7 +34,7 @@
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
 die() { echo "mame-dump.sh: $*" >&2; exit 2; }
-[ $# -ge 2 ] || die "usage: mame-dump.sh DESC OUTDIR [-roms ZIP]... [-frames N] [-script FILE] [-pixevery N] [-wav FILE] [-debug] [-seconds N] [-media OPT VALUE]..."
+[ $# -ge 2 ] || die "usage: mame-dump.sh DESC OUTDIR [-roms ZIP]... [-frames N] [-script FILE] [-pixevery N] [-wav FILE] [-debug] [-seconds N] [-media OPT VALUE]... [-cfg FILE]"
 desc=$1; out=$2; shift 2
 [ -f "$desc" ] || die "no description $desc"
 abs() { (cd "$(dirname "$1")" && echo "$(pwd)/$(basename "$1")"); }
@@ -54,7 +58,7 @@ media_opt() {
     [ ! -f "$v" ] || v=$(abs "$v")
     media="${media:+$media$nl}-$o$nl$v"
 }
-roms=; frames=; script=; pixevery=; wav=; debug=; secs=; media=
+roms=; frames=; script=; pixevery=; wav=; debug=; secs=; cfg=; media=
 while [ $# -gt 0 ]; do
     case $1 in
     -roms) [ $# -ge 2 ] || die "-roms needs a zip"; roms="$roms
@@ -65,6 +69,7 @@ $2"; shift 2 ;;
     -wav) wav=$2; shift 2 ;;
     -debug) debug=1; shift ;;
     -seconds) secs=$2; shift 2 ;;
+    -cfg) cfg=$2; shift 2 ;;
     -media) [ $# -ge 3 ] || die "-media OPT VALUE"; media_opt "$2" "$3"; shift 3 ;;
     *) die "what is $1?" ;;
     esac
@@ -83,6 +88,7 @@ fps=$(field fps)
 [ -n "$fps" ] || fps=60
 [ -n "$secs" ] || secs=$(awk -v f="$frames" -v r="$fps" 'BEGIN { printf "%d", f / r + 30.999 }')
 [ -z "$script" ] || [ -f "$script" ] || die "no script $script"
+[ -z "$cfg" ] || [ -f "$cfg" ] || die "no cfg $cfg"
 
 mkdir -p "$out"
 out=$(cd "$out" && pwd)
@@ -99,6 +105,7 @@ printf '%s\n' "$roms" | while IFS= read -r z; do
     if [ $first = 1 ]; then cp "$z" "$rp/$system.zip"; first=0; else cp "$z" "$rp/"; fi
 done
 mkdir "$rp/cfg" "$rp/nvram" "$rp/snap"
+[ -z "$cfg" ] || cp "$cfg" "$rp/cfg/$system.cfg"
 
 # the -media options, as arguments (before the headless flags, so those win)
 set --
