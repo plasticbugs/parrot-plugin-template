@@ -44,5 +44,7 @@ $cc $flags -DARC_ROMS_NO_CARD -I"$kit/lib" -I"$sdk" -c "$kit/lib/arcade/arcroms.
 # lib/dips's card code builds (the plugins' tests write and read the file)
 # shellcheck disable=SC2086
 $cc $flags -I"$kit/lib" -I"$sdk" -c "$kit/lib/dips/dipscard.c" -o "$out/dipscard.o"
+# shellcheck disable=SC2086
+$cc $flags -DDIPS_NO_CREATE -I"$kit/lib" -I"$sdk" -c "$kit/lib/dips/dipscard.c" -o "$out/dipscard-nocreate.o"
 # tools/samplecmp.py, which lib/ay8910's README uses: on made-up sound
 python3 -I "$kit/tools/samplecmp.py" --self-test

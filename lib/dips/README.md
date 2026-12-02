@@ -130,14 +130,18 @@ What a plugin writes itself:
 `<set>.dip`, 16 bytes: `DIPS`, a version (1), the ports' count, the
 ports (MAME's values), zeros, and a check byte. It's made the first time
 the page changes something (`dips_save()`), so a card whose user never
-opens the page gets no file. It's read and written by its first cluster,
-without `fs_open()`, so a file the plugin keeps open for its NVRAM stays
+opens the page gets no file. It's found with `fs_find()` and read and
+written by its first cluster, without `fs_open()`, so a file the plugin keeps open for its NVRAM stays
 open. A file that's wrong in any way is left alone and the game gets
 MAME's defaults; only the bits the page shows are taken from it.
 
 Making a file needs fsro's `fs_create()`, about 7.7 KB of code. A plugin
 that already keeps a save it makes (`<set>.nv`) has it; one that doesn't
-pays for it here.
+pays for it here. Reading needs only `fs_find()`, which lib/arcade has
+already. A plugin short of RAM can build `dipscard.c` with
+`DIPS_NO_CREATE`: it then writes only a `<set>.dip` that's on the card
+already (16 bytes of anything; the page fills them in), and `dips_save()`
+says false when there's none.
 
 ## Settings kept in NVRAM
 

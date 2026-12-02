@@ -13,12 +13,17 @@
 #pragma GCC optimize("Os")
 #endif
 
-// "<set>.dip" as UTF-16, as fs_create() wants it: its length
-static int name16(const dips_t *d, uint16_t *name) {
-    int n = 0;
-    for (const char *s = d->g->set; *s && n < 8; s++) name[n++] = (uint8_t)*s;
-    for (const char *s = ".dip"; *s; s++) name[n++] = (uint8_t)*s;
-    return n;
+#define SET_MAX 12                      // a set's name, as far as the file's name takes it
+
+// "<folder>/<set>.dip", for fs_find()
+static bool path_of(const dips_t *d, const char *folder, char *p) {
+    size_t n = strlen(folder);
+    if (n + 1 + SET_MAX + 5 > FS_LNAME) return false;
+    memcpy(p, folder, n);
+    if (!n || p[n - 1] != '/') p[n++] = '/';
+    for (int k = 0; k < SET_MAX && d->g->set[k]; k++) p[n++] = d->g->set[k];
+    memcpy(p + n, ".dip", 5);
+    return true;
 }
 
 // the file's first sector (it has only the one), without fs_open(): the
@@ -28,24 +33,37 @@ static uint32_t first_lba(const fs_t *fs, const fs_file_t *f) {
     return fs->heap_lba + ((f->first_clus - 2) << fs->spc_shift);
 }
 
-bool dips_load(dips_t *d, fs_t *fs, const char *folder, uint8_t sector[512]) {
-    uint16_t name[16];
+// <set>.dip if it's there: its first sector's LBA, or 0
+static uint32_t find(const dips_t *d, fs_t *fs, const char *folder) {
+    char path[FS_LNAME];
     fs_file_t f;
-    bool made;
+    if (!path_of(d, folder, path) || fs_find(fs, path, &f) != FS_OK) return 0;
+    return first_lba(fs, &f);
+}
+
+bool dips_load(dips_t *d, fs_t *fs, const char *folder, uint8_t sector[512]) {
     d->loaded = false;
-    if (fs_create(fs, folder, name, name16(d, name), 0, &f, &made) != FS_OK) return false;   // (size 0: never made)
-    const uint32_t lba = first_lba(fs, &f);
+    const uint32_t lba = find(d, fs, folder);
     if (!lba || !fs->read(lba, sector)) return false;
     d->loaded = dips_decode(d, sector);
     return d->loaded;
 }
 
 bool dips_save(const dips_t *d, fs_t *fs, const char *folder, uint8_t sector[512]) {
-    uint16_t name[16];
+    if (!fs->write) return false;
+#ifdef DIPS_NO_CREATE
+    const uint32_t lba = find(d, fs, folder);
+#else
+    // "<set>.dip" as UTF-16, as fs_create() wants it: made if it isn't there
+    uint16_t name[SET_MAX + 4];
+    int n = 0;
+    for (const char *s = d->g->set; *s && n < SET_MAX; s++) name[n++] = (uint8_t)*s;
+    for (const char *s = ".dip"; *s; s++) name[n++] = (uint8_t)*s;
     fs_file_t f;
     bool made;
-    if (!fs->write || fs_create(fs, folder, name, name16(d, name), DIPS_FILE, &f, &made) != FS_OK) return false;
+    if (fs_create(fs, folder, name, n, DIPS_FILE, &f, &made) != FS_OK) return false;
     const uint32_t lba = first_lba(fs, &f);
+#endif
     if (!lba) return false;
     memset(sector, 0, 512);
     dips_encode(d, sector);
