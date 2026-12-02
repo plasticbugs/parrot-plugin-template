@@ -77,6 +77,7 @@ most:
 |---|---|
 | `--card FOLDER` | uses the folder as the SD card (section 5) |
 | `--open PATH` | starts as if `PATH` had been picked in the cart's menu (section 5) |
+| `--need PATH` | gives the plugin a file it needs (its `NEEDS`), as the menu found it (section 5) |
 | `--usb host` | makes the cart's USB port a host, for pads, keyboards and mice (section 4) |
 | `--midi-in NAME`, `--midi-out NAME` | chooses which MIDI ports the plugin uses (section 4) |
 | `--tv` | shows the TV's shape, with a border and a 4:3 picture |
@@ -281,6 +282,18 @@ leave out the slash (`--open NES/game.nes`).
 
 ```sh
 sim/run.sh examples/open-file --open ~/Documents/notes.txt
+```
+
+`--need PATH` is for a plugin with `NEEDS` (an arcade game's ROM set,
+a BIOS). It gives the plugin that file as the cart's menu would after
+finding it or asking for it, so `cvsd_need(0, &f)` returns `PATH`. Give
+it again for the plugin's second need, and so on. `PATH` works as
+`--open`'s does. Without `--need`, `cvsd_need()` returns NULL, as it
+does under a menu older than firmware 1.11, and the plugin looks for the
+file at its default path.
+
+```sh
+sim/run.sh src --card ~/cards/test --need /MAME/roms/dkong.zip
 ```
 
 ## 6. Problems the models find

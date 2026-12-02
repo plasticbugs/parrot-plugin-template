@@ -83,6 +83,38 @@ go by it, so games for a NES emulator go in `/NES`. Keep saves and
 settings there too, or next to the file they belong to, and out of the
 card's top folder. A home folder is optional.
 
+## Files it needs
+
+`NEEDS /ARCADE/dkong.zip` names a file the plugin can't start without,
+such as an arcade game's ROM set or a BIOS. Give up to 4, each by the
+path it has by default. Arcade sets go in `/ARCADE`, named as MAME names
+them, and a BIOS in `/BIOS`.
+
+Users can keep these files wherever they like on the card. Before the
+menu starts the plugin (firmware 1.11 and later), it looks for each file
+in this order:
+
+1. where the user picked it last time
+2. its default path
+3. `<HOME>/dkong.zip`, `/dkong/dkong.zip` and `/dkong.zip`, where
+   plugins kept them before
+
+If the file isn't in any of those places, the menu asks for it. The
+user picks it from the card's folders, and the menu remembers the
+choice in `/PLUGINS/NEEDS.TXT`. That's a text file of lines with the
+default path, a tab, then where the file is now, so it can be changed
+on a computer too.
+
+The plugin gets each file from `cvsd_need(k, &f)`. If the file turns out
+to be the wrong one (the game's ROMs aren't in it), call
+`cvsd_need_bad(k)` before going back to the menu. The menu then asks for
+another file the next time the plugin starts. Under a menu older than
+1.11, `cvsd_need()` returns NULL. The plugin should then look in the
+places listed above itself, starting with `CVPLUGIN_NEED0`.
+
+Keep a file the plugin writes for a need, such as high scores, next to
+that need, with the same name and its own extension (`/ARCADE/dkong.hi`).
+
 ## Extensions
 
 `OPENS .nes .fds` lists the file types your plugin opens. You can list up

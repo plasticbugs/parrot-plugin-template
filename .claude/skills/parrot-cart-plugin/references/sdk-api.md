@@ -32,13 +32,21 @@ cvcart_features(myplugin PADS KEYBOARD MOUSE MIDI_IN MIDI_OUT PSRAM CARD)   # on
 cvfont_use(myplugin)                     # optional: the 6x8 font
 cvcart_plugin(myplugin ID you.myplugin NAME "My Plugin" VERSION 0.1.0 BY "You"
               HOME /MYPLUGIN OPENS .ext ICON src/icon.txt FILE_ICON src/file_icon.txt
-              README README.md [USES standalone] [HEAP] [XIP] [FILE OTHER.CVP] [CLOCK 200])
+              README README.md [USES standalone] [HEAP] [XIP] [FILE OTHER.CVP] [CLOCK 200]
+              [NEEDS /ARCADE/game.zip])
 ```
 
 `cmake/parrotcart.cmake` explains `parrotcart_*`, and
 `SDK/cvplugin.cmake` explains the rest. `cvcart_features()` sets the
 `.CVP`'s USES for you. `USES standalone` is for a plugin with `OPENS`
 that can also start without a file (`docs/plugin-rules.md`).
+`NEEDS` names files the plugin can't start without, by their default
+paths, up to 4 (`docs/plugin-rules.md`, "Files it needs"). From
+firmware 1.11 the menu finds each one, or asks the user for it, before
+it starts the plugin. `cvsd_need(k, &f)` (`SDK/cvsd.h`) gives need `k`'s
+path and its file, ready for `fs_open()`, or NULL under an older menu,
+and `CVPLUGIN_NEED0` (1, 2, 3) is its default path. An arcade plugin
+uses `arc_roms_need()` (`lib/arcade/arcroms.h`), which does all of that.
 `parrotcart_frames()` is `cvframes_use()` and `cvframes_serve2()` (the
 two-sample bus loop) with `cvscale.c` built in. Use it rather than
 `cvframes_use()` alone. `parrotcart_frames(myplugin CONTROLLER2)` also

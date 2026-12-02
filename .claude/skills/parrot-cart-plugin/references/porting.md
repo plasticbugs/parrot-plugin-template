@@ -580,26 +580,34 @@ arcade games (one row on Home), and its README says so. The README and
 `CART-README.md` also say "Galaga is a trademark of its owner. This
 plugin isn't made or approved by them.", with no company named as the
 owner (`docs/readme-spec.md`).
-The user's own MAME set goes in the plugin's `HOME` folder on the card,
-as the zip MAME uses (`/DKONG/dkong.zip`) or as its loose files. The SDK
-reads the zip: `swzip.h` lists its entries and inflates them (add
+The user's own MAME set is the plugin's need: `NEEDS
+/ARCADE/dkong.zip`, the zip MAME uses, by MAME's name for the set
+(`docs/plugin-rules.md`, "Files it needs"). The menu finds it wherever
+the user keeps it, or asks for it, before the plugin starts. Give no
+`HOME`: the set's folder is the user's choice. The SDK reads the zip:
+`swzip.h` lists its entries and inflates them (add
 `${PARROTCART_SDK}/sdk/swzip.c` to the sources). Find each file by its
 CRC from MAME's driver, not by its name, since sets name them
 differently, and say on the screen which one is missing or wrong.
 `lib/arcade/arcroms.h` does that: list the ROMs by MAME's name, size and
-CRC, and `arc_roms_load()` finds them, loose or zipped, and says which
-are missing. Decode the PROMs (palette, colour lookup) when the plugin
-starts. Never commit a ROM; tests read the user's set from a folder they
-name.
+CRC, and `arc_roms_need()` reads the set the menu found, then the other
+files in its folder (a parent set's zip, a sound board's, or loose
+files), and says which ROMs are missing. Under a menu older than 1.11
+it looks at `CVPLUGIN_NEED0` and then the old places itself. If ROMs
+are missing from the set the menu gave, call `cvsd_need_bad(0)` before
+going back, so the menu asks for another set the next time. Decode the
+PROMs (palette, colour lookup) when the plugin starts. Never commit a
+ROM; tests read the user's set from a folder they name.
 
 ### High scores and settings
 
 A board with battery-backed RAM (CMOS, NVRAM) keeps its high scores and
-settings there. Keep it on the card in the plugin's `HOME`, in the same
-format as MAME's `nvram/<set>/` file, so a user can copy theirs across
-either way. Robotron keeps MAME's `nvram` file as `/ROBOTRON/NVRAM`. An
-EAROM is the same: Dig Dug's ER-2055 (`lib/er2055`) is MAME's
-`nvram/digdug/earom`, its 64 bytes as they are.
+settings there. Keep it on the card next to the set, named after it
+(`/ARCADE/robotron.nv` beside `/ARCADE/robotron.zip`, wherever the menu
+found the set), in the same format as MAME's `nvram/<set>/` file, so a
+user can copy theirs across either way. An EAROM is the same: Dig Dug's
+ER-2055 (`lib/er2055`) is MAME's `nvram/digdug/earom`, its 64 bytes as
+they are.
 
 - Make the file once, at its full size, at the start (`fs_create()`),
   so later writes go to sectors that are already there.
@@ -1203,7 +1211,7 @@ What the kit doesn't give a port, which it writes itself:
   sample-and-hold catches other bits of the noise, so they are other
   explosions (correlation 0.75 with MAME's against 0.998).
 - The controls ("Arcade games"), the DIP switches, the ROM list for
-  `arc_roms_load()` with the CRCs from MAME's driver, and the EAROM file.
+  `arc_roms_need()` with the CRCs from MAME's driver, and the EAROM file.
 - A game whose discrete board has nodes `lib/discrete` lacks (Asteroids'
   thump and saucer) adds them from MAME's `disc_*.hxx`, as its README
   says.
@@ -1382,7 +1390,7 @@ those runs without it, and say so.
 
 Never commit or attach a game, a BIOS or a ROM. Tests read them from the
 user's own folders, and README files tell users where to put their games
-on the card (`HOME`) and which files the plugin opens (`OPENS`).
+on the card (`HOME`, `NEEDS`) and which files the plugin opens (`OPENS`).
 
 ## Licenses
 

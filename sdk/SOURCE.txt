@@ -81,3 +81,10 @@ also, from elsewhere:
       TinyUSB's sources and the SDK's USB files built for size, from
       cvpad_use() and cvcart_features(). Not in the cart's repository yet:
       put it there before the next tools/update-sdk.sh
+  firmware/revc/sdk/cvlaunch.h, cvsd.c/.h, cvplugin.cmake and
+  sdplayer/mkcvp.py
+      NEEDS (firmware 1.11): the files a plugin needs to start, by their
+      default paths in the header at 288 (mkcvp.py --needs), the needs
+      block after the launch block (cvn_t at CVL_ADDR + 0x280) and
+      cvsd_need()/cvsd_need_bad(). From the cart's needs branch, not yet
+      on main

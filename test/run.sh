@@ -69,7 +69,7 @@ fi
 # one list into the next, instead of failing lists longer than a frame.
 run() {
     run_one "$@"
-    unset PC_SCRIPT PC_END PC_CARD PC_OPEN PC_ID PC_NO_PSRAM PC_NO_LAUNCH PC_BACK_TO_BACK PC_B2B_T PC_B2B_PSG
+    unset PC_SCRIPT PC_END PC_CARD PC_OPEN PC_ID PC_NO_PSRAM PC_NO_LAUNCH PC_BACK_TO_BACK PC_B2B_T PC_B2B_PSG PC_NEED0 PC_NEED1 PC_NEED2 PC_NEED3
 }
 run_one() {
     name=$1; dir=$2; shift 2
@@ -88,12 +88,12 @@ run_one() {
     set +f; IFS=' 	'"$nl"
     if [ $built = 0 ]; then
         echo "  the Mac build FAILED:"; sed 's/^/    /' "$o/build.log" | head -20; status=1
-        unset PC_SCRIPT PC_OPEN PC_CARD PC_NO_PSRAM PC_END PC_BACK_TO_BACK PC_B2B_T PC_B2B_PSG; return 0
+        unset PC_SCRIPT PC_OPEN PC_CARD PC_NO_PSRAM PC_END PC_BACK_TO_BACK PC_B2B_T PC_B2B_PSG PC_NEED0 PC_NEED1 PC_NEED2 PC_NEED3; return 0
     fi
     if grep -v '^ld: warning' "$o/build.log" | grep -q 'warning:'; then echo "  FAIL: warnings:"; grep 'warning:' "$o/build.log" | sed 's/^/    /' | head; status=1; fi
     PC_OUT=$o "$o/run" || status=1
     # (sh keeps a function's VAR=value prefixes set after it: not into the next run)
-    unset PC_SCRIPT PC_OPEN PC_CARD PC_NO_PSRAM PC_END PC_BACK_TO_BACK PC_B2B_T PC_B2B_PSG
+    unset PC_SCRIPT PC_OPEN PC_CARD PC_NO_PSRAM PC_END PC_BACK_TO_BACK PC_B2B_T PC_B2B_PSG PC_NEED0 PC_NEED1 PC_NEED2 PC_NEED3
     log_check "$o/log.txt" "$@" || status=1
     python3 -I "$kit/tools/png256.py" check "$o/screen.png" >/dev/null || { echo "  FAIL: screen.png isn't a 256x192 screenshot"; status=1; }
     if [ $have_mame = 1 ]; then
@@ -524,7 +524,29 @@ open(d + "/ARCTEST/c.3", "wb").write(bytes(0xA0 + i for i in range(16)))' "$tree
     rm "$tree/ARCTEST/c.3"
     "$kit/tools/mkcard.sh" "$tree" "$out/arcade-short.cdr" fat32 >/dev/null
     PC_END=1000 PC_CARD=$out/arcade-short.cdr run arcade-missing "$kit/test/arcade" --src '../../lib/arcade/arc*.c' \
-        'note "ARC: 1 of 3 ROMs missing: c.3"'
+        'note "ARC: 1 of 3 ROMs missing: c.3"' '!cvsd_need_bad'
+    # the set where the menu found it (PC_NEED0) and the rest of its folder;
+    # without, its default path's folder; a set the ROMs aren't all in, said
+    # to the menu (cvsd_need_bad)
+    tree=$out/arcade-need-tree
+    rm -rf "$tree"; mkdir -p "$tree/MAME/roms" "$tree/ARCADE" "$tree/WRONG"
+    python3 -I -c '
+import sys, zipfile
+d = sys.argv[1]
+for at in ("MAME/roms", "ARCADE", "WRONG"):
+    with zipfile.ZipFile(d + "/" + at + "/arctest.zip", "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("one", bytes(((i * 7) ^ (i >> 3)) & 255 for i in range(256)))
+        z.writestr("two", bytes((i * 13 + 1) & 255 for i in range(64)))
+for at in ("MAME/roms", "ARCADE"):
+    open(d + "/" + at + "/c.3", "wb").write(bytes(0xA0 + i for i in range(16)))' "$tree"
+    "$kit/tools/mkcard.sh" "$tree" "$out/arcade-need.cdr" fat32 >/dev/null
+    PC_BACK_TO_BACK=1 PC_END=2000 PC_CARD=$out/arcade-need.cdr PC_NEED0=/MAME/roms/arctest.zip \
+        run arcade-need "$kit/test/arcade" --src '../../lib/arcade/arc*.c' 'note "ARC 3 ROMs'
+    PC_BACK_TO_BACK=1 PC_END=2000 PC_CARD=$out/arcade-need.cdr \
+        run arcade-need-default "$kit/test/arcade" --src '../../lib/arcade/arc*.c' 'note "ARC 3 ROMs'
+    PC_BACK_TO_BACK=1 PC_END=1000 PC_CARD=$out/arcade-need.cdr PC_NEED0=/WRONG/arctest.zip \
+        run arcade-need-wrong "$kit/test/arcade" --src '../../lib/arcade/arc*.c' \
+        'note "ARC: 1 of 3 ROMs missing: c.3"' 'cvsd_need_bad\(0\): /WRONG/arctest.zip'
 fi
 if wanted two-controllers; then
     PC_END=3000 PC_SCRIPT="$(cat "$kit/examples/two-controllers/test.script")" \

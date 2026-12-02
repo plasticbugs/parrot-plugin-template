@@ -128,6 +128,11 @@ card "MS-DOS FAT32:MBRSPUD:game" "$out/game.rom=/GAMES/Game one.rom" /SAVES
 PC_CARD=$out/card-game.cdr PC_OPEN="/GAMES/Game one.rom" PC_END=3000 run game "$kit/src" 'note "Game one"'
 ```
 
+`PC_NEED0=/PATH` (then `PC_NEED1` and so on) gives a plugin with `NEEDS`
+the files it needs, as the cart's menu would after finding them, for
+`cvsd_need()`. Without them `cvsd_need()` returns NULL, as under a menu
+older than firmware 1.11.
+
 `tools/mkcard.sh FOLDER IMAGE [fat16|fat32|exfat] [mbr|gpt]` makes a
 card image from a folder, for `PC_CARD=IMAGE`. On a Mac it uses `hdiutil`
 and always names the volume, since `hdiutil` fails with "Operation not
@@ -177,7 +182,7 @@ image the user makes, named by a variable, and leave the test out
 without it, so `test/run.sh` still passes for everyone else. Galaga's:
 
 ```sh
-# GALAGA_CARD=card.img: tools/mkcard.sh of a folder with /GALAGA/galaga.zip, the user's own set
+# GALAGA_CARD=card.img: tools/mkcard.sh of a folder with /ARCADE/galaga.zip, the user's own set
 if wanted galaga-play; then
   if [ -z "${GALAGA_CARD:-}" ]; then echo "galaga-play: no GALAGA_CARD, left out"; else
     PC_CARD=$GALAGA_CARD PC_END=60000 PC_SCRIPT="$(cat "$kit/test/play.script")" \

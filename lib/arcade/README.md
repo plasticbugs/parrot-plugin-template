@@ -50,8 +50,13 @@ static uint8_t list[CVF_LIST_MAX];
 
 // the ROMs: MAME's names, sizes and CRC-32s, and where each one goes
 static const arc_rom_t roms[] = {{"tm1", 0x2000, 0x1551f1b9, maincpu}, ...};
-uint32_t found = arc_roms_load(&fs, "/TIMEPLT", "/TIMEPLT.ZIP", roms, n, buf, sizeof buf, tick);
-if (found != ARC_ROMS_ALL(n)) { arc_roms_missing(roms, n, found, &first); ... say so ... }
+// CMakeLists.txt: cvcart_plugin(... NEEDS /ARCADE/timeplt.zip)
+bool menu;
+uint32_t found = arc_roms_need(&fs, 0, CVPLUGIN_NEED0, "/TIMEPLT", "/TIMEPLT.ZIP", roms, n, buf, sizeof buf, tick, &menu);
+if (found != ARC_ROMS_ALL(n)) {
+    arc_roms_missing(roms, n, found, &first);   // ... say so ...
+    if (menu) cvsd_need_bad(0);                 // the menu asks for another set next time
+}
 
 arc_screen_init(&screen);
 arc_dac_init(&dac);
@@ -85,8 +90,8 @@ into the board's own arrays, and give the buffer back:
 
 ```c
 size_t used = arc_roms_place(group, n, scratch);       // each one's `to`, one after another
-uint32_t found = arc_roms_load(&fs, "/GAME", "/GAME.ZIP", group, n,
-                               scratch + used, room - used, tick);   // the zip's pieces after them
+uint32_t found = arc_roms_need(&fs, 0, CVPLUGIN_NEED0, "/GAME", "/GAME.ZIP", group, n,
+                               scratch + used, room - used, tick, NULL);   // the zip's pieces after them
 decode(scratch);                                        // decrypt, interleave, nibbles together
 ```
 
@@ -99,7 +104,7 @@ if nothing else uses that place.
 A bench for `tools/armcount` has no card: it gets the user's zip with
 `--load bench_data=game.zip` into a fixed array. `arc_zip_size()` finds
 where the zip ends in it, and `arc_roms_take_mem()` reads the ROMs from
-it as `arc_roms_load()` does from the card (`docs/testing.md`, "Fast
+it as `arc_roms_need()` does from the card (`docs/testing.md`, "Fast
 enough on the cart").
 
 ## When the picture costs too much
@@ -218,7 +223,7 @@ the heal came round to it again.
 
 A Mac model of the board that reads its ROMs from a zip in memory
 (`arc_roms_take_mem`) can build `arcroms.c` with `-DARC_ROMS_NO_CARD`.
-That leaves out `arc_roms_load()`, so it needs the SDK's `swzip.c` and
+That leaves out `arc_roms_load()` and `arc_roms_need()`, so it needs the SDK's `swzip.c` and
 `-I sdk/firmware/revc/sdk`, but not `cvsd.h`'s file system.
 
 ## The numbers
