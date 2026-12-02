@@ -65,7 +65,7 @@ their own (a `#pragma`). In Dig Dug the page, its file and the table
 came to 4 KB of the RAM: the library's code 1.5 KB, the table 1.1 KB
 with its strings, the plugin's own part the rest, its state 20 bytes.
 
-`USES dips` sets the plugin file's flag bit 16. From firmware 1.14 the
+`USES dips` sets the plugin file's flag 16 (`CVP_F_DIPS`). From firmware 1.14 the
 menu then makes `<set>.dip` (16 zero bytes) beside the set before the
 plugin starts, if it isn't there. A plugin short of RAM builds
 `dipscard.c` with `DIPS_NO_CREATE` and leaves out the 7.7 KB of fsro's

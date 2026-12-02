@@ -71,7 +71,7 @@ for _d in (HERE, os.path.join(HERE, "..", "sdk")):     # cvreadme.py: beside thi
 HDR = 512
 API = 1                                    # plugins.h's CVP_API
 NEEDS_AT, NEEDS, NEED_LEN = 288, 4, 48     # plugins.h's CVP_NEEDS_AT...
-FLAGS = {"usb-host": 1, "usb-device": 2, "psram": 4, "standalone": 8, "dips": 1 << 16}   # plugins.h's CVP_F_*
+FLAGS = {"usb-host": 1, "usb-device": 2, "psram": 4, "standalone": 8, "dips": 16}   # plugins.h's CVP_F_*
 UF2_MAGIC = (0x0A324655, 0x9E5D5157, 0x0AB16F30)
 FAMILY_ABSOLUTE = 0xE48BFF57               # RP2350-E10's workaround block: not part of the image
 
