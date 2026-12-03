@@ -45,7 +45,7 @@
 #                 [BY "Parrot Cart"] [HOME /NES] [OPENS .nes ...] [USES usb-host standalone ...]
 #                 [NEEDS /ARCADE/dkong.zip ...]
 #                 [ICON icon.txt] [FILE_ICON icon.txt] [FILE NESINFO.CVP] [HEAP]
-#                 [README README.md] [CLOCK 200])
+#                 [README README.md] [CLOCK 200] [ROOM 77824])
 #
 # USES: what the plugin uses (usb-host, usb-device, psram; cvcart_features
 # adds these), and standalone: the plugin opens files (OPENS) but can also
@@ -75,6 +75,11 @@
 # are built for it (cvclock.h), the card's SPI keeps its 25 MHz, the PSRAM
 # runs at 100 MHz, and the menu is at 150 MHz again after it. Without CLOCK,
 # or with CLOCK 150, nothing changes: the plugin is the same to the byte.
+#
+# ROOM: the bytes of RAM the plugin takes past its .bss when it starts (an
+# emulator's memory, from __bss_end__ or the HEAP). The link fails with fewer
+# left below the launch block. Without it such a plugin builds and then finds
+# no room on the cart.
 #
 # HEAP: the plugin may use malloc and new (an emulator core does): the heap
 # stops below the launch block (cvheap.h). Without it, linking malloc fails
@@ -386,7 +391,7 @@ function(cvsd_use TARGET)
 endfunction()
 
 function(cvcart_plugin TARGET)
-    cmake_parse_arguments(P "HEAP;XIP" "ID;NAME;VERSION;BY;HOME;ICON;FILE_ICON;FILE;README;CLOCK" "OPENS;USES;NEEDS" ${ARGN})
+    cmake_parse_arguments(P "HEAP;XIP" "ID;NAME;VERSION;BY;HOME;ICON;FILE_ICON;FILE;README;CLOCK;ROOM" "OPENS;USES;NEEDS" ${ARGN})
     if (NOT P_ID OR NOT P_NAME OR NOT P_VERSION)
         message(FATAL_ERROR "cvcart_plugin(${TARGET}): ID, NAME and VERSION are needed")
     endif()
@@ -417,6 +422,9 @@ function(cvcart_plugin TARGET)
     pico_add_map_output(${TARGET})
     pico_add_uf2_output(${TARGET})
     # its RAM stops below the launch block (reserve.ld, cvlaunch.h), and no heap grows into it
+    if (P_ROOM)                                 # (before reserve.ld: its DEFINED() sees only what came before it)
+        target_link_options(${TARGET} PRIVATE -Wl,--defsym=cvcart_room=${P_ROOM})
+    endif()
     target_link_options(${TARGET} PRIVATE ${CVSDK_DIR}/reserve.ld)
     set_property(TARGET ${TARGET} APPEND PROPERTY LINK_DEPENDS ${CVSDK_DIR}/reserve.ld)
     if (P_XIP)

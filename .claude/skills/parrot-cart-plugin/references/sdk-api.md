@@ -32,7 +32,7 @@ cvcart_features(myplugin PADS KEYBOARD MOUSE MIDI_IN MIDI_OUT PSRAM CARD)   # on
 cvfont_use(myplugin)                     # optional: the 6x8 font
 cvcart_plugin(myplugin ID you.myplugin NAME "My Plugin" VERSION 0.1.0 BY "You"
               HOME /MYPLUGIN OPENS .ext ICON src/icon.txt FILE_ICON src/file_icon.txt
-              README README.md [USES standalone] [HEAP] [XIP] [FILE OTHER.CVP] [CLOCK 200]
+              README README.md [USES standalone] [HEAP] [ROOM 77824] [XIP] [FILE OTHER.CVP] [CLOCK 200]
               [NEEDS /ARCADE/game.zip])
 ```
 
@@ -265,6 +265,8 @@ Match entries by `e.crc` against the CRCs in MAME's driver for the game.
   it fast). Slower than SRAM: keep hot loops and their data in SRAM.
 - `SDK/cvheap.h`: with `HEAP`, call `cvheap_reserve()` before the first
   `malloc`. `cvheap_free()` and `cvheap_largest()` measure it.
+- `ROOM n` in `cvcart_plugin()`: the bytes the plugin takes when it starts
+  (from the heap or `__bss_end__`). The link fails with fewer left.
 
 ## The launch block, notes and the way back to the menu
 

@@ -102,3 +102,6 @@ also, from elsewhere:
       and L), and in.pad, the pad cvinput.h takes for player 1. Not in the
       cart's repository yet: put it there before the next
       tools/update-sdk.sh
+  firmware/revc/sdk/reserve.ld, cvplugin.cmake and README.md
+      the kit's own: ROOM, the RAM a plugin takes when it starts, checked
+      at the link. Not in the cart's repository yet

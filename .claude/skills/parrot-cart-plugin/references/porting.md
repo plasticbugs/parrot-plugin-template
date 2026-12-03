@@ -1315,7 +1315,9 @@ files with the rest.
   symbol. A linker script of your own (for a cycle counter, say) needs
   `*(COMMON)` in its `.bss`.
 - Emulator cores usually call `malloc`: add `HEAP`, call
-  `cvheap_reserve()` first, and watch `cvheap_largest()`.
+  `cvheap_reserve()` first, and watch `cvheap_largest()`. Give
+  `cvcart_plugin()` the core's memory as `ROOM`, so a build that leaves
+  too little fails at the link instead of on the cart.
 - Remove `printf` and file I/O from the core, or point them at your own
   functions. A stray `fprintf` pulls in about 19 KB of newlib.
 - Build the core with `-O2` or `-O3`, and its vendored code with its

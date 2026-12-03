@@ -7,7 +7,7 @@ to follow, and most of them come down to one line of CMake:
 cvcart_plugin(target ID developer.pluginname NAME "As The Menu Shows It" VERSION 1.2.3
               [BY "Developer"] [HOME /FOLDER] [OPENS .ext ...] [USES usb-host ...]
               [ICON icon.txt] [FILE_ICON icon.txt] [README README.md]
-              [FILE NAME.CVP] [HEAP] [XIP] [CLOCK 200])
+              [FILE NAME.CVP] [HEAP] [ROOM 77824] [XIP] [CLOCK 200])
 ```
 
 ## The ID: `developer.pluginname`
@@ -74,6 +74,10 @@ two slots side by side. This sets a few limits:
 - To use `malloc`, add `HEAP` to `cvcart_plugin()`. Without it, the build
   fails if anything links `malloc`. With `HEAP`, call `cvheap_reserve()`
   first (`cvheap.h`).
+- If your plugin takes memory when it starts (an emulator's RAM, with
+  `malloc` or from `__bss_end__`), give `cvcart_plugin()` how many bytes
+  with `ROOM`. The link then fails when the plugin has grown past that.
+  Without it the plugin builds, and finds no room on the cart.
 
 ## The home folder
 
