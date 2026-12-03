@@ -545,6 +545,13 @@ const bool coin_switch = coin_left > 0;             // the game's coin input for
 if (coin_left) coin_left--;
 ```
 
+When both players play at once, read controller 2 (`CONTROLLER2`,
+`cvf_input2()`) and both USB pads, and let `cvplayers.h` say which player
+each pad is (docs/features.md, "Two players"). Cancel opposite directions
+for player 2 as well, since a controller and a pad can both be player 2.
+The frame kernel's start costs 180 cycles more with `CONTROLLER2`, so
+check the late lists again.
+
 For a twin-stick game, the fire direction from controller 2 and the pad:
 
 ```c

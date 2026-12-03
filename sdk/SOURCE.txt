@@ -96,3 +96,9 @@ also, from elsewhere:
       beside that file before it starts the plugin. mkcvp.py refuses it
       without --needs. The kit's own: put it in the cart's repository
       before the next tools/update-sdk.sh
+  firmware/revc/sdk/cvplayers.h, cvinput.h, README.md and
+  test/cvusb_test.c
+      the kit's own: which player each USB pad is (Select and R, Select
+      and L), and in.pad, the pad cvinput.h takes for player 1. Not in the
+      cart's repository yet: put it there before the next
+      tools/update-sdk.sh

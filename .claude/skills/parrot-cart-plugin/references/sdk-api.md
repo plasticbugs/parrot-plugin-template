@@ -172,6 +172,10 @@ the neighbours are 0.
 - Either kernel, with USB pad 1 as player 1: `SDK/cvinput.h`
   (`cvin_init`, `cvin_report` or `cvin_frame`, `cvin_update`,
   `cvin_pressed`, `cvin_key`).
+- Two players: `SDK/cvplayers.h`. `cvplayers_pad(&players, n, &g)` after
+  each pad's `cvusb_pad(n, &g)` returns that pad's player, 0 or 1. Select
+  held and R pressed makes a pad player 2, Select and L player 1
+  (docs/features.md, "Two players").
 - An arcade dial or spinner: `lib/dial/dial.h` (the kit's).
   `dial_init(&d)`, then once a frame `dial_update(&d, left, right)` with
   the console's stick, which adds USB pad 1 (PADS) and the mouse (MOUSE).
