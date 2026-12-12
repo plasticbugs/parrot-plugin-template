@@ -1,7 +1,7 @@
 // card.c -- the SD card, under the models' cvsd_read() and cvsd_write().
 //
 // host.c reads its card with pread() and writes it with pwrite() on its
-// card_fd; model.c points those at card_pread() and card_pwrite(), so the
+// card_fd; model.c points those at sim_card_pread() and sim_card_pwrite(), so the
 // plugin's reads and writes go through the SDK's own file system (fsro.c)
 // to one of these:
 //
@@ -54,7 +54,7 @@ typedef struct {
     bool lfn;                           // with a long name before it
     uint32_t first_clus, nclus;
     uint32_t entries;                   // a folder's 32-byte entries
-    bool seen;                          // (card_sync)
+    bool seen;                          // (sim_card_sync)
 } node_t;
 
 typedef struct { uint32_t lba, nsec; int node; } span_t;   // a file's sectors
@@ -70,7 +70,7 @@ static struct {
     span_t *spans;
     int nspans;
     bool structural;                    // the FATs or a folder were written
-    bool overlaid;                      // a sector is held in memory (card_sync has work)
+    bool overlaid;                      // a sector is held in memory (sim_card_sync has work)
     SDL_IOStream *img;
     uint64_t img_bytes;
 } C;
@@ -558,31 +558,31 @@ static bool sector_write(uint32_t lba, const uint8_t *buf) {
 }
 
 // ---- what host.c calls ------------------------------------------------------------------
-int64_t card_pread(int fd, void *buf, size_t n, int64_t off) {
+int64_t sim_card_pread(int fd, void *buf, size_t n, int64_t off) {
     (void)fd;
     if (n != SEC || off % SEC || !C.mode) return -1;
     return sector_read((uint32_t)(off / SEC), buf) ? SEC : -1;
 }
 
-int64_t card_pwrite(int fd, const void *buf, size_t n, int64_t off) {
+int64_t sim_card_pwrite(int fd, const void *buf, size_t n, int64_t off) {
     (void)fd;
     if (n != SEC || off % SEC || !C.mode) return -1;
     return sector_write((uint32_t)(off / SEC), buf) ? SEC : -1;
 }
 
-int card_fopen(const char *path, int flags) {
+int sim_card_fopen(const char *path, int flags) {
     (void)flags;
-    return card_open(path) ? 3 : -1;
+    return sim_card_open(path) ? 3 : -1;
 }
 
-bool card_present(void) { return C.mode != 0; }
+bool sim_card_present(void) { return C.mode != 0; }
 
-uint32_t card_mb(void) {
+uint32_t sim_card_mb(void) {
     if (C.mode == 2) return (uint32_t)(C.img_bytes >> 20);
     return (uint32_t)(((uint64_t)PART_LBA + C.total_secs) >> 11);
 }
 
-bool card_open(const char *path) {
+bool sim_card_open(const char *path) {
     SDL_PathInfo info;
     if (!SDL_GetPathInfo(path, &info) || (info.type != SDL_PATHTYPE_DIRECTORY && info.type != SDL_PATHTYPE_FILE)) {
         fprintf(stderr, "--card: %s isn't a folder or a disk image\n", path);
@@ -602,7 +602,7 @@ bool card_open(const char *path) {
     C.mode = 1;
     int files = 0;
     for (int i = 0; i < C.nn; i++) files += !C.n[i].dir;
-    printf("card: %s as FAT32, %d files in %d folders, %u MB\n", C.root, files, C.nn - files, card_mb());
+    printf("card: %s as FAT32, %d files in %d folders, %u MB\n", C.root, files, C.nn - files, sim_card_mb());
     return true;
 }
 
@@ -701,7 +701,7 @@ static bool walk(const fs_file_t *dir, const char *prefix, int depth) {
     return ok && r == 0;
 }
 
-void card_sync(void) {
+void sim_card_sync(void) {
     if (C.mode != 1 || (!C.structural && !C.overlaid)) return;
     for (int i = 0; i < 8; i++)
         if (fh[i].io) { SDL_CloseIO(fh[i].io); fh[i].io = NULL; }
@@ -723,7 +723,7 @@ void card_sync(void) {
 }
 
 // ---- --open ------------------------------------------------------------------------------
-char *card_resolve_open(const char *open, const char **card) {
+char *sim_card_resolve_open(const char *open, const char **card) {
     static char card_dir[4096];
     char full[4096], top[4096], *out = malloc(4096);
     SDL_PathInfo info;

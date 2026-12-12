@@ -107,6 +107,16 @@ checks (section 6), which makes it faster. `test/host/build.sh` and
 and `--define`, so the models build the plugin the same way
 (`docs/testing.md`).
 
+An emulator plugin builds the same way, with its core as `--vendor`.
+The simulator has the pico-sdk's `pico.h`, `hardware/clocks.h`,
+`watchdog_hw` and `sio_hw` (the pins read 0 here), and the `pins.h`
+that a frame plugin gets on the cart. Its own functions are named
+`sim_*`, so a core's `psg_init` or `vdp_run` doesn't clash with them. A
+plugin that takes the RAM from `__bss_end__` up to the launch block has
+`SIM_FREE_RAM` bytes from `__bss_end__` here. Give the end as a define,
+since `CVL_ADDR` isn't an address on your computer:
+`--define 'MY_FREE_END=(__bss_end__ + SIM_FREE_RAM)'`.
+
 `--out`, `--shot`, `--shots` and `--wav` are made into full paths from
 the folder you ran `sim/run.sh` in, so a script of yours can call it from
 anywhere and the files land where it asked.
