@@ -1323,7 +1323,15 @@ files with the rest.
   to match MAME cycle for cycle (`lib/z80lite/README.md`, "Which Z80").
 - If it doesn't fit below `0x2007EC00`, try `-Os` for cold code first.
   The SDK already builds its USB code (TinyUSB, `cvpad`, `cvusb`) with
-  `-Os`, which `-DCVUSB_OPTIMIZE=` turns off.
+  `-Os`, which `-DCVUSB_OPTIMIZE=` turns off. A `CMakeLists.txt` that
+  still lists the USB files for `-Os` by hand (an older plugin's
+  `foreach(f cvpad.c swpro.c hidpad.c xinput.c)`) can drop that block:
+  `cvpad_use()` and `cvcart_features()` do the same for every USB file.
+  A plugin that sets their flags itself uses `${CVPAD_SOURCES}`, which
+  names them all. A list of its own leaves out `sw2pro.c` and
+  `cvpadtab.c`, the Switch 2 Pro's driver and the pad table's reader
+  (firmware 1.17 and 1.18), which cost a plugin with USB pads about 8 KB
+  of RAM (`docs/features.md`).
   `XIP` (run from flash) is the last step, and the code that talks to the
   console still has to be in RAM (`cvxip.h`).
 

@@ -92,6 +92,11 @@ tools/new-plugin.py --name "Star Sweeper" --by "Ann Lee" --id annlee.starsweeper
   plugin was started with and shows its name and size. If the plugin can
   also start without a file, add `USES standalone` to `cvcart_plugin()`,
   and the menu lists it with the apps (`docs/plugin-rules.md`).
+- `--home` is the plugin's folder on the card. It can be a friendly name
+  with spaces, like the folders people make: `--home "/Game Boy"`. A
+  system or BIOS file the plugin needs goes in `/BIOS`
+  (`NEEDS /BIOS/name`). A plugin that looks for one itself looks in
+  `/BIOS` first, then in its home folder.
 - Saves go in one file, `HOME/FILE.SAV` (or `/PLUGINS/FILE.SAV`). For an
   emulator or a level editor, where each opened file wants its own save,
   add `--save-beside` (with `--opens` and `saves`): `Level 1.swp` saves
@@ -212,7 +217,7 @@ won't forgive. Each one has a reason.
   `cvcart_plugin()`, and `cvheap_reserve()` before the first allocation.
   Without `HEAP` the build fails on purpose, because the heap would grow
   into the menu's launch block. Every KB of code is a KB less of heap
-  (USB host support is about 26 KB, newlib's `printf` about 19 KB). Big
+  (USB pads take about 42 KB, newlib's `printf` about 19 KB). Big
   buffers belong in PSRAM (`USES psram`, `cvpsram.h`).
 - **On the card, read anything, but write only in place** to files the
   plugin made (`fs_create()` at their final size, then `fs_write_sec()`)
@@ -253,7 +258,15 @@ won't forgive. Each one has a reason.
 - **USB pads only need reading.** The SDK finds a pad that is already on
   a powered hub when the plugin starts, and one plugged in or pulled out
   while it runs. Some hubs never report a change, so it reads their ports
-  every 100 ms. Call `cvusb_pad()`, or use `cvinput.h`.
+  every 100 ms. Call `cvusb_pad()`, or use `cvinput.h`. New pads come
+  through the firmware's pad table (1.17 and later), which the SDK reads
+  before its own drivers, so a plugin built on this SDK reads them with
+  no work of its own.
+- **Leave the LED to the SDK.** The menu's Light setting can turn the
+  cart's LED off, and `cvk_start()` / `cvf_start()` then keep it dark. A
+  plugin that drives the LED (GP25) itself checks
+  `cvl_light_off(CVL_BLOCK)` (`cvlaunch.h`) first and leaves it dark when
+  that's true.
 - **Leave a note** for the menu's bottom line when there's something to
   say: `cvk_note("Saved")`, 32 characters at most.
 - **Save as you go, and the last changes on the way out.** The console

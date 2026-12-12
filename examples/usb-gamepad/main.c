@@ -1,10 +1,11 @@
 // USB game pad example: the cart's USB-C port as a host.
 //
-// cvpad reads up to two pads -- a Nintendo Switch Pro Controller (and pads
-// that act as one, like 8BitDo's in Switch mode), or any plain HID pad --
-// and gives each as a gamepad_t (gamepad.h): buttons named by where they
-// are (GP_SOUTH is the bottom face button whatever its label), and sticks
-// calibrated to -2048..2047 with x right and y up.
+// cvpad reads up to two pads -- a Nintendo Switch Pro or Switch 2 Pro
+// Controller (and pads that act as one, like 8BitDo's in Switch mode), an
+// Xbox pad, any plain HID pad, or a pad in the firmware's pad table (1.17
+// and later) -- and gives each as a gamepad_t (gamepad.h): buttons named
+// by where they are (GP_SOUTH is the bottom face button whatever its
+// label), and sticks calibrated to -2048..2047 with x right and y up.
 //
 // The cart can't power a pad: the pad goes in a powered hub (or a dock),
 // and the hub in the cart. cvpad_init() starts a 1 ms timer that does all

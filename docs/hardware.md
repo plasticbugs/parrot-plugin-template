@@ -15,7 +15,7 @@ and the SDK builds from it.
 | Flash | 16 MB (W25Q128). A plugin can be up to 2 MB, less 4 KB. The cart copies each plugin into a 1 MB slot, or two side by side for a plugin over 1 MB, and starts it from there |
 | microSD | SPI at 25 MHz, reading about 1.1 MB/s. FAT16, FAT32 and exFAT cards work |
 | USB-C | Full speed (12 Mbit/s). As a host, it takes game pads, keyboards, mice and MIDI keyboards through a powered hub. As a device, it plugs into a computer, for example to send MIDI |
-| LED | One red LED |
+| LED | One red LED, on GP25. The SDK's kernels light it while the console is on, and keep it dark when the menu's Light setting is off (firmware 1.18, `docs/plugin-rules.md`) |
 | The console | The ColecoVision's Z80A at 3.58 MHz, its TMS9918A video chip with 16 KB of video RAM, its SN76489 sound chip, and its controllers |
 
 ## The two cores

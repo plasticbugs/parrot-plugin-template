@@ -56,6 +56,11 @@ two-sample bus loop) with `cvscale.c` built in. Use it rather than
 reads the console's controller 2, for `cvf_input2()`. A Lua plugin uses
 `parrotcart_lua(target MAIN src/main.lua FILES ... HOME /FOLDER)` instead
 of `parrotcart_screen()` (`docs/lua.md`).
+`cvpad_use()` and `cvcart_features(... PADS)` build the USB code, TinyUSB
+and the pad files, at `-Os` (`CVUSB_OPTIMIZE`), so a plugin needs no list
+of them. One that sets their flags itself, or builds them for a test,
+uses `${CVPAD_SOURCES}`, the SDK's one list of the pad files.
+`HOME "/Game Boy"`: a home folder's name can have spaces, in quotes.
 
 The menu gives a `.rom` or `.col` file that has the ColecoVision header
 (`55 AA` or `AA 55`) to the built-in ColecoVision plugin, wherever it
@@ -218,7 +223,11 @@ SDK finds a pad already on the hub at the start, and one plugged in or
 pulled out later, so a plugin only reads pads. `cvusb_pad_dirs(&p)` gives
 the d-pad, or the left stick past about 40%, as `GP_UP GP_DOWN GP_LEFT
 GP_RIGHT`. A getter for a feature that is off is a build error that names
-the switch.
+the switch. `cvusb_pad_kind(n)` names the pad: `"SWITCH PRO"`,
+`"SWITCH 2 PRO"`, `"HID PAD"`, `"XBOX 360"` and so on, or the name of its
+entry in the firmware's pad table (`SDK/cvpadtab.h`, `SDK/padtable.txt`).
+From firmware 1.17 the SDK reads a pad that table has before its own
+drivers, so new pads reach a plugin through a firmware update.
 
 ## Zip files (`swzip`)
 
@@ -269,6 +278,9 @@ Match entries by `e.crc` against the CRCs in MAME's driver for the game.
   none). Open it with `cvsd_open_launched()`, not by `path`.
 - `cvk_note(text)` / `cvf_note(text)`: up to 32 characters, shown on the
   menu's bottom line after RESET.
+- `cvl_light_off(CVL_BLOCK)` (`SDK/cvlaunch.h`): the menu's Light setting
+  is off (firmware 1.18). `cvk_start()` and `cvf_start()` keep the LED
+  dark then; a plugin that drives the LED (GP25) itself checks it first.
 - `cvk_on_exit(fn)` / `cvf_on_exit(fn)`: fn runs once on the way back
   (RESET, the controllers' way back, the console off while the cart has
   power), with core 1
