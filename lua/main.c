@@ -2,7 +2,7 @@
 //
 // A script is opened from the cart's menu (the menu starts this plugin with
 // the file in its launch block), picked from the list this plugin shows of
-// the card's /LUA folder when it's started by itself, or built into the
+// the card's /Lua folder when it's started by itself, or built into the
 // plugin (a Lua app as its own .CVP: cmake/parrotcart.cmake's
 // parrotcart_lua()). The script gets the SDK as Lua functions (api.c;
 // docs/lua.md is the reference) and is called the way PICO-8 and LOVE call
@@ -50,7 +50,7 @@ static const cvlua_file_t cvlua_app[1] = {{NULL, NULL, 0}};
 // where a script's files are when it gives no folder: an app's HOME, or the
 // folder of the script that was opened
 #ifndef CVLUA_HOME
-#define CVLUA_HOME "/LUA"
+#define CVLUA_HOME "/Lua"
 #endif
 // Blocks this big go to the PSRAM first, smaller ones to the chip's RAM
 // (docs/lua.md, "Memory", has the measurements behind the number).

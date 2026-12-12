@@ -15,7 +15,9 @@
 #                     CVF_BACK_TO_BACK=1 if it has BACK_TO_BACK, and
 #                     CVPLUGIN_NEED0="/PATH" ... for cvcart_plugin()'s NEEDS,
 #                     as cvplugin.cmake defines them, and the defines of
-#                     PLUGIN_SHARED_DEFINES the file gives (DIPS_NO_CREATE)
+#                     PLUGIN_SHARED_DEFINES the file gives (DIPS_NO_CREATE),
+#                     and CVLUA_HOME="/PATH" for parrotcart_lua()'s HOME, as
+#                     cmake/parrotcart.cmake defines it
 #       ID_VAR        cvcart_plugin()'s ID, or ""
 #       NAME_VAR      its NAME, or "" (a ${VAR}: the file's last set(VAR ...))
 #
@@ -124,6 +126,17 @@ function(plugin_read dir features_var id_var name_var)
         endforeach()
       endif()
     endforeach()
+  endif()
+
+  # parrotcart_lua(TARGET ... HOME /PATH): the Lua app's home (lua/main.c's
+  # CVLUA_HOME), "/Game Boy" in quotes or /Lua without
+  if(text MATCHES "parrotcart_lua[ \t]*\\(([^)]*)\\)")
+    set(args "${CMAKE_MATCH_1}")
+    if(args MATCHES "HOME[ \t\r\n]+\"(/[^\"]*)\"")      # (each MATCHES alone: if() tries both sides of an OR)
+      list(APPEND features "CVLUA_HOME=\"${CMAKE_MATCH_1}\"")
+    elseif(args MATCHES "HOME[ \t\r\n]+(/[^ \t\r\n)]*)")
+      list(APPEND features "CVLUA_HOME=\"${CMAKE_MATCH_1}\"")
+    endif()
   endif()
 
   # PLUGIN_SHARED_DEFINES given anywhere in it (comments are out already)
@@ -250,6 +263,7 @@ if(CMAKE_SCRIPT_MODE_FILE STREQUAL CMAKE_CURRENT_LIST_FILE)
   plugin_read("${PLUGIN_DIR}" features id name)
   set(flags "")
   foreach(f IN LISTS features)
+    string(REPLACE " " "\\040" f "${f}")     # (a space in a "string": the shell splits the flags at spaces)
     string(APPEND flags " -D${f}")
   endforeach()
   string(STRIP "${flags}" flags)

@@ -97,6 +97,8 @@ These notes are for merging with other work on `test/host`:
   tests into both files and leaves the examples out of both.
 - `test/host/include/pico/stdlib.h` now has `MIN` and `MAX`, and
   `extern "C"` for C++ plugins, like the pico-sdk's header.
+- `test/host/plugin.cmake` reads `parrotcart_lua()`'s `HOME` as
+  `CVLUA_HOME`, so a Lua app runs here with the home it has on the cart.
 - `test/run.sh` has the `vdp` checks. Also, `PC_SCRIPT` and the other
   `PC_*` settings no longer carry over from one run to the next (sh keeps
   a function's `VAR=value` prefixes set after the call).

@@ -175,16 +175,16 @@ if wanted card; then
             fsname=${spec%%:*}; rest=${spec#*:}; layout=${rest%%:*}; cname=${rest#*:}
             tree=$out/lua-tree
             rm -rf "$tree" "$out/lua-card-$cname.cdr"
-            mkdir -p "$tree/LUA/SUB" "$tree/OTHER"
-            cp "$lua/examples/hello.lua" "$lua/examples/snake.lua" "$s/files.lua" "$s/error.lua" "$tree/LUA/"
-            printf 'return {answer = 42}\n' > "$tree/LUA/lib.lua"
-            printf 'one\ntwo\nthree\n' > "$tree/LUA/notes.txt"
-            printf 'deep\n' > "$tree/LUA/SUB/deep.txt"
+            mkdir -p "$tree/Lua/SUB" "$tree/OTHER"
+            cp "$lua/examples/hello.lua" "$lua/examples/snake.lua" "$s/files.lua" "$s/error.lua" "$tree/Lua/"
+            printf 'return {answer = 42}\n' > "$tree/Lua/lib.lua"
+            printf 'one\ntwo\nthree\n' > "$tree/Lua/notes.txt"
+            printf 'deep\n' > "$tree/Lua/SUB/deep.txt"
             case $fsname in "MS-DOS FAT16") fs=fat16 ;; "MS-DOS FAT32") fs=fat32 ;; *) fs=exfat ;; esac
             case $layout in GPT*) lay=gpt ;; *) lay=mbr ;; esac
             "$kit/tools/mkcard.sh" "$tree" "$out/lua-card-$cname.cdr" $fs $lay
             img=$out/lua-card-$cname.cdr
-            # started by itself: the editor's list of /LUA (error, files, hello, lib, snake). Down four
+            # started by itself: the editor's list of /Lua (error, files, hello, lib, snake). Down four
             # times to snake.lua, fire opens it, keypad 4 runs it, fire starts the game, * held stops it
             PC_CARD=$img PC_END=9000 PC_SCRIPT="1500:snap=list 1600:joy=down 1700:joy= 1800:joy=down 1900:joy= 2000:joy=down 2100:joy= 2200:joy=down 2300:joy= 2500:joy=fire 2600:joy= 3200:snap=editor 3300:key=4 3400:key= 4000:joy=fire 4100:joy= 5000:snap=game 5200:key=* 7600:key= 8000:snap=stopped" \
                 run "card-$cname-list" "$lua" 'noise control|sound - - - noise@15'
@@ -192,11 +192,11 @@ if wanted card; then
             cmp -s "$o/game.png" "$o/stopped.png" && fail "holding * didn't stop the script"
             # opened from the menu, run with keypad 4, three times: the save counts the runs
             for n in 1 2 3; do
-                PC_CARD=$img PC_OPEN=/LUA/files.lua PC_END=4000 PC_SCRIPT="1500:key=4 1600:key=" run "card-$cname-files-$n" "$lua" "note \"files run $n\""
+                PC_CARD=$img PC_OPEN=/Lua/files.lua PC_END=4000 PC_SCRIPT="1500:key=4 1600:key=" run "card-$cname-files-$n" "$lua" "note \"files run $n\""
             done
             # a script with a mistake: back in the editor, on its line. Then typed into from a USB
             # keyboard (a line "x" at the top), Ctrl+S: the file on the card is two bytes longer
-            PC_CARD=$img PC_OPEN=/LUA/error.lua PC_END=6000 PC_SCRIPT="1500:key=4 1600:key= 3500:snap=mistake 3600:mods=01 3620:keydown=4A 3640:keyup=4A 3660:mods=0 3700:keydown=1B 3720:keyup=1B 3740:keydown=28 3760:keyup=28 3800:mods=01 3820:keydown=16 3840:keyup=16 3860:mods=0 5000:snap=saved" \
+            PC_CARD=$img PC_OPEN=/Lua/error.lua PC_END=6000 PC_SCRIPT="1500:key=4 1600:key= 3500:snap=mistake 3600:mods=01 3620:keydown=4A 3640:keyup=4A 3660:mods=0 3700:keydown=1B 3720:keyup=1B 3740:keydown=28 3760:keyup=28 3800:mods=01 3820:keydown=16 3840:keyup=16 3860:mods=0 5000:snap=saved" \
                 run "card-$cname-error" "$lua" 'note "error.lua:2: attempt to index a "'
             # macOS's opinion of the image afterwards, and of the files the scripts and the editor made
             dev=$(hdiutil attach -nomount -readonly "$img" | awk '$1 ~ /s[0-9]+$/ {d = $1} END {print d}')
@@ -206,7 +206,7 @@ if wanted card; then
             mnt=$out/lua-mnt-$cname
             mkdir -p "$mnt"
             hdiutil attach -quiet -readonly -nobrowse -mountpoint "$mnt" "$img"
-            got=$(python3 -I "$here/cardcheck.py" "$mnt/LUA" "$s/error.lua" 2>&1) || true
+            got=$(python3 -I "$here/cardcheck.py" "$mnt/Lua" "$s/error.lua" 2>&1) || true
             hdiutil detach -quiet "$mnt" 2>/dev/null || { sleep 1; hdiutil detach -quiet -force "$mnt"; }
             if [ "$got" = ok ]; then echo "  macOS: fsck clean, and the files are as the scripts and the editor wrote them"
             else fail "the files on the Mac: $got"; fi

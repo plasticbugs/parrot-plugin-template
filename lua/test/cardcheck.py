@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """cardcheck.py LUA_FOLDER ERROR.lua
 
-What lua/test/run.sh's card test leaves in the card's /LUA folder, read on
+What lua/test/run.sh's card test leaves in the card's /Lua folder, read on
 this computer: the files files.lua made, and error.lua as the editor saved
 it. Prints ok, or what is wrong.
 """
