@@ -21,6 +21,7 @@ example to copy.
 | `cvfont.c/.h` | A 6x8 font with lower case, for a canvas: 40 columns in the 240 pixels a TV shows. `cvfont_use()` links it. It's portable. |
 | `cvedit.c/.h` | A plain text editor to embed: word wrap, keys from `cvusb.h`, and files on the card (open, and a save that survives a power cut). The host gives it a buffer and a region of the canvas, feeds it keys, and gets an event for the keys it doesn't use (keypad 4, Ctrl+R). The Text Editor plugin (`../textedit`) is a thin wrapper around it. `cvedit_use()` links it. It's portable. |
 | `cvinput.h` | Player 1 as a single input. It combines the console's controller (from either kernel's reports) with USB pad 1 when PADS is on, mapped the way the menu maps a pad. It's header-only. |
+| `cvplayers.h` | Which player each USB pad is, and the buttons that swap them (Select and R, Select and L), for two-player games. It's a header only. |
 | `cvheap.c/.h` | A heap for a plugin that needs `new` and `malloc`, such as an emulator core. `_sbrk` stops below the launch block, so `malloc` returns NULL there instead of overwriting it. `cvcart_plugin(... HEAP)` links it. Call `cvheap_reserve()` before the first `malloc` to take the whole heap from `_sbrk` at once. Otherwise newlib's `malloc` takes it 4 KB at a time and can't use it all the way to the end. `cvheap_largest()` gives the largest block still free (the NES plugin shows it in its note). |
 | `cvscale.c/.h` | Scales a picture's pens by 3/4 both ways, for example an arcade game's 224 or 256 lines to the TMS9918's 192. The width and height must be multiples of 4. Of each 4 lines, and then each 4 columns, the 1st and 4th are kept and the 2nd and 3rd become one, so a stroke one pixel wide stays and an edge stays where it was. Pens go in and pens come out (any 8-bit values), and a piece of a picture comes out the way the whole picture would have it there. `cvscale_pick()` and `cvscale_mid()` are the rules, inline, for a plugin with its own loop (Q*bert's). It's portable. `test/cvscale_test.c` checks the rules: `cc -O2 -I. -o $TMPDIR/cvscale_test test/cvscale_test.c cvscale.c` in `sdk/`. |
 | `mkpins.py` | Makes `pins.h` (the address and data pin order) from `hw3/pins.py`, for `cvframes.c`. It's the same table the menu uses. |
@@ -28,7 +29,7 @@ example to copy.
 | `cvfserve.S` | The two-sample bus loop. With `cvframes_serve2(target)` after `cvframes_use()`, core 1 serves the frame lists with the games' loop (`cvplay/cvserve.S`, `cvplay/CVSERVE.md`). It never acts on one sample of the pins, and an address that looks like a select doesn't stop the serving. `test/cvframes.sh NEW.elf [OLD.elf]` runs either loop against the kernel's bus cycles. Use it in a new frame plugin: on the console (2026-11-18) it cured The Empire Strikes Back's glitches, and every frame plugin here is built with it. The old loop in `cvframes.c` is still the default, so a plugin that doesn't ask for this one builds as before. |
 | `cvclock.c/.h` | The clock. A plugin runs at 150 MHz, or at 200 with `cvcart_plugin(... CLOCK 200)`, which links `cvclock.c` to set the clock before `main()`. `cvclock.h` times the bus loops for the plugin's clock. `CLOCK.md` has what changes at 200 MHz, why it's safe, and how it was checked (`test/clock.sh`, with `test/busloop` and `test/cvkernel_sim.py`). |
 | `cvreadme.py` | Converts a plugin's `README.md` into what the cart shows, plain ASCII at 30 columns (`docs/plugins.md`, "The README"). `cvcart_plugin(... README README.md)` runs it through `mkcvp.py --readme`. Run by itself, it prints the text. `test/test_cvreadme.py` checks each rule. |
-| `reserve.ld` | Added to a plugin's link to make sure its `.bss` stops below the launch block, because crt0 zeroes `.bss` before `main`. |
+| `reserve.ld` | Added to a plugin's link to make sure its `.bss` stops below the launch block, because crt0 zeroes `.bss` before `main`. With `cvcart_plugin(... ROOM n)`, it also checks that `n` bytes are left for what the plugin takes when it starts. |
 
 ## A plugin
 
@@ -186,13 +187,15 @@ for (;;) {
   counts as the console's controller, with the d-pad or stick as the
   stick, B as the left fire button, A as the right, and X and Y as the
   keypad's `*` and `#`.
+- `cvplayers.h` says which player each USB pad is in a two-player game.
+  Select held and R pressed makes a pad player 2, Select and L player 1.
 - `cvpad_use()` and the plugins built with it (NES, SMS, Game Boy, Star
   Wars, the pad test and the menu) work as before, because `cvpad.c`
   built without `CVUSB` is the same code.
 
 `test/run.sh` tests the readers on the Mac, including keyboard and mouse
 reports, pad reports, MIDI in both directions, a MIDI device's
-descriptors, and `cvinput.h`.
+descriptors, `cvinput.h`, and `cvplayers.h`.
 
 ## Pictures made on the cart: `cvframes`
 

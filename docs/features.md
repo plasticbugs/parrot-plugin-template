@@ -220,6 +220,35 @@ in.key                          // 0-9, CVIN_STAR, CVIN_HASH, or -1
 cvin_pressed(&in), cvin_key(&in)    // what went down since you last asked
 ```
 
+### Two players: `cvplayers.h`
+
+In a two-player game, controller 1 and USB pad 1 are player 1, and
+controller 2 and USB pad 2 are player 2. `cvplayers.h` also lets people
+swap the pads. Hold Select and press R, and that pad is player 2. Hold
+Select and press L, and it's player 1. The other pad is the other player.
+That way somebody with the only pad can be player 2 while somebody else
+has controller 1.
+
+```c
+static cvplayers_t players;
+uint8_t held[2] = {0, 0};       // what each player holds, in your game's bits
+cvf_input(&joy, &fire, &key);   // controller 1 into held[0]
+cvf_input2(&joy, &fire, &key);  // controller 2 into held[1]: needs CONTROLLER2
+for (int n = 0; n < 2; n++) {
+    gamepad_t g;
+    if (!cvusb_pad(n, &g)) continue;
+    const int who = cvplayers_pad(&players, n, &g);     // 0 or 1
+    // g's buttons into held[who]
+}
+```
+
+The L or R that chose isn't in `g.buttons` until it's let go, so your
+plugin can use L and R for something else. If it uses `cvinput.h` for
+player 1, set `in.pad = players.swap;` before `cvin_update()`.
+
+Controller 2 needs the frame kernel, built with
+`parrotcart_frames(myplugin CONTROLLER2)`.
+
 ### The PSRAM: `PSRAM`
 
 ```c

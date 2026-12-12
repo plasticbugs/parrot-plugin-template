@@ -545,6 +545,13 @@ const bool coin_switch = coin_left > 0;             // the game's coin input for
 if (coin_left) coin_left--;
 ```
 
+When both players play at once, read controller 2 (`CONTROLLER2`,
+`cvf_input2()`) and both USB pads, and let `cvplayers.h` say which player
+each pad is (docs/features.md, "Two players"). Cancel opposite directions
+for player 2 as well, since a controller and a pad can both be player 2.
+The frame kernel's start costs 180 cycles more with `CONTROLLER2`, so
+check the late lists again.
+
 For a twin-stick game, the fire direction from controller 2 and the pad:
 
 ```c
@@ -1308,7 +1315,9 @@ files with the rest.
   symbol. A linker script of your own (for a cycle counter, say) needs
   `*(COMMON)` in its `.bss`.
 - Emulator cores usually call `malloc`: add `HEAP`, call
-  `cvheap_reserve()` first, and watch `cvheap_largest()`.
+  `cvheap_reserve()` first, and watch `cvheap_largest()`. Give
+  `cvcart_plugin()` the core's memory as `ROOM`, so a build that leaves
+  too little fails at the link instead of on the cart.
 - Remove `printf` and file I/O from the core, or point them at your own
   functions. A stray `fprintf` pulls in about 19 KB of newlib.
 - Build the core with `-O2` or `-O3`, and its vendored code with its
