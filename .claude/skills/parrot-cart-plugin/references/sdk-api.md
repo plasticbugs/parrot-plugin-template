@@ -60,6 +60,11 @@ of `parrotcart_screen()` (`docs/lua.md`).
 and the pad files, at `-Os` (`CVUSB_OPTIMIZE`), so a plugin needs no list
 of them. One that sets their flags itself, or builds them for a test,
 uses `${CVPAD_SOURCES}`, the SDK's one list of the pad files.
+`cvcart_features(myplugin PADS ONE_PAD ...)` (or `cvpad_use(myplugin
+ONE_PAD)`) gives one pad slot instead of two, for a game that only ever
+takes one controller: never with `cvusb_pad(1, ...)` or `cvplayers.h`.
+A plugin's pads have no Switch 2 Pro driver of their own: that pad comes
+through the firmware's pad table, so it needs firmware 1.17 or later.
 `HOME "/Game Boy"`: a home folder's name can have spaces, in quotes.
 
 The menu gives a `.rom` or `.col` file that has the ColecoVision header

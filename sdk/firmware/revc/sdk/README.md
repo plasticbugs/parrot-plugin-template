@@ -125,7 +125,8 @@ cvcart_plugin(myplugin ID you.myplugin NAME "My Plugin" VERSION 0.1.0)   # USES 
 
 | Feature | What plugs in | The port | USES | Code |
 |---|---|---|---|---|
-| `PADS` | up to two game pads, including the Switch Pro Controller (and pads in Switch mode), the Switch 2 Pro Controller, plain HID pads, Xbox pads and the pads in the firmware's pad table | host, through a powered hub | usb-host | `cvpad.c`, `swpro.c`, `sw2pro.c`, `cvpadtab.c`, `hidpad.c`, `xinput.c` |
+| `PADS` | up to two game pads, including the Switch Pro Controller (and pads in Switch mode), plain HID pads, Xbox pads and the pads in the firmware's pad table, among them the Switch 2 Pro Controller (firmware 1.17 and later) | host, through a powered hub | usb-host | `cvpad.c`, `swpro.c`, `cvpadtab.c`, `hidpad.c`, `xinput.c` |
+| `ONE_PAD` | with `PADS`: one pad slot instead of two, for a game that only ever takes one controller. About 0.7K less RAM | | | |
 | `KEYBOARD` | USB keyboards | host | usb-host | `cvusb_keys.c` |
 | `MOUSE` | USB mice | host | usb-host | `cvusb_keys.c` |
 | `MIDI_IN` | a USB MIDI keyboard, or any class-compliant MIDI device | host | usb-host | `cvusb_midih.c`, `cvusb_midi.c` |
@@ -172,17 +173,18 @@ for (;;) {
 
   | Features | Code | Data | Code at `-O3` |
   |---|---|---|---|
-  | `PADS` | 34.7K | 7.5K | 54.9K |
+  | `PADS` | 32.1K | 7.0K | 51.8K |
+  | `PADS ONE_PAD` | 31.8K | 6.5K | 50.5K |
   | `KEYBOARD` | 19.4K | 4.3K | 37.8K |
   | `MOUSE` | 18.3K | 4.2K | 35.1K |
   | `MIDI_IN` | 17.5K | 3.9K | 33.0K |
   | `MIDI_OUT` | 11.7K | 6.9K | 14.1K |
-  | `PADS MIDI_OUT` | 44.6K | 14.5K | 67.2K |
-  | all five | 48.6K | 15.8K | 75.4K |
+  | `PADS MIDI_OUT` | 42.0K | 14.0K | 64.2K |
+  | all five | 46.0K | 15.2K | 72.4K |
 
   `PSRAM` and `CARD` cost only what the plugin calls. Of `PADS`, the pad
-  table's reader and the Switch 2 Pro's driver (firmware 1.17 and 1.18)
-  are about 8 KB of that: 7.5K of code and 0.3K of data.
+  table's reader (firmware 1.17) is about 5 KB of that. The Switch 2 Pro's
+  driver isn't in a plugin (below).
 - `cvinput.h` combines player 1's inputs for either kernel. USB pad 1
   counts as the console's controller, with the d-pad or stick as the
   stick, B as the left fire button, A as the right, and X and Y as the
@@ -192,6 +194,14 @@ for (;;) {
 - `cvpad_use()` and the plugins built with it (NES, SMS, Game Boy, Star
   Wars, the pad test and the menu) work as before, because `cvpad.c`
   built without `CVUSB` is the same code.
+- A plugin's pads (`cvpad_use()` or `PADS`) have no Switch 2 Pro driver
+  of their own (`sw2pro.c`, about 3K of RAM): firmware 1.17 and later
+  has that pad in its pad table, which reads it the same way, so a plugin
+  needs firmware 1.17 or later for the Switch 2 Pro. They have room for
+  five Xbox interfaces (a wireless receiver's four and one more pad),
+  where the menu has six. `cvpad_use(target ONE_PAD)` is
+  `ONE_PAD` without `cvusb`, and `cvpad_use(target ALL_DRIVERS)` keeps
+  `sw2pro.c` and the six, as the menu, Movies and the pad test have them.
 
 `test/run.sh` tests the readers on the Mac, including keyboard and mouse
 reports, pad reports, MIDI in both directions, a MIDI device's

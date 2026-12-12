@@ -217,7 +217,7 @@ won't forgive. Each one has a reason.
   `cvcart_plugin()`, and `cvheap_reserve()` before the first allocation.
   Without `HEAP` the build fails on purpose, because the heap would grow
   into the menu's launch block. Every KB of code is a KB less of heap
-  (USB pads take about 42 KB, newlib's `printf` about 19 KB). Big
+  (USB pads take about 39 KB, newlib's `printf` about 19 KB). Big
   buffers belong in PSRAM (`USES psram`, `cvpsram.h`).
 - **On the card, read anything, but write only in place** to files the
   plugin made (`fs_create()` at their final size, then `fs_write_sec()`)
@@ -261,7 +261,10 @@ won't forgive. Each one has a reason.
   every 100 ms. Call `cvusb_pad()`, or use `cvinput.h`. New pads come
   through the firmware's pad table (1.17 and later), which the SDK reads
   before its own drivers, so a plugin built on this SDK reads them with
-  no work of its own.
+  no work of its own. The Switch 2 Pro is one of them, so a plugin needs
+  firmware 1.17 or later for it. A game that only ever takes one
+  controller can build with `PADS ONE_PAD`: one pad slot, about 0.7 KB
+  less RAM (`docs/features.md`).
 - **Leave the LED to the SDK.** The menu's Light setting can turn the
   cart's LED off, and `cvk_start()` / `cvf_start()` then keep it dark. A
   plugin that drives the LED (GP25) itself checks

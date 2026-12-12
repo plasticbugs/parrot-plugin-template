@@ -1337,10 +1337,11 @@ files with the rest.
   `foreach(f cvpad.c swpro.c hidpad.c xinput.c)`) can drop that block:
   `cvpad_use()` and `cvcart_features()` do the same for every USB file.
   A plugin that sets their flags itself uses `${CVPAD_SOURCES}`, which
-  names them all. A list of its own leaves out `sw2pro.c` and
-  `cvpadtab.c`, the Switch 2 Pro's driver and the pad table's reader
-  (firmware 1.17 and 1.18), which cost a plugin with USB pads about 8 KB
-  of RAM (`docs/features.md`).
+  names them all. A list of its own leaves out `cvpadtab.c`, the pad
+  table's reader (firmware 1.17), which costs a plugin with USB pads
+  about 5 KB of RAM and reads new pads and the Switch 2 Pro
+  (`docs/features.md`). A game that only ever takes one controller
+  saves about 0.7 KB more with `PADS ONE_PAD`.
   `XIP` (run from flash) is the last step, and the code that talks to the
   console still has to be in RAM (`cvxip.h`).
 
