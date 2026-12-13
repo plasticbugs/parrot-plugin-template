@@ -7,7 +7,7 @@ to follow, and most of them come down to one line of CMake:
 cvcart_plugin(target ID developer.pluginname NAME "As The Menu Shows It" VERSION 1.2.3
               [BY "Developer"] [HOME /FOLDER] [OPENS .ext ...] [USES usb-host ...]
               [ICON icon.txt] [FILE_ICON icon.txt] [README README.md]
-              [FILE NAME.CVP] [HEAP] [XIP] [CLOCK 200])
+              [FILE NAME.CVP] [HEAP] [ROOM 77824] [XIP] [CLOCK 200])
 ```
 
 ## The ID: `developer.pluginname`
@@ -74,6 +74,10 @@ two slots side by side. This sets a few limits:
 - To use `malloc`, add `HEAP` to `cvcart_plugin()`. Without it, the build
   fails if anything links `malloc`. With `HEAP`, call `cvheap_reserve()`
   first (`cvheap.h`).
+- If your plugin takes memory when it starts (an emulator's RAM, with
+  `malloc` or from `__bss_end__`), give `cvcart_plugin()` how many bytes
+  with `ROOM`. The link then fails when the plugin has grown past that.
+  Without it the plugin builds, and finds no room on the cart.
 
 ## The home folder
 
@@ -82,6 +86,10 @@ be up to 32 characters and starts with `/`. The menu and your users both
 go by it, so games for a NES emulator go in `/NES`. Keep saves and
 settings there too, or next to the file they belong to, and out of the
 card's top folder. A home folder is optional.
+
+The name can be a friendly one with spaces, the way people name folders,
+such as `/Game Boy` or `/PC Engine`. Put it in quotes in `CMakeLists.txt`:
+`HOME "/Game Boy"` (`tools/new-plugin.py --home "/Game Boy"` does that).
 
 ## Files it needs
 
@@ -114,6 +122,12 @@ places listed above itself, starting with `CVPLUGIN_NEED0`.
 
 Keep a file the plugin writes for a need, such as high scores, next to
 that need, with the same name and its own extension (`/ARCADE/dkong.hi`).
+
+A system or BIOS file, such as a computer's ROMs or a console's boot ROM,
+goes in `/BIOS`, where every plugin looks. List it as
+`NEEDS /BIOS/name`. A plugin that looks for one itself (under an older
+menu, or for a file it doesn't list) looks in `/BIOS` first, then in its
+own home folder.
 
 ## Extensions
 
@@ -195,6 +209,14 @@ console to itself.
   only write to files it made (`fs_create()`, at their final size) and
   to the launched file if it edits that file. Please don't delete or
   overwrite other files, since they belong to the person using the cart.
+- Keep the LED dark when the user turned it off. The menu's Light
+  setting (About this cart, firmware 1.18) can turn the cart's LED off.
+  A plugin on the SDK's kernels needs to do nothing: `cvk_start()` and
+  `cvf_start()` hold the LED's pin (GP25) off. A plugin that drives the
+  LED itself, with `gpio_init(25)`, PWM or writes of its own, undoes
+  that, so it checks `cvl_light_off(CVL_BLOCK)` (`cvlaunch.h`) at the
+  start and leaves the LED dark when it's true. Under an older menu it's
+  always false.
 
 ## Things to avoid
 

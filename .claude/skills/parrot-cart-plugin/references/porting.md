@@ -545,6 +545,13 @@ const bool coin_switch = coin_left > 0;             // the game's coin input for
 if (coin_left) coin_left--;
 ```
 
+When both players play at once, read controller 2 (`CONTROLLER2`,
+`cvf_input2()`) and both USB pads, and let `cvplayers.h` say which player
+each pad is (docs/features.md, "Two players"). Cancel opposite directions
+for player 2 as well, since a controller and a pad can both be player 2.
+The frame kernel's start costs 180 cycles more with `CONTROLLER2`, so
+check the late lists again.
+
 For a twin-stick game, the fire direction from controller 2 and the pad:
 
 ```c
@@ -1308,7 +1315,9 @@ files with the rest.
   symbol. A linker script of your own (for a cycle counter, say) needs
   `*(COMMON)` in its `.bss`.
 - Emulator cores usually call `malloc`: add `HEAP`, call
-  `cvheap_reserve()` first, and watch `cvheap_largest()`.
+  `cvheap_reserve()` first, and watch `cvheap_largest()`. Give
+  `cvcart_plugin()` the core's memory as `ROOM`, so a build that leaves
+  too little fails at the link instead of on the cart.
 - Remove `printf` and file I/O from the core, or point them at your own
   functions. A stray `fprintf` pulls in about 19 KB of newlib.
 - Build the core with `-O2` or `-O3`, and its vendored code with its
@@ -1323,7 +1332,16 @@ files with the rest.
   to match MAME cycle for cycle (`lib/z80lite/README.md`, "Which Z80").
 - If it doesn't fit below `0x2007EC00`, try `-Os` for cold code first.
   The SDK already builds its USB code (TinyUSB, `cvpad`, `cvusb`) with
-  `-Os`, which `-DCVUSB_OPTIMIZE=` turns off.
+  `-Os`, which `-DCVUSB_OPTIMIZE=` turns off. A `CMakeLists.txt` that
+  still lists the USB files for `-Os` by hand (an older plugin's
+  `foreach(f cvpad.c swpro.c hidpad.c xinput.c)`) can drop that block:
+  `cvpad_use()` and `cvcart_features()` do the same for every USB file.
+  A plugin that sets their flags itself uses `${CVPAD_SOURCES}`, which
+  names them all. A list of its own leaves out `cvpadtab.c`, the pad
+  table's reader (firmware 1.17), which costs a plugin with USB pads
+  about 5 KB of RAM and reads new pads and the Switch 2 Pro
+  (`docs/features.md`). A game that only ever takes one controller
+  saves about 0.7 KB more with `PADS ONE_PAD`.
   `XIP` (run from flash) is the last step, and the code that talks to the
   console still has to be in RAM (`cvxip.h`).
 

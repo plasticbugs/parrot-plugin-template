@@ -32,7 +32,7 @@ cvcart_features(myplugin PADS KEYBOARD MOUSE MIDI_IN MIDI_OUT PSRAM CARD)   # on
 cvfont_use(myplugin)                     # optional: the 6x8 font
 cvcart_plugin(myplugin ID you.myplugin NAME "My Plugin" VERSION 0.1.0 BY "You"
               HOME /MYPLUGIN OPENS .ext ICON src/icon.txt FILE_ICON src/file_icon.txt
-              README README.md [USES standalone] [HEAP] [XIP] [FILE OTHER.CVP] [CLOCK 200]
+              README README.md [USES standalone] [HEAP] [ROOM 77824] [XIP] [FILE OTHER.CVP] [CLOCK 200]
               [NEEDS /ARCADE/game.zip])
 ```
 
@@ -56,6 +56,16 @@ two-sample bus loop) with `cvscale.c` built in. Use it rather than
 reads the console's controller 2, for `cvf_input2()`. A Lua plugin uses
 `parrotcart_lua(target MAIN src/main.lua FILES ... HOME /FOLDER)` instead
 of `parrotcart_screen()` (`docs/lua.md`).
+`cvpad_use()` and `cvcart_features(... PADS)` build the USB code, TinyUSB
+and the pad files, at `-Os` (`CVUSB_OPTIMIZE`), so a plugin needs no list
+of them. One that sets their flags itself, or builds them for a test,
+uses `${CVPAD_SOURCES}`, the SDK's one list of the pad files.
+`cvcart_features(myplugin PADS ONE_PAD ...)` (or `cvpad_use(myplugin
+ONE_PAD)`) gives one pad slot instead of two, for a game that only ever
+takes one controller: never with `cvusb_pad(1, ...)` or `cvplayers.h`.
+A plugin's pads have no Switch 2 Pro driver of their own: that pad comes
+through the firmware's pad table, so it needs firmware 1.17 or later.
+`HOME "/Game Boy"`: a home folder's name can have spaces, in quotes.
 
 The menu gives a `.rom` or `.col` file that has the ColecoVision header
 (`55 AA` or `AA 55`) to the built-in ColecoVision plugin, wherever it
@@ -172,6 +182,10 @@ the neighbours are 0.
 - Either kernel, with USB pad 1 as player 1: `SDK/cvinput.h`
   (`cvin_init`, `cvin_report` or `cvin_frame`, `cvin_update`,
   `cvin_pressed`, `cvin_key`).
+- Two players: `SDK/cvplayers.h`. `cvplayers_pad(&players, n, &g)` after
+  each pad's `cvusb_pad(n, &g)` returns that pad's player, 0 or 1. Select
+  held and R pressed makes a pad player 2, Select and L player 1
+  (docs/features.md, "Two players").
 - An arcade dial or spinner: `lib/dial/dial.h` (the kit's).
   `dial_init(&d)`, then once a frame `dial_update(&d, left, right)` with
   the console's stick, which adds USB pad 1 (PADS) and the mouse (MOUSE).
@@ -218,7 +232,11 @@ SDK finds a pad already on the hub at the start, and one plugged in or
 pulled out later, so a plugin only reads pads. `cvusb_pad_dirs(&p)` gives
 the d-pad, or the left stick past about 40%, as `GP_UP GP_DOWN GP_LEFT
 GP_RIGHT`. A getter for a feature that is off is a build error that names
-the switch.
+the switch. `cvusb_pad_kind(n)` names the pad: `"SWITCH PRO"`,
+`"SWITCH 2 PRO"`, `"HID PAD"`, `"XBOX 360"` and so on, or the name of its
+entry in the firmware's pad table (`SDK/cvpadtab.h`, `SDK/padtable.txt`).
+From firmware 1.17 the SDK reads a pad that table has before its own
+drivers, so new pads reach a plugin through a firmware update.
 
 ## Zip files (`swzip`)
 
@@ -261,6 +279,8 @@ Match entries by `e.crc` against the CRCs in MAME's driver for the game.
   it fast). Slower than SRAM: keep hot loops and their data in SRAM.
 - `SDK/cvheap.h`: with `HEAP`, call `cvheap_reserve()` before the first
   `malloc`. `cvheap_free()` and `cvheap_largest()` measure it.
+- `ROOM n` in `cvcart_plugin()`: the bytes the plugin takes when it starts
+  (from the heap or `__bss_end__`). The link fails with fewer left.
 
 ## The launch block, notes and the way back to the menu
 
@@ -269,6 +289,9 @@ Match entries by `e.crc` against the CRCs in MAME's driver for the game.
   none). Open it with `cvsd_open_launched()`, not by `path`.
 - `cvk_note(text)` / `cvf_note(text)`: up to 32 characters, shown on the
   menu's bottom line after RESET.
+- `cvl_light_off(CVL_BLOCK)` (`SDK/cvlaunch.h`): the menu's Light setting
+  is off (firmware 1.18). `cvk_start()` and `cvf_start()` keep the LED
+  dark then; a plugin that drives the LED (GP25) itself checks it first.
 - `cvk_on_exit(fn)` / `cvf_on_exit(fn)`: fn runs once on the way back
   (RESET, the controllers' way back, the console off while the cart has
   power), with core 1

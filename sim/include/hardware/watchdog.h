@@ -3,6 +3,8 @@
 #pragma once
 #include <stdbool.h>
 #include <stdint.h>
+
+#include "hardware/structs/watchdog.h"     // watchdog_hw, as the pico-sdk's watchdog.h has it
 #ifdef __cplusplus
 extern "C" {
 #endif

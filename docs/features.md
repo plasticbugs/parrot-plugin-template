@@ -91,18 +91,22 @@ if (cvusb_pad(0, &p)) {         // pad 0 or 1: false if it isn't there (yet)
     p.buttons                   // GP_SOUTH, GP_EAST, GP_UP, GP_L, GP_ZR ... held (gamepad.h)
     p.lx, p.ly, p.rx, p.ry      // the sticks, -2048..2047, y up
 }
-cvusb_pad_kind(0)               // "SWITCH PRO", "HID PAD", "XBOX 360", "XBOX ONE" ...: what it is
+cvusb_pad_kind(0)               // "SWITCH PRO", "SWITCH 2 PRO", "HID PAD", "XBOX 360", "XBOX ONE" ...: what it is
 cvusb_pad_dirs(&p)              // GP_UP GP_DOWN GP_LEFT GP_RIGHT: the d-pad, or the left stick past about 40%
 ```
 
 Buttons are named by where they are, so `GP_SOUTH` is the bottom face
 button (B on a Nintendo pad, A on an Xbox one). The Switch Pro
-Controller, pads in Switch mode, plain HID pads and Xbox pads are
-supported. A Switch pad takes a moment to start after it's plugged in, so
-`cvusb_pad_kind()` can name it before `cvusb_pad()` returns it. Other pads
-read as at rest from the moment they're found, even if they send nothing
-until a button is pressed. The triggers are buttons (`GP_ZL`, `GP_ZR`).
-On a PS4 pad, Share is `GP_MINUS` and Options `GP_PLUS`.
+Controller, the Switch 2 Pro Controller (with a cable, and firmware 1.17
+or later), pads in Switch mode, plain HID pads and Xbox pads are
+supported. The Switch 2 Pro's C,
+GL and GR buttons have no place in `gamepad_t`. On both Switch pads the
+player lights show the pad's number. A Switch pad takes a moment to
+start after it's plugged in, so `cvusb_pad_kind()` can name it before
+`cvusb_pad()` returns it. Other pads read as at rest from the moment
+they're found, even if they send nothing until a button is pressed. The
+triggers are buttons (`GP_ZL`, `GP_ZR`). On a PS4 pad, Share is
+`GP_MINUS` and Options `GP_PLUS`.
 
 These Xbox pads are read:
 
@@ -117,12 +121,39 @@ On a 360 pad, the ring lights the pad's number. View is `GP_MINUS`,
 Menu `GP_PLUS` and the Xbox button `GP_HOME`. Rumble isn't supported.
 With the switch at D, Logitech's pads are plain HID pads.
 
-On a console, the cart has been tried with the Switch Pro Controller, a
-PS4 controller, 8BitDo pads in their Switch mode, and an Anker hub with a
-Genesys GL3523 chip. That hub never reports a change, which is why the
-SDK reads the ports. With it, a pad was found when plugged in, when
-pulled out, and when it was already on the hub at RESET. The Xbox pads
-haven't been tried on a console yet.
+New pads come through the cart's firmware. Firmware 1.17 and later
+carries a table of USB pads, and the menu tells each plugin it starts
+where the table is. The SDK reads a pad the table has the way the table
+says, before its own drivers, which read the rest. So when a pad is added
+to the firmware's table, a plugin built on this SDK reads it, with no
+work and no new build of its own. `cvusb_pad_kind()` gives the table's
+name for it. Under older firmware the SDK's own drivers read every pad,
+as they always did. The table's format is in
+`sdk/firmware/revc/sdk/padtable.txt`. Its reader came with firmware 1.17
+and takes about 5 KB of a `PADS` plugin's RAM (in the costs below).
+
+The Switch 2 Pro Controller is one of the table's pads. A plugin has no
+driver of its own for it, which saves about 3 KB of RAM, so under
+firmware older than 1.17 a plugin doesn't read that pad. The menu,
+Movies and the pad test have its driver built in.
+
+A game that only ever takes one controller can have one pad slot
+instead of two, for about 0.7 KB less RAM:
+
+```cmake
+cvcart_features(myplugin PADS ONE_PAD CARD)
+```
+
+Then `cvusb_pad(0, ...)` is the only pad, and a second pad plugged in
+waits until the first is pulled out or switched off. Leave `ONE_PAD`
+out of a plugin that reads `cvusb_pad(1, ...)` or uses `cvplayers.h`.
+
+On a console, the cart has been tried with the Switch Pro Controller,
+the Switch 2 Pro Controller, a PS4 controller, 8BitDo pads in their
+Switch mode, and an Anker hub with a Genesys GL3523 chip. That hub never
+reports a change, which is why the SDK reads the ports. With it, a pad
+was found when plugged in, when pulled out, and when it was already on
+the hub at RESET. The Xbox pads haven't been tried on a console yet.
 
 `cvinput.h` puts USB pad 1 together with the console's controller, for
 plugins that want one set of controls. The arcade plugins' keys are in
@@ -205,6 +236,35 @@ in.key                          // 0-9, CVIN_STAR, CVIN_HASH, or -1
 cvin_pressed(&in), cvin_key(&in)    // what went down since you last asked
 ```
 
+### Two players: `cvplayers.h`
+
+In a two-player game, controller 1 and USB pad 1 are player 1, and
+controller 2 and USB pad 2 are player 2. `cvplayers.h` also lets people
+swap the pads. Hold Select and press R, and that pad is player 2. Hold
+Select and press L, and it's player 1. The other pad is the other player.
+That way somebody with the only pad can be player 2 while somebody else
+has controller 1.
+
+```c
+static cvplayers_t players;
+uint8_t held[2] = {0, 0};       // what each player holds, in your game's bits
+cvf_input(&joy, &fire, &key);   // controller 1 into held[0]
+cvf_input2(&joy, &fire, &key);  // controller 2 into held[1]: needs CONTROLLER2
+for (int n = 0; n < 2; n++) {
+    gamepad_t g;
+    if (!cvusb_pad(n, &g)) continue;
+    const int who = cvplayers_pad(&players, n, &g);     // 0 or 1
+    // g's buttons into held[who]
+}
+```
+
+The L or R that chose isn't in `g.buttons` until it's let go, so your
+plugin can use L and R for something else. If it uses `cvinput.h` for
+player 1, set `in.pad = players.swap;` before `cvin_update()`.
+
+Controller 2 needs the frame kernel, built with
+`parrotcart_frames(myplugin CONTROLLER2)`.
+
 ### The PSRAM: `PSRAM`
 
 ```c
@@ -262,17 +322,18 @@ whose exit function runs past its time. A plugin made by
 
 A plugin runs from the cart's RAM, which is about 500 KB, so its code
 uses RAM too. Here's what each feature adds to a plugin with no features
-(GCC 9.2.1):
+(GCC 9.2.1; code includes constants, data includes `.bss`):
 
 | Features | Code | Data |
 |---|---|---|
-| `PADS` | 34.1K | 7.0K |
-| `KEYBOARD` | 20.1K | 4.1K |
-| `MOUSE` | 19.5K | 4.0K |
-| `MIDI_IN` | 19.4K | 3.7K |
-| `MIDI_OUT` | 11.8K | 6.8K |
-| `PADS MIDI_OUT` | 43.9K | 14.0K |
-| all five USB features | 46.7K | 15.2K |
+| `PADS` | 32.1K | 7.0K |
+| `PADS ONE_PAD` | 31.8K | 6.5K |
+| `KEYBOARD` | 19.4K | 4.3K |
+| `MOUSE` | 18.3K | 4.2K |
+| `MIDI_IN` | 17.5K | 3.9K |
+| `MIDI_OUT` | 11.7K | 6.9K |
+| `PADS MIDI_OUT` | 42.0K | 14.0K |
+| all five USB features | 46.0K | 15.2K |
 
 Most of that is the USB host code, which the host features share, so
 each one after the first adds only a few KB. The SDK builds its USB code

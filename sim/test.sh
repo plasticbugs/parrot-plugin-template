@@ -211,16 +211,16 @@ if wanted psram; then
     run psram-missing "$kit/examples/psram" --no-psram --ms 1000
     expect 'note "PSRAM example: no PSRAM"'
 fi
-# ---- the Lua plugin (lua/, docs/lua.md): a folder as the card, with scripts in its /LUA ----
+# ---- the Lua plugin (lua/, docs/lua.md): a folder as the card, with scripts in its /Lua ----
 if wanted lua; then
     lt=$kit/lua/test/scripts
-    rm -rf "$out/luacard"; mkdir -p "$out/luacard/LUA/SUB"
-    cp "$kit"/lua/examples/*.lua "$lt/files.lua" "$lt/error.lua" "$out/luacard/LUA/"
-    printf 'return {answer = 42}\n' > "$out/luacard/LUA/lib.lua"
-    printf 'one\ntwo\nthree\n' > "$out/luacard/LUA/notes.txt"
-    printf 'deep\n' > "$out/luacard/LUA/SUB/deep.txt"
+    rm -rf "$out/luacard"; mkdir -p "$out/luacard/Lua/SUB"
+    cp "$kit"/lua/examples/*.lua "$lt/files.lua" "$lt/error.lua" "$out/luacard/Lua/"
+    printf 'return {answer = 42}\n' > "$out/luacard/Lua/lib.lua"
+    printf 'one\ntwo\nthree\n' > "$out/luacard/Lua/notes.txt"
+    printf 'deep\n' > "$out/luacard/Lua/SUB/deep.txt"
     export LUA_SEED=1
-    # started by itself: the editor's list of /LUA (colours, error, files, hello, lib, snake,
+    # started by itself: the editor's list of /Lua (colours, error, files, hello, lib, snake,
     # sprites). Down six times to sprites.lua, fire opens it, keypad 4 runs it, and Esc on the
     # USB keyboard stops it
     run luasim-editor "$kit/lua" --card "$out/luacard" --usb host --ms 8000 --script "1500:snap=list 1600:joy=down 1700:joy= 1800:joy=down 1900:joy= 2000:joy=down 2100:joy= 2200:joy=down 2300:joy= 2400:joy=down 2500:joy= 2600:joy=down 2700:joy= 2900:joy=fire 3000:joy= 3600:snap=editor 3700:key=4 3800:key= 5500:snap=sprites 5600:simrole=keyboard 5620:simkey=29 5640:simkeyup=29 7000:snap=stopped"
@@ -231,14 +231,14 @@ if wanted lua; then
     fi
     # opened as from the menu and run with keypad 4, three times: the save counts the runs
     for n in 1 2 3; do
-        run "luasim-files-$n" "$kit/lua" --card "$out/luacard" --open /LUA/files.lua --ms 4000 --script "1500:key=4 1600:key="
+        run "luasim-files-$n" "$kit/lua" --card "$out/luacard" --open /Lua/files.lua --ms 4000 --script "1500:key=4 1600:key="
         expect "note \"files run $n\""
     done
     # a script with a mistake: back in the editor on its line. A line typed at the top, Ctrl+S
-    run luasim-error "$kit/lua" --card "$out/luacard" --open /LUA/error.lua --usb host --ms 6000 --script "1500:key=4 1600:key= 3500:snap=mistake 3600:simrole=keyboard 3620:simkey=E0 3640:simkey=4A 3660:simkeyup=4A 3680:simkeyup=E0 3700:simkey=1B 3720:simkeyup=1B 3740:simkey=28 3760:simkeyup=28 3800:simkey=E0 3820:simkey=16 3840:simkeyup=16 3860:simkeyup=E0"
+    run luasim-error "$kit/lua" --card "$out/luacard" --open /Lua/error.lua --usb host --ms 6000 --script "1500:key=4 1600:key= 3500:snap=mistake 3600:simrole=keyboard 3620:simkey=E0 3640:simkey=4A 3660:simkeyup=4A 3680:simkeyup=E0 3700:simkey=1B 3720:simkeyup=1B 3740:simkey=28 3760:simkeyup=28 3800:simkey=E0 3820:simkey=16 3840:simkeyup=16 3860:simkeyup=E0"
     expect 'note "error.lua:2: attempt to index a "'
     if [ -z "$skip" ]; then
-        got=$("$py" -I "$kit/lua/test/cardcheck.py" "$out/luacard/LUA" "$lt/error.lua" 2>&1) || true
+        got=$("$py" -I "$kit/lua/test/cardcheck.py" "$out/luacard/Lua" "$lt/error.lua" 2>&1) || true
         if [ "$got" = ok ]; then echo "  the folder: the files are as the scripts and the editor wrote them"; else fail "the card folder: $got"; fi
     fi
     # a script run at once, as sim/lua.sh --run does

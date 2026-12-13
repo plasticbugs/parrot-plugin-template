@@ -14,5 +14,5 @@ add_executable(lua)
 cvcart_features(lua PSRAM CARD PADS KEYBOARD MOUSE MIDI_IN)
 parrotcart_lua(lua)
 cvcart_plugin(lua ID parrotcart.lua NAME "Lua" VERSION 0.1.3 BY "Parrot Cart"
-              HOME /LUA OPENS .lua USES standalone ICON icon.txt FILE_ICON file_icon.txt
+              HOME /Lua OPENS .lua USES standalone ICON icon.txt FILE_ICON file_icon.txt
               README README.md FILE LUA.CVP)
