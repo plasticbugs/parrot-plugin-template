@@ -507,6 +507,15 @@ Mappy plugins share around their boards: the lists with samples, the
 DAC, the picture 8 pixels at a time, the loop that runs the board a list
 at a time, the coin and the ROMs. Start from it.
 
+`tools/new-plugin.py` has no arcade choice yet. Start the plugin with
+`--screen frames --features saves` (saves turns the card on), then take
+the loop from `test/arcade/main.c`. It's lib/arcade's loop around a
+made-up board, with the ROMs read from the card, the heal, the coin and
+the message for a missing ROM. Add lib/arcade's sources to
+`CMakeLists.txt` (its README), `NEEDS /ARCADE/<set>.zip` and
+`USES dips` to `cvcart_plugin()`, and the settings page
+(`lib/dips/README.md`).
+
 Read the pad yourself, as below, and not through `cvin_update()`. That
 one presses * and # with the pad's top and left buttons, which in an
 arcade game would be coins.
@@ -583,6 +592,21 @@ the README says how:
   (`GP_SOUTH` and `GP_EAST` on a pad), the next go on the stick's up and
   down if the game doesn't use them, and the rest on keypad keys other
   than 1, 2, * and # (and on `GP_WEST`, `GP_NORTH`, `GP_L` and `GP_R`).
+- **A wheel, a pedal and a gear shift** (Spy Hunter): the stick's left
+  and right steer, turning faster the longer they're held, and its up
+  and down move the pedal, which stays where it's left, as a foot on a
+  real pedal does. On a USB pad the left stick steers in proportion and
+  the triggers work the pedal too. A fire button shifts the gear. Spy
+  Hunter puts the car in low gear by itself when it stops, since a start
+  needs low, and its settings page offers automatic gears
+  (`tools/mkdips.py --extra`). MAME takes the wheel and the pedal as
+  analog values, which mame-compare's input script can set
+  (`tools/mame-compare/README.md`).
+- **Lit buttons and lamps**: a cabinet that lights a button when a
+  weapon is ready, or shows where a lever is, gets a word for each on
+  the screen, white when it's lit and dim when it's not. Spy Hunter's
+  right margin shows the gear and GUN, MIS, OIL, SMK and VAN. Take them
+  from the port the board writes its lamps to.
 
 The pads need nothing more from the plugin. The SDK finds a pad that's
 already on a powered hub when the plugin starts, and one plugged in or
@@ -594,6 +618,15 @@ turn a diagonal into one of them the way MAME does: the way that came on
 last wins.
 
 ### The ROM set
+
+When the ROMs aren't all found, say which: no set on the card, or a set
+that isn't this game's. `arc_roms_need()` can't tell them apart (none
+found either way). Its `*menu` says the menu found the file, so a set
+without the game's ROMs there is the wrong one. Otherwise look for the
+file with `fs_find()`: there and still nothing found is the wrong set,
+not there is a missing one. A line on the screen is 32 characters and
+some of MAME's ROM names are longer (`spy-hunter_cpu_pg0_6-9-83.6d`).
+Cut a prefix every name shares, or keep the end, which names the chip.
 
 On the card, the plugin goes in `/PLUGINS/ARCADE` with the cart's other
 arcade games (one row on Home), and its README says so. The README and
@@ -804,6 +837,18 @@ turns up. A 68000 that only makes sound spends much of its time waiting:
 measure how much of a list its work really is before you decide
 anything, and skip its wait loops as below.
 
+A sound board whose 68000 program does one simple thing can do without
+the CPU. Spy Hunter's Cheap Squeak Deluxe only reads tunes and adds up 8
+voices of 256-byte waves into a DAC. Its plugin writes that program out
+in C (`spycsd.c`), from a disassembly of the board's ROM: the same
+voices, records and echo, the same RAM places named in the comments,
+the DAC written at the cycle the 68000 writes it, and the tunes and
+waves read from the ROM as they are. Check it against MAME's DAC
+writes, cycle by cycle (a mame-compare tap on its writes). Spy Hunter's
+makes the same samples as MAME's 68000, except that when the ending cuts
+a tune short it can be a sample out. Port the whole CPU when the
+program does more than play, or when you can't read it all.
+
 For a Z80 board, `lib/z80`'s `Z80_IDLE(cpu, pc)` skips a wait loop's
 turns without changing any frame, as `M6809_IDLE` does for the 6809.
 Define `Z80_IDLE_IF(cpu, pc)` to test the loops' first addresses, and
@@ -966,6 +1011,20 @@ A speech chip that makes its own samples (an SP0250, a TMS5220) can run
 exactly, and each of the cart's samples is the mean of the chip's
 samples it covers.
 
+A cabinet with two speakers comes to the console's one as the sum of
+both. Take each source's gain on each speaker from the driver's machine
+config (its `add_route` lines). A source routed to both speakers counts
+twice. Spy Hunter's AYs go to one speaker each at 0.33, and its Cheap
+Squeak Deluxe goes to both at 0.8, so the DAC counts 1.6 in the mono
+mix. Set the plugin's level after that (`tools/loudness.sh`).
+
+A DAC's resting level can be far from the middle its tunes play around.
+Spy Hunter's Cheap Squeak Deluxe rests at 508 of its 1,024 levels, and
+its tunes centre on 255. MAME's high-pass hides that on the speaker, but
+when a tune starts, the step of half the range is a loud pop in the
+console's mix. Take the step back when the DAC leaves its rest, and let
+it go over about 0.15 s (Spy Hunter's `spycsd.c`).
+
 A sound MAME builds from its discrete nodes (`DISCRETE_SOUND_START` in
 the driver's `_a.cpp`: Galaga's 54XX noise in `galaga_a.cpp`, Donkey
 Kong's walk) ports node by node. Each node is a few lines of
@@ -997,7 +1056,10 @@ at the write's time, with the driver's rules for a sound that's already
 playing. Test the triggers against MAME's, by tracing the port writes:
 those can match exactly. The sounds themselves can't, so say in the
 README that they're made by the plugin, and in your report which ones
-you had nothing to compare with.
+you had nothing to compare with. To hear one without the cart, run the
+generator in a small Mac program and write its bytes through the
+simulator's SN76489 (`sim/psg.c`) into a WAV file. The kit has no tool
+for that yet. Zaxxon's port wrote one in about 80 lines.
 
 An AY-3-8910 or YM2149 is `lib/ay8910`. Build each chip's config from
 the driver's machine config: the clock, AY or YM, `set_flags`,
@@ -1287,6 +1349,24 @@ average and none are late. The 6502 is 4.5 ms, the POKEY 2.3, the DVG
 2.3, the lines 0.5, the discrete sound 1.1 and the scheduler about 1.
 So build it with `CLOCK 200`, or give the picture a budget a list.
 
+### Not in the kit yet
+
+Arcade boards have needed these, and each port so far wrote the part itself.
+Start from theirs, and say in your report what you wrote.
+
+- **A 68000** (MAME's Musashi, above). Spy Hunter's sound 68000 is its
+  program written in C instead.
+- **The Z80 CTC and the daisy chain** (MAME's `z80ctc`, `z80daisy`).
+  Spy Hunter's `spy.c` has four CTC channels and their interrupts.
+- **The 6821 PIA** (`6821pia`) and **the ADC0804** (`adc0804`), on Spy
+  Hunter's sound board and for its wheel and pedal.
+- **The 8255 PPI and the LS259 latch** (`i8255`, `74259`), Zaxxon's
+  sound triggers and control bits. Each is a few lines in the board's
+  write hook.
+- **A WAV of a sound generator on the Mac**, to hear a sound the plugin
+  makes itself. Zaxxon's port wrote one on `sim/psg.c` ("The sound
+  board", above).
+
 ## Memory and the build
 
 An arcade plugin runs out of RAM before it runs out of time. All of it,
@@ -1313,6 +1393,10 @@ runs while the console waits: the board's CPU core, and the picture's
 and sound's hot loops. Popeye marks its board, picture and sound that
 way (`PP_HOT`, `PPCV_HOT`, `PPSND_HOT`).
 
+The pico-sdk's `__not_in_flash_func()` and `__time_critical_func()`
+come from `pico.h`. On the Mac, `test/host/include/pico.h` stands in for
+it (empty macros), so a file that includes `pico.h` builds for the cart,
+the models and the simulator. armcount's bench has neither header.
 Guard the attribute as `lib/` does, so the same file builds for the Mac
 (whose compiler rejects an ELF section's name) and for armcount's bench:
 

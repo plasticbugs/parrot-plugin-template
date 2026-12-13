@@ -201,6 +201,21 @@ pads, your computer's MIDI ports, and a folder as the SD card
 few extra words for the keyboard, mouse and pads, and `sim/test.sh` runs
 every example that way.
 
+A plugin's tests are in three places, and they go together. The
+template's tests (named after the `.CVP`, from `tools/new-plugin.py`)
+are in `test/run.sh`, in the plugin's part of `sim/test.sh`, and in the
+Build workflow's list of `test/run.sh` names. When you replace them with
+new tests, change all three. `check-release.py` stops a release when the
+workflow or `sim/test.sh` names a test `test/run.sh` doesn't have.
+
+`sim/test.sh` compares each run's picture and log with the `test/run.sh`
+run of the same name. A run on a card is the exception. The simulator's
+card is a folder and the model's is a disk image, so their sector reads
+and the times in the log differ by a few milliseconds. Give a card run
+in `sim/test.sh` a different name (`sweeper-card-folder`), and call
+`same_as sweeper-card picture` after it to compare the picture only, as
+the Open File example's runs do.
+
 ## How loud
 
 A plugin should sound about as loud as an ordinary ColecoVision
@@ -404,8 +419,8 @@ A plugin also does work before its first list: reading the ROMs,
 decoding the graphics, making tables. The cart's watchdog and the
 console wait for none of it, and a step that runs long without calling
 `cvf_task()` leaves the console with no list. The models don't count
-time, so they can't see that. Put each start-up step in a list of its
-own in the bench, with a `bench_mark()` after it, and count them from
+time, so they can't see that. Put each start-up step in a list by itself
+in the bench, with a `bench_mark()` after it, and count them from
 list 1: a step over a few lists' time needs to be cut into pieces, with
 `cvf_task()` between them. Zaxxon makes its scaled world in pieces of
 8 ms at most, with a bar on the screen.
@@ -415,7 +430,7 @@ game's inputs. Record them in MAME as mame-compare's input script
 (`tools/mame-compare/README.md`, "The input script"), load the script
 into a global with `--load bench_script=game.inp`, and before each
 list apply the events of the frames the board is about to run. Count
-the board's own frames (its VBLANKs), not the lists, since a list runs a
+the board's frames (its VBLANKs), not the lists, since a list runs a
 little more than a frame:
 
 ```c
@@ -431,7 +446,7 @@ static void inputs_to(unsigned frame) {             // "FRAME NAME HEX" lines, i
         while (*e && *e != ' ') e++;
         const size_t len = (size_t)(e - name);
         const unsigned v = (unsigned)strtoul(e, &e, 16);
-        board_input(name, len, v);                  // the plugin's own: the name and its length
+        board_input(name, len, v);                  // the plugin's: the name and its length
         ev = strchr(e, '\n') ? strchr(e, '\n') + 1 : e + strlen(e);
     }
 }
