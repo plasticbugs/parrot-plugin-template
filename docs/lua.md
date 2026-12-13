@@ -136,7 +136,7 @@ When you leave a colour out, the function uses the last colour you gave.
 | `pset(x, y, colour)` | sets one pixel |
 | `pget(x, y)` | gives the colour of a pixel, or 0 off the screen |
 | `line(x1, y1, x2, y2, colour)` | draws a line |
-| `lines(points, x, y, colour, angle, scale)` | joins a list of points `{x1, y1, x2, y2, ...}` with lines, drawn around `x, y`. `angle` turns them (in radians, clockwise) and `scale` sizes them. A `false` in the list starts a new line, and a point on its own is one pixel |
+| `lines(points, x, y, colour, angle, scale)` | joins a list of points `{x1, y1, x2, y2, ...}` with lines, drawn around `x, y`. `angle` turns them (in radians, clockwise) and `scale` sizes them. A `false` in the list starts a new line, and a lone point is one pixel |
 | `rect(x, y, w, h, colour)` | draws the outline of a box `w` wide and `h` high |
 | `rectfill(x, y, w, h, colour)` | draws a filled box |
 | `circ(x, y, r, colour)` | draws a circle around `x, y` |
@@ -223,6 +223,10 @@ plugged in, it counts too. Its d-pad or left stick is the stick, B is
 | `keypadp()` | the keypad key that was just pressed, or `nil` |
 
 A script started from the editor stops when `*` is held for two seconds.
+
+Only controller 1 can be read. The screen kernel, which Lua runs on,
+doesn't report controller 2, so a game for two controllers uses a USB
+pad for the second player (`pad(2)`).
 
 ## USB
 
@@ -368,7 +372,10 @@ of changes in a frame.
 | the whole screen | 4 to 8 |
 
 So move things with sprites, and change the background a little at a time.
-`fps()` tells you what a script is getting.
+`fps()` tells you what a script is getting on the cart. The simulator
+sends a list every frame however much it holds, so there `fps()` can
+read 60 where the console would show fewer. Try a busy script on a
+console.
 
 ## Memory
 

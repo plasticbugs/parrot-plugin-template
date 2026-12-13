@@ -332,10 +332,12 @@ void sim_input_poll(sim_keys_t *k) {
         if (b & GP_DOWN || g->ly < -1024) *h |= WIRED_DOWN;
         if (b & GP_LEFT || g->lx < -1024) *h |= WIRED_LEFT;
         if (b & GP_RIGHT || g->lx > 1024) *h |= WIRED_RIGHT;
-        if (b & (GP_SOUTH | GP_WEST)) *h |= WIRED_FIRE_L;
-        if (b & (GP_EAST | GP_NORTH)) *h |= WIRED_FIRE_R;
-        if (*k < 0 && b & GP_MINUS) *k = WIRED_STAR;
-        if (*k < 0 && b & GP_PLUS) *k = WIRED_HASH;
+        // (as the cart's menu and cvinput.h take a USB pad: south and east the
+        // fire buttons, north the keypad's *, west its #; - and + are the pad's)
+        if (b & GP_SOUTH) *h |= WIRED_FIRE_L;
+        if (b & GP_EAST) *h |= WIRED_FIRE_R;
+        if (*k < 0 && b & GP_NORTH) *k = WIRED_STAR;
+        if (*k < 0 && b & GP_WEST) *k = WIRED_HASH;
     }
     // (headless, the script's joy= key= joy2= key2= have them, but for while a made-up pad is in)
     static int pads_had;

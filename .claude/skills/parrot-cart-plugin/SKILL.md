@@ -139,7 +139,10 @@ For a Lua plugin, the script goes in `src/main.lua` and the CMake uses
 cart allows 200 locals in a function, and the file's top level and
 `init()` get 5 seconds each. `file.delete(name)` removes a file the
 script made. When a script runs on a computer, a colour clash is named
-with its place and its three colours.
+with its place and its three colours. For a vector look,
+`lines(points, x, y, colour, angle, scale)` draws a shape turned and
+sized, and `volume(voice, level)` fades a sound without starting it
+again. Lua reads controller 1 only, so a second player uses a USB pad.
 
 ## The loop: build, look, fix
 

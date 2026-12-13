@@ -25,6 +25,11 @@ it against models of everything on the cart (`test/host/host.c`):
 | USB | a pad, keyboard, mouse or listening computer, from the script | how the plugin handles them (USB itself isn't tested) |
 | the PSRAM | 8 MB of ordinary memory | the plugin's arithmetic |
 
+A clash of three colors fails the run. The log has a line for each of
+the first 5 screen updates that drew one, and a line at the end counts
+the rest, so a game drawn in lines that clashes every frame doesn't bury
+its other notes.
+
 The models keep their own clock. It moves on 100 microseconds with each
 `time_us_32()` call, and by the time a sleep or the card takes. A plugin
 that spends a list's time by the clock (a picture drawn a part at a time

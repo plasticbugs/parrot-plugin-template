@@ -28,8 +28,10 @@ with TEXT in the message.
 
 --cache also models the chip's cache in front of the PSRAM (16 KB, 2 ways,
 8-byte lines) and counts the reads and writes that miss it. Treat it as a
-rough guide: with these memory hooks on, the emulator itself sometimes
-misreads the PSRAM, and the run then fails.
+rough guide. With unicorn 2.1.4, any memory hook on the PSRAM (a write
+hook alone does it) makes the emulator misread the PSRAM, so most scripts
+stop early, often at their start, and the run says FAILED. Only figures
+from a run that reaches its last note can be trusted.
 
 Needs unicorn and pyelftools (pip, in a venv). Exit status 1 for a fault,
 a stack overflow, a panic, or a script that didn't reach its last note.
@@ -40,7 +42,7 @@ import sys
 from elftools.elf.elffile import ELFFile
 from unicorn import (Uc, UcError, UC_ARCH_ARM, UC_MODE_THUMB, UC_MODE_MCLASS, UC_HOOK_CODE, UC_HOOK_MEM_READ,
                      UC_HOOK_MEM_UNMAPPED, UC_HOOK_BLOCK, UC_HOOK_MEM_WRITE)
-from unicorn.arm_const import (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3, UC_ARM_REG_SP,
+from unicorn.arm_const import (UC_ARM_REG_XPSR, UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3, UC_ARM_REG_SP,
                                UC_ARM_REG_LR, UC_ARM_REG_PC, UC_CPU_ARM_CORTEX_M33, UC_ARM_REG_C1_C0_2,
                                UC_ARM_REG_FPEXC)
 
@@ -339,6 +341,9 @@ try:
         ctx = uc.context_save()
         tick["on"] = False
         uc.reg_write(UC_ARM_REG_LR, STOP | 1)
+        # (as the chip's interrupt entry: out of an IT block the run may have
+        # stopped in, or the tick's first instructions would be conditional)
+        uc.reg_write(UC_ARM_REG_XPSR, uc.reg_read(UC_ARM_REG_XPSR) & ~0x0600FC00)
         uc.emu_start(sym["cvlua_tick"] | 1, STOP)
         tick["on"] = True
         uc.context_restore(ctx)

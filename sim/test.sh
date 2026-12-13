@@ -202,7 +202,7 @@ if wanted two-controllers; then
     run two-controllers "$kit/examples/two-controllers" --ms 3000 --script "$(cat "$kit/examples/two-controllers/test.script")"
     expect 'note "C1 JE F2 K3, C2 J3 F1 K6"' 'note "C1 JF F3 KF, C2 JF F3 KF"'
     # two game pads on the desktop: the first is controller 1 too, the second controller 2
-    run two-controllers-pads "$kit/examples/two-controllers" --ms 1500 --script "500:simpad=switch 600:simpad=hid 800:simbuttons=2:down+east+plus 900:simbuttons=1:up+south"
+    run two-controllers-pads "$kit/examples/two-controllers" --ms 1500 --script "500:simpad=switch 600:simpad=hid 800:simbuttons=2:down+east+west 900:simbuttons=1:up+south"
     expect 'note "C1 JF F3 KF, C2 JB F1 K6"' 'note "C1 JE F2 KF, C2 JB F1 K6"'
 fi
 if wanted psram; then
@@ -281,8 +281,8 @@ if wanted usb; then
     expect 'note "mouse 40,-20 w1 b1"' 'note "mouse -300,0 w-2 b3"' 'note "mouse 0,0 w0 b2"' 'note "mouse 0,0 w0 b0"'
     grep -Eq '^  1(6[0-9][0-9]|70[0-9]) note "mouse' "$o/log.txt" && fail "the mouse reached the USB mouse outside its F2 role"
     # two game pads: their slots, kinds, buttons and sticks; pad 1 the console's controller too
-    run usb-pads "$kit/test/usb" --usb host --ms 3000 --script "1600:simpad=switch 1650:simbuttons=1:south+l+minus 1700:simsticks=1:16000,-30000,0,0 1750:simpad=hid 1800:simbuttons=2:east+zr 1850:simsticks=2:0,0,-32768,32767 1900:simunplug=1 1950:simrole=pad 2000:simrole=controller 2050:simpad=switch 2100:simbuttons=3:north 2150:simbuttons=2:"
-    expect 'note "pad1 SWITCH PRO 00001110"' 'note "pad1 at 1000,1875 0,0"' 'note "joy 10 key 10"' 'note "joy 11 key 10"' \
+    run usb-pads "$kit/test/usb" --usb host --ms 3000 --script "1600:simpad=switch 1650:simbuttons=1:south+l+north 1700:simsticks=1:16000,-30000,0,0 1750:simpad=hid 1800:simbuttons=2:east+zr 1850:simsticks=2:0,0,-32768,32767 1900:simunplug=1 1950:simrole=pad 2000:simrole=controller 2050:simpad=switch 2100:simbuttons=3:north 2150:simbuttons=2:"
+    expect 'note "pad1 SWITCH PRO 00000190"' 'note "pad1 at 1000,1875 0,0"' 'note "joy 10 key 10"' 'note "joy 11 key 10"' \
         'note "pad2 HID PAD 00000820"' 'note "pad2 at 0,0 -2048,-2047"' 'note "pad1 OFF' 'note "pad1 SWITCH PRO 00000080"' 'note "pad2 HID PAD 00000000"'
     expect '^  1935 note "joy 20 key -1"' '^  1952 note "pad1 SWITCH PRO 00000000"' '^  2002 note "pad1 OFF' '^  2052 note "pad1 SWITCH PRO 00000000"'
     grep -q 'note "pad2 OFF' "$o/log.txt" && fail "pad 2 lost its slot when pad 1 was unplugged"

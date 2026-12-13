@@ -141,3 +141,15 @@ docs say how to do it today, the item says where.
   for `swzip_read()`, an icon edit that remakes the `.CVP` (`docs/icons.md`
   has the line for now), and `_Static_assert` in `cvlaunch.h` that
   GCC's C++ takes. These are the SDK's.
+- Controller 2 for a plugin on the screen kernel, Lua's among them. Only
+  the frame kernel reads it (`CONTROLLER2`). The screen kernel reports
+  controller 1 in `$8F80` to `$8FFF`, so controller 2 needs a wider
+  report window, the mailbox moved from `$8F00`, and then `cvk`,
+  `cvinput.h` and Lua's `btn()` and `keypad()`. That's kernel work.
+- The Z80's time for a list, in the simulator and in
+  `lua/test/onarm.py`. Both run a list each TV frame, so `fps()` reads 60
+  even when the console would take longer. In a Lua twin stick game the
+  console took about 24 ms for each list, by a copy of
+  `tools/mame/replay.lua` that notes MAME's time at each ACK. The
+  kernel's loop counts (195 T a command, 30 T a byte copied, 33 T a byte
+  filled) came out about 14% under what MAME took.

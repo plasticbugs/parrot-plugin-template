@@ -683,13 +683,23 @@ void cvk_list(const uint8_t *list, size_t n, bool full, uint8_t seq) {
 }
 
 // the SDK's own cvs_update (test/run.sh renames it), watched
+#define CLASH_SHOWN 5
+static unsigned clash_updates, clash_runs;
 size_t sdk_cvs_update(cvs_t *s, cvs_draw_fn draw, void *ctx, uint8_t *list, size_t max, uint32_t now);
 size_t cvs_update(cvs_t *s, cvs_draw_fn draw, void *ctx, uint8_t *list, size_t max, uint32_t now) {
     cvs_seen = s;
     const uint32_t bad = s->full ? 0 : s->vdp.bad_segments;
     const size_t n = sdk_cvs_update(s, draw, ctx, list, max, now);
-    if (s->vdp.bad_segments > bad)
-        fail("%u 8-pixel runs were drawn with three colours or more: the console shows two", s->vdp.bad_segments - bad);
+    if (s->vdp.bad_segments > bad) {
+        // (the first few in full; a game drawn in lines can clash every frame,
+        // so the rest are counted, in one line at the end)
+        clash_updates++;
+        clash_runs += s->vdp.bad_segments - bad;
+        if (clash_updates <= CLASH_SHOWN)
+            fail("%u 8-pixel runs were drawn with three colours or more: the console shows two", s->vdp.bad_segments - bad);
+        else
+            fails++;
+    }
     return n;
 }
 
@@ -1453,6 +1463,9 @@ static void finish(void) {
     if (returned) logline("%s: back to the menu, its bottom line \"%s\"", end_why ? "the controllers" : "RESET", note);
     else logline("%s: back to the menu where it was, with no note (the watchdog)", end_why ? "the controllers" : "RESET");
     if (k_on && cvs_seen && memcmp(k_vram, cvs_seen->vdp.vram, VRAM_SIZE)) fail("the console's VRAM isn't what the SDK thinks it is");
+    if (clash_updates > CLASH_SHOWN)
+        fail("and %u more screen updates drew three colours in an 8-pixel run (%u updates, %u runs in all)",
+             clash_updates - CLASH_SHOWN, clash_updates, clash_runs);
     snapshot("screen");
     printf("  %u ms, %u lists", (unsigned)(now_us / 1000), lists_sent);
     if (k_on) printf(", %u sound changes", sounds_sent);

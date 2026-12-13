@@ -86,6 +86,11 @@ most:
 | `--strict` | stops at the first rule the plugin breaks (section 6) |
 | `--shots DIR` | sets where F12 saves screenshots |
 
+The simulator builds every `.c`, `.cpp` and `.cc` file in the plugin's
+folder (`test/run.sh` does too), so keep spare copies of a source file
+somewhere else. A copy left beside the original breaks the link with
+symbols defined twice. That goes for `lua/` with `sim/lua.sh` as well.
+
 If your plugin needs more files to build, give them with the
 simulator's options:
 
@@ -146,9 +151,11 @@ build-sim/myplugin/parrotsim --card ~/sdcard
 Controller 2 only reaches a plugin built with `parrotcart_frames(mygame
 CONTROLLER2)` (`cvf_input2()`).
 
-Any game pad works too. Its d-pad or left stick is the controller's
-stick, its face buttons are the fire buttons, and Back and Start are `*`
-and `#`. The first pad is controller 1 and the second is controller 2.
+Any game pad works too, the way the cart's menu and `cvinput.h` take a
+USB pad. Its d-pad or left stick is the controller's stick, its bottom
+and right face buttons are the left and right fire buttons, and its top
+and left ones are `*` and `#`. The first pad is controller 1 and the
+second is controller 2.
 Game pads are also the plugin's USB pads (section 4).
 
 | Key | In the simulator |
