@@ -135,7 +135,11 @@ there to answer, use `yourname.` as a placeholder and say so, because
 `scripts/check-release.py` will stop a release that still has it.
 
 For a Lua plugin, the script goes in `src/main.lua` and the CMake uses
-`parrotcart_lua()` (`docs/lua.md`, "A script as a plugin").
+`parrotcart_lua()` (`docs/lua.md`, "A script as a plugin"). Lua on the
+cart allows 200 locals in a function, and the file's top level and
+`init()` get 5 seconds each. `file.delete(name)` removes a file the
+script made. When a script runs on a computer, a colour clash is named
+with its place and its three colours.
 
 ## The loop: build, look, fix
 
