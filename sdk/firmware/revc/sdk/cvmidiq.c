@@ -5,7 +5,13 @@
 #include <string.h>
 
 // the other side sees the bytes before the index that hands them over
+// (MSVC, for the simulator on Windows: a compiler barrier, enough on x86)
+#if defined(_MSC_VER) && !defined(__clang__)
+#include <intrin.h>
+#define FENCE() _ReadWriteBarrier()
+#else
 #define FENCE() __sync_synchronize()
+#endif
 
 void cvmidiq_init(cvmidiq_t *q, uint8_t *buf, uint32_t size) {
     memset(q, 0, sizeof *q);
