@@ -639,6 +639,46 @@ static void begin(void) {
 #endif
 }
 
+#if !defined(__arm__)
+// On a computer (the simulator, test/run.sh): where a clash is. The models
+// fail a picture that has a group of 8 pixels along a row with three colours
+// or more, which the console shows with two (vdp.c counts them as it makes
+// the list), and say how many. This line says where the first one on the
+// screen is, and which colours, by the names scripts use. After 20 it stops.
+static void clash_check(void) {
+    static const char *const NAMES[16] = {"BLACK", "BLACK", "GREEN", "LIGHT_GREEN", "DARK_BLUE", "BLUE",
+                                          "DARK_RED", "CYAN", "RED", "LIGHT_RED", "DARK_YELLOW", "YELLOW",
+                                          "DARK_GREEN", "MAGENTA", "GRAY", "WHITE"};
+    static uint32_t seen;
+    static int told;
+    if (screen.vdp.bad_segments == seen) return;
+    seen = screen.vdp.bad_segments;
+    if (told > 20) return;
+    if (++told > 20) {
+        fprintf(stderr, "colour clash: more of them, not shown\n");
+        return;
+    }
+    const canvas_t *c = &screen.canvas;
+    for (int y = 0; y < VDP_H; y++)
+        for (int x = 0; x < VDP_W; x += 8) {
+            const uint8_t a = c->px[y][x];
+            int b = -1;
+            for (int i = 1; i < 8; i++) {
+                const uint8_t k = c->px[y][x + i];
+                if (k == a || k == b) continue;
+                if (b < 0) {
+                    b = k;
+                    continue;
+                }
+                fprintf(stderr, "colour clash at x %d to %d, y %d: %s, %s and %s in one group of 8 pixels\n", x, x + 7, y,
+                        NAMES[a & 15], NAMES[b & 15], NAMES[k & 15]);
+                fflush(stderr);
+                return;
+            }
+        }
+}
+#endif
+
 // The picture: what draw() changed, and the sprites, as one list. A list
 // goes out as soon as the console has run the one before, so a script that
 // changes little gets a new picture every TV frame.
@@ -647,6 +687,9 @@ static void show(uint32_t t) {
     if (!screen.ready || screen.out) return;
     const bool whole = screen.full;
     const size_t n = cvs_update(&screen, draw, NULL, list, CVS_LIST_MAX - SPRITE_ROOM, t);
+#if !defined(__arm__)
+    clash_check();
+#endif
     const size_t at = n ? n - 1 : 0;    // (over its end mark)
     const size_t m = api_sprites(&screen.vdp, list + at, CVS_LIST_MAX - at, whole);
     if (!n && !m) return;

@@ -110,6 +110,22 @@ The console can show two colours in each group of 8 pixels along a row
 into one of the other two. Drawing on a grid of 8 pixels keeps colours
 apart, and sprites have no such limit.
 
+Text follows the same rule. Each letter sits in a box 6 pixels wide and 8
+high, and `print` draws only the letter's pixels, so whatever was there
+before shows around them. Capitals and most small letters use the top 7
+rows. The tails of g, j, p, q and y, and the comma, reach into the 8th
+row. A panel behind a line of text needs to be 8 rows high (16 at scale 2).
+If it's shorter, those tails land on whatever is below the panel and can
+make a third colour there. Letters are 6 pixels wide, so they don't line
+up with the groups of 8. Keep a line of text on one background colour, and
+start and end a panel on the 8-pixel grid, so each group the text touches
+holds just the panel's colour and the text's.
+
+The simulator finds clashes for you. When a picture has a third colour in
+a group, it says so in the terminal, with where the first one is and which
+colours they are. Add `--strict` (`sim/lua.sh game.lua --run --strict`) to
+stop the script there. The cart doesn't check this.
+
 When you leave a colour out, the function uses the last colour you gave.
 
 ### Drawing

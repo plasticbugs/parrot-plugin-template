@@ -309,8 +309,10 @@ sim/run.sh src --card ~/cards/test --need /MAME/roms/dkong.zip
 ## 6. Problems the models find
 
 The models check the same rules as `test/run.sh`. They catch a list for
-the console that's malformed, too long or sent too early, and a frame
-list that runs past its TV frame. The simulator prints each problem in
+the console that's malformed, too long or sent too early, a frame list
+that runs past its TV frame, and a picture drawn with `cvscreen.h` that
+has three colors in a group of 8 pixels along a row, where the console
+can show only two. The simulator prints each problem in
 the terminal, shows a red mark in the corner of the window for a second,
 and counts the problems in the window's title. The plugin keeps running.
 With `--strict`, the simulator stops at the first problem.
@@ -323,6 +325,11 @@ just does something odd later. `--no-sanitize` builds without the checks.
 
 Each session also leaves a log of what the plugin did in
 `build-sim/NAME/out/log.txt`, next to `screen.png`, the last picture.
+
+For a Lua script, the simulator also says where the first color clash
+is and which colors meet there (`docs/lua.md`, "The screen"). For a
+plugin in C, zoom in on an F12 screenshot of that moment, where a clash
+shows as pixels in the wrong color.
 
 ## 7. Screenshots
 
