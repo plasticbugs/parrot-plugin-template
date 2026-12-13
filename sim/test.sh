@@ -219,6 +219,7 @@ if wanted lua; then
     printf 'return {answer = 42}\n' > "$out/luacard/Lua/lib.lua"
     printf 'one\ntwo\nthree\n' > "$out/luacard/Lua/notes.txt"
     printf 'deep\n' > "$out/luacard/Lua/SUB/deep.txt"
+    printf 'old\n' > "$out/luacard/Lua/OLD.TXT"
     export LUA_SEED=1
     # started by itself: the editor's list of /Lua (colours, error, files, hello, lib, snake,
     # sprites). Down six times to sprites.lua, fire opens it, keypad 4 runs it, and Esc on the

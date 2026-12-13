@@ -2,8 +2,8 @@
 """cardcheck.py LUA_FOLDER ERROR.lua
 
 What lua/test/run.sh's card test leaves in the card's /Lua folder, read on
-this computer: the files files.lua made, and error.lua as the editor saved
-it. Prints ok, or what is wrong.
+this computer: the files files.lua made (and the one it deleted), and
+error.lua as the editor saved it. Prints ok, or what is wrong.
 """
 import os
 import sys
@@ -19,6 +19,9 @@ if len(r) != 4008 or r[:4] != b"LSV1" or r[4:8] != bytes([1, 0, 0, 0]) or r[8:9]
 e = open(os.path.join(folder, "error.lua"), "rb").read()
 if e != b"x\n" + original:
     wrong.append(f"error.lua ({len(e)} bytes, {len(original) + 2} wanted)")
+for gone in ("GONE.BIN", "OLD.TXT"):
+    if any(n.upper() == gone for n in os.listdir(folder)):
+        wrong.append(gone + ", which files.lua deleted, is still there")
 left = [n for n in os.listdir(folder) if n.upper().startswith("EDITSAV")]
 if left:
     wrong.append("the editor's spare file is still there: " + " ".join(left))

@@ -110,6 +110,22 @@ The console can show two colours in each group of 8 pixels along a row
 into one of the other two. Drawing on a grid of 8 pixels keeps colours
 apart, and sprites have no such limit.
 
+Text follows the same rule. Each letter sits in a box 6 pixels wide and 8
+high, and `print` draws only the letter's pixels, so whatever was there
+before shows around them. Capitals and most small letters use the top 7
+rows. The tails of g, j, p, q and y, and the comma, reach into the 8th
+row. A panel behind a line of text needs to be 8 rows high (16 at scale 2).
+If it's shorter, those tails land on whatever is below the panel and can
+make a third colour there. Letters are 6 pixels wide, so they don't line
+up with the groups of 8. Keep a line of text on one background colour, and
+start and end a panel on the 8-pixel grid, so each group the text touches
+holds just the panel's colour and the text's.
+
+The simulator finds clashes for you. When a picture has a third colour in
+a group, it says so in the terminal, with where the first one is and which
+colours they are. Add `--strict` (`sim/lua.sh game.lua --run --strict`) to
+stop the script there. The cart doesn't check this.
+
 When you leave a colour out, the function uses the last colour you gave.
 
 ### Drawing
@@ -147,6 +163,12 @@ it, so sprites are the way to make things move smoothly.
 There are 32 sprites, and sprite 1 is in front. Shapes are all 8x8 (up to
 256 of them) or all 16x16 (up to 64). The console shows 4 sprites on any
 one row of the TV picture. A fifth on the same row doesn't show there.
+
+Every row a sprite covers counts toward those 4. With `zoom(true)`, an 8x8
+shape covers 16 rows and a 16x16 shape covers 32, so zoomed sprites share
+rows much more often. Four zoomed 16x16 sprites side by side fill a
+32-row band, and a fifth that reaches into that band doesn't show on
+those rows.
 
 ```lua
 shape(1, {
@@ -244,11 +266,15 @@ starts with `/` is a path from the top of the card.
 | `file.list(folder)` | the folder's entries. Each is a table with `name`, `size` and `folder` (true for a folder) |
 | `file.create(name, size)` | makes a file of that size, full of zeros, if it isn't there yet. It gives back true if it made it |
 | `file.write(name, offset, text)` | writes over part of a file |
+| `file.delete(name)` | deletes a file. It gives back true if it deleted it, and false if there was no such file. It won't delete a folder |
 
 A file on the card can't grow after it's made. That's why `file.save`
 makes the file with room to spare, and why `file.write` only writes over
-what's there. A script reads up to 4 MB at a time and makes files up to
-1 MB.
+what's there. To make a save bigger, delete it and save it again with more
+room. A script reads up to 4 MB at a time and makes files up to 1 MB.
+
+Only delete files your script made, such as its saves. The rest of the
+card belongs to the person using the cart.
 
 The card may be missing, so a save can fail. A game that should keep going
 wraps it:
@@ -279,13 +305,24 @@ Brackets, function calls from C and `pcall` can nest 30 deep. A function
 that calls itself can go much deeper than that, because Lua keeps those
 calls on the heap, not on the chip's stack.
 
+A function can have up to 200 local variables, and the top level of a file
+counts as a function too. A long script that declares a `local` for every
+setting and picture at the top can reach that, and Lua then stops with
+"too many local variables". Put related values in a table instead, such as
+`local ship = {x = 120, y = 90, speed = 2}`.
+
 ## When something goes wrong
 
 - A mistake in the script stops it. From the editor you go back to the
   line. A script built into a plugin shows the message and the line on
   the screen, and the fire button runs it again.
 - A function that runs for 5 seconds without finishing is stopped the same
-  way. The message has the line it was on.
+  way. The message has the line it was on. Each call of `update()`,
+  `draw()` and the other functions Lua calls gets 5 seconds. The first run
+  of your file from top to bottom gets 5 seconds too, and so does
+  `init()`. A script that builds a lot when it starts, such as big tables
+  or a level, can do that work in `init()`, or a piece at a time in
+  `update()`. Time spent reading files from the card doesn't count.
 - RESET works at any time, even in a loop that never ends.
 
 ## Speed

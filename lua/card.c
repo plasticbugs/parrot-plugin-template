@@ -153,6 +153,20 @@ const char *card_create(const char *path, uint32_t size, fs_file_t *e, bool *mad
     return NULL;
 }
 
+const char *card_delete(const char *path, bool *deleted) {
+    *deleted = false;
+    const char *err = card_mount();
+    if (err) return err;
+    int n;
+    err = split(path, &n);
+    if (err) return err;
+    const int r = fs_delete(fs, folder, name16, n);
+    if (r == FS_ENOFILE || r == FS_ENOTDIR) return NULL;     // not there: nothing to do
+    if (r == FS_ENAME) return "that's a folder";
+    *deleted = r == FS_OK;
+    return why(r);
+}
+
 const char *card_list(const char *path, card_list_fn fn, void *ctx) {
     const char *err = card_mount();
     if (err) return err;

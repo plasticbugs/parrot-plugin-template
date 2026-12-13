@@ -16,7 +16,7 @@
 # simulator's (sim/run.sh src --help lists them).
 set -e
 case "$1" in
-    ""|-h|--help) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    ""|-h|--help) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
 esac
 kit=$(cd "$(dirname "$0")/.." && pwd)
 script=$1

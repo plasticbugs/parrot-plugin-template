@@ -14,7 +14,7 @@
 #   lua/test/run.sh api snake       just those
 #   NO_MAME=1 lua/test/run.sh       without the MAME step
 #
-# The names: heap api hello snake sprites colours sound input midi error stuck memory
+# The names: heap api hello snake sprites colours clash sound input midi error stuck memory
 # nothing syntax nocard card. Output: $TMPDIR/parrotcart-test/lua-*.
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
@@ -113,6 +113,16 @@ if wanted colours; then
     app colours "$lua/examples/colours.lua"
     PC_END=6000 run colours "$dir"
 fi
+if wanted clash; then
+    # red and blue on black in one group of 8 pixels: the model fails the
+    # picture, and the runtime says where (on the terminal, here out.txt)
+    app clash "$s/clash.lua"
+    MAY_FAIL=1 PC_END=1500 run clash "$dir"
+    grep -q 'colour clash at x 16 to 23, y 40: RED, BLUE and BLACK in one group of 8 pixels' "$o/out.txt" ||
+        fail "no colour clash said in $o/out.txt"
+    grep -q 'FAIL at .*8-pixel runs were drawn with three colours or more' "$o/out.txt" || fail "the model didn't fail the clash"
+    [ "$(grep -c 'colour clash' "$o/out.txt")" = 1 ] || fail "more than one colour clash said in $o/out.txt"
+fi
 if wanted sound; then
     app sound "$s/sound.lua"
     PC_END=2500 run sound "$dir" 'sound 440Hz@0 - - noise@15' 'sound - 26[12]Hz@2 - noise@15' \
@@ -180,6 +190,7 @@ if wanted card; then
             printf 'return {answer = 42}\n' > "$tree/Lua/lib.lua"
             printf 'one\ntwo\nthree\n' > "$tree/Lua/notes.txt"
             printf 'deep\n' > "$tree/Lua/SUB/deep.txt"
+            printf 'old\n' > "$tree/Lua/OLD.TXT"
             case $fsname in "MS-DOS FAT16") fs=fat16 ;; "MS-DOS FAT32") fs=fat32 ;; *) fs=exfat ;; esac
             case $layout in GPT*) lay=gpt ;; *) lay=mbr ;; esac
             "$kit/tools/mkcard.sh" "$tree" "$out/lua-card-$cname.cdr" $fs $lay
