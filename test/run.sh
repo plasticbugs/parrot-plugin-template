@@ -70,10 +70,16 @@ fi
 # MAME plays the lists for as long as the run took in the model, so its
 # limit is the run's PC_END and a minute more (120 s at the least).
 # PC_MAME_SECONDS=N sets it for a run that needs more.
+# PC_CLASH_OK=1 allows one failure: three colours in an 8-pixel run, for a
+# game drawn in lines that cross, where the console shows two of the three
+# (a Lua game's lines(), say). The model's other rules still fail the run,
+# and so do a sanitizer's report and a crash. Give it only to the runs
+# that need it.
 run() {
     run_one "$@"
-    unset PC_SCRIPT PC_END PC_CARD PC_OPEN PC_ID PC_NO_PSRAM PC_NO_LAUNCH PC_LIGHT_OFF PC_BACK_TO_BACK PC_B2B_T PC_B2B_PSG PC_NEED0 PC_NEED1 PC_NEED2 PC_NEED3 PC_MAME_SECONDS
+    unset PC_SCRIPT PC_END PC_CARD PC_OPEN PC_ID PC_NO_PSRAM PC_NO_LAUNCH PC_LIGHT_OFF PC_BACK_TO_BACK PC_B2B_T PC_B2B_PSG PC_NEED0 PC_NEED1 PC_NEED2 PC_NEED3 PC_MAME_SECONDS PC_CLASH_OK
 }
+
 run_one() {
     name=$1; dir=$2; shift 2
     o=$out/$name
@@ -91,16 +97,28 @@ run_one() {
     set +f; IFS=' 	'"$nl"
     if [ $built = 0 ]; then
         echo "  the Mac build FAILED:"; sed 's/^/    /' "$o/build.log" | head -20; status=1
-        unset PC_SCRIPT PC_OPEN PC_CARD PC_NO_PSRAM PC_END PC_BACK_TO_BACK PC_B2B_T PC_B2B_PSG PC_NEED0 PC_NEED1 PC_NEED2 PC_NEED3; return 0
+        unset PC_SCRIPT PC_OPEN PC_CARD PC_NO_PSRAM PC_END PC_BACK_TO_BACK PC_B2B_T PC_B2B_PSG PC_NEED0 PC_NEED1 PC_NEED2 PC_NEED3 PC_CLASH_OK; return 0
     fi
     if grep -v '^ld: warning' "$o/build.log" | grep -q 'warning:'; then echo "  FAIL: warnings:"; grep 'warning:' "$o/build.log" | sed 's/^/    /' | head; status=1; fi
-    PC_OUT=$o "$o/run" || status=1
+    if [ -n "${PC_CLASH_OK:-}" ]; then
+        code=0
+        PC_OUT=$o "$o/run" >"$o/out.txt" 2>&1 || code=$?
+        if "$kit/test/clash-only.sh" "$o/out.txt" $code; then
+            grep -v 'colour clash\|three colours' "$o/out.txt" | sed 's/ -- FAILED$//' || true
+            n=$(grep -c 'colour clash\|three colours' "$o/out.txt" || true)
+            [ "$n" = 0 ] || echo "  (PC_CLASH_OK: colour clash allowed, $n lines about it in $o/out.txt)"
+        else
+            cat "$o/out.txt"; echo "  FAIL: the run failed for more than colour clash"; status=1
+        fi
+    else
+        PC_OUT=$o "$o/run" || status=1
+    fi
     # MAME's time for the replay: the run's (PC_END, 3 s by default) and a minute more, 120 s at
     # the least, or PC_MAME_SECONDS
     mame_s=$(( ${PC_END:-3000} / 1000 + 60 )); [ $mame_s -lt 120 ] && mame_s=120
     mame_s=${PC_MAME_SECONDS:-$mame_s}
     # (sh keeps a function's VAR=value prefixes set after it: not into the next run)
-    unset PC_SCRIPT PC_OPEN PC_CARD PC_NO_PSRAM PC_END PC_BACK_TO_BACK PC_B2B_T PC_B2B_PSG PC_NEED0 PC_NEED1 PC_NEED2 PC_NEED3
+    unset PC_SCRIPT PC_OPEN PC_CARD PC_NO_PSRAM PC_END PC_BACK_TO_BACK PC_B2B_T PC_B2B_PSG PC_NEED0 PC_NEED1 PC_NEED2 PC_NEED3 PC_CLASH_OK
     log_check "$o/log.txt" "$@" || status=1
     python3 -I "$kit/tools/png256.py" check "$o/screen.png" >/dev/null || { echo "  FAIL: screen.png isn't a 256x192 screenshot"; status=1; }
     if [ $have_mame = 1 ]; then
@@ -261,6 +279,25 @@ check_card() (
     if [ "$got" = "512 $magic $runs" ]; then echo "  $([ $have_hdiutil = 1 ] && echo macOS || echo fsck.fat): fsck clean, $save is 512 bytes, run $runs"
     else echo "  FAIL: $save on the card: $got (wanted run $runs)"; ok=0; fi
     [ $ok = 1 ]
+)
+
+# card_lua_save NAME /PATH [TEXT] -- card_fsck (a FAT32 card), then a save
+# a Lua script wrote with file.save(), at /PATH on card-NAME.cdr
+# (tools/lua-save.py reads it), holding TEXT if that's given
+card_lua_save() { lua_save_card "$@" || status=1; }
+lua_save_card() (
+    fsck_card "$1" "MS-DOS FAT32" quiet || exit 1
+    file=$out/save-$1.bin
+    card_get "$1" "$2" "$file" || { echo "  FAIL: no $2 on the card"; exit 1; }
+    got=$(python3 -I "$kit/tools/lua-save.py" "$file" ${3+"$3"}) || { echo "  FAIL: $2 on the card: $got"; exit 1; }
+    echo "  fsck clean, and $2 is $got"
+)
+# card_no_file NAME /PATH -- card_fsck (a FAT32 card), and no /PATH on it
+card_no_file() { no_file_card "$@" || status=1; }
+no_file_card() (
+    fsck_card "$1" "MS-DOS FAT32" quiet || exit 1
+    if card_get "$1" "$2" "$out/nofile-$1.bin" 2>/dev/null; then echo "  FAIL: $2 is on the card"; exit 1; fi
+    echo "  fsck clean, and no $2 on the card"
 )
 
 # test/b2b, made wrong on purpose: the model must fail it with PATTERN
@@ -503,6 +540,28 @@ open(sys.argv[4], "wb").write(b"\x7fELF" + bytes(60) + bin2h_revc.build(bytes(im
        printf '%s\n' "$r" | grep -q "^ok    the workflows' tests are all in test/run.sh (game)"; then
         echo "  the standard trademark line, and the workflow's tests: they pass"
     else echo "  FAIL: check-release.py didn't pass the standard trademark line or the workflow:"; printf '%s\n' "$r" | sed 's/^/    /'; status=1; fi
+fi
+if wanted clash-ok; then
+    # PC_CLASH_OK: a run whose only failure is colour clash passes
+    # (lua/test/scripts/clash.lua, as a Lua app), and test/clash-only.sh,
+    # which decides it, still fails every other failure
+    "$kit/test/lua-app.sh" "$out/clash-ok-app" "$kit/lua/test/scripts/clash.lua"
+    PC_CLASH_OK=1 PC_END=1500 run clash-ok "$out/clash-ok-app" '!lua:[0-9]+:'
+    if [ -f "$o/out.txt" ] && grep -q 'three colours' "$o/out.txt"; then echo "  the clash was there, and allowed"
+    else echo "  FAIL: the run had no colour clash to allow"; status=1; fi
+    c=$out/clash-ok/cases
+    clash='FAIL at 100 ms: 2 8-pixel runs were drawn with three colours or more: the console shows two'
+    printf '%s\n' "$clash" > "$c-clash.txt"
+    printf '%s\nFAIL at 200 ms: a list was sent before the last was taken\n' "$clash" > "$c-other.txt"
+    printf '%s\n==1==ERROR: AddressSanitizer: heap-buffer-overflow\n' "$clash" > "$c-asan.txt"
+    printf 'all well\n' > "$c-none.txt"
+    clash_case() {      # clash_case CASE STATUS WANT
+        got=0; "$kit/test/clash-only.sh" "$c-$1.txt" "$2" || got=1
+        [ $got = "$3" ] || { echo "  FAIL: test/clash-only.sh, $1 with status $2, says $got"; status=1; }
+    }
+    clash_case clash 1 0; clash_case none 0 0; clash_case other 1 1; clash_case asan 1 1
+    clash_case clash 134 1; clash_case none 1 1
+    echo "  test/clash-only.sh: clash alone passes; another FAIL, a sanitizer or a crash fails"
 fi
 if wanted arcade; then
     # lib/arcade as an arcade plugin uses it (test/arcade/main.c): three

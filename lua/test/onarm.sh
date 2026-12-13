@@ -1,9 +1,12 @@
 #!/bin/sh
 # lua/test/onarm.sh [BUILD_DIR] -- the Lua runtime's ARM code, as the cart
 # runs it, on an emulated Cortex-M33 (test/onarm.py has the details). It
-# builds lua/test/arm for the cart, then:
+# checks its timer, then builds lua/test/arm for the cart, and runs:
 #
-#   api     every function a script can call, checked from a script
+#   timer   the 4 ms tick, kept out of IT blocks (onarm.py --it-test),
+#           and the old way, which must fail
+#   api     every function a script can call, checked from a script (its
+#           scripts are built in deflated, so the inflater runs too)
 #   deep    every way to nest C calls, taken to Lua's limit: the C stack
 #           must hold them all
 #   bench   how fast Lua runs, and the same with every value in the PSRAM
@@ -18,10 +21,17 @@ here=$(cd "$(dirname "$0")" && pwd)
 build=${1:-${TMPDIR:-/tmp}/parrotcart-test/lua-arm}
 py=${ONARM_PY:-python3}
 "$py" -c 'import unicorn, elftools' 2>/dev/null || { echo "onarm.sh: $py has no unicorn and pyelftools (set ONARM_PY)"; exit 2; }
+status=0
+echo "== timer"
+"$py" -I "$here/onarm.py" --it-test || status=1
+if "$py" -I "$here/onarm.py" --it-test --tick-anywhere >/dev/null; then
+    echo "FAILED: a tick inside an IT block passed the test: it can't see the fault it's for"; status=1
+else
+    echo "and a tick inside an IT block fails it, as it should"
+fi
 mkdir -p "$build"
 cmake -S "$here/arm" -B "$build" -G Ninja ${PICO_SDK_PATH:+-DPICO_SDK_PATH="$PICO_SDK_PATH"} > "$build/configure.log" 2>&1 || { cat "$build/configure.log"; exit 1; }
 ninja -C "$build" > "$build/build.log" 2>&1 || { grep -E 'error|FAILED' "$build/build.log" | head -20; exit 1; }
-status=0
 run() { echo "== $1"; shift; "$py" -I "$here/onarm.py" "$@" || status=1; }
 run "api" "$build/api.elf" --quiet
 run "deep" "$build/deep.elf" --quiet

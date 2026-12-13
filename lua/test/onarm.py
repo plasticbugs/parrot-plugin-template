@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """onarm.py PLUGIN.elf [--cache] [--want NOTE] [--stops TEXT] [--seconds N] [--save FILE] [--vm FILE]
+onarm.py --it-test [--tick-anywhere]
 
 A Lua app's ARM code (the cart's build) on an emulated Cortex-M33
 (Unicorn), from main(). The SDK's edge is stubbed: the console answers as
@@ -32,6 +33,15 @@ rough guide. With unicorn 2.1.4, any memory hook on the PSRAM (a write
 hook alone does it) makes the emulator misread the PSRAM, so most scripts
 stop early, often at their start, and the run says FAILED. Only figures
 from a run that reaches its last note can be trusted.
+
+--it-test checks this file's timer, with no ELF: a loop whose IT
+block crosses a 1 KB page, where the emulator starts a new block in the
+middle of it, and a stand-in cvlua_tick() that counts its calls. The chip
+keeps the IT state aside for an interrupt, and the emulator can't, so the
+tick waits for a block that isn't inside one (it would run under the IT
+block's condition). The test passes when each tick counted itself and the
+loop's IT block always took the right branch. --tick-anywhere ticks the
+way this file used to, inside IT blocks too, which must fail it.
 
 Needs unicorn and pyelftools (pip, in a venv). Exit status 1 for a fault,
 a stack overflow, a panic, or a script that didn't reach its last note.
@@ -69,8 +79,12 @@ cache_on = "--cache" in argv
 if cache_on: argv.remove("--cache")
 quiet = "--quiet" in argv
 if quiet: argv.remove("--quiet")
-if len(argv) != 1: sys.exit(__doc__)
-elf_path = argv[0]
+it_test = "--it-test" in argv
+if it_test: argv.remove("--it-test")
+tick_anywhere = "--tick-anywhere" in argv
+if tick_anywhere: argv.remove("--tick-anywhere")
+if len(argv) != (0 if it_test else 1): sys.exit(__doc__)
+elf_path = None if it_test else argv[0]
 
 uc = Uc(UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS)
 uc.ctl_set_cpu_model(UC_CPU_ARM_CORTEX_M33)
@@ -83,14 +97,37 @@ uc.mem_map(0xE0000000, 0x100000)
 uc.mem_map(STOP, 0x1000)
 uc.mem_write(STOP, b"\xfe\xe7" * 8)
 sym, size_of_sym = {}, {}
-elf = ELFFile(open(elf_path, "rb"))
-for seg in elf.iter_segments():
-    if seg["p_type"] == "PT_LOAD" and seg["p_filesz"]:
-        uc.mem_write(seg["p_vaddr"], seg.data())
-for s in elf.get_section_by_name(".symtab").iter_symbols():
-    if s.name:
-        sym.setdefault(s.name, s["st_value"])
-        size_of_sym.setdefault(s.name, s["st_size"])
+if it_test:
+    # --it-test's program, Thumb, by hand. main's loop has its IT block at
+    # the end of the first 1 KB page, so its conditional moves start the
+    # next page, and a separate block:
+    #   0x3FC cmp r0, #0       (r0 is 0: EQ)
+    #   0x3FE ite ne
+    #   0x400 movne r1, #1     (skipped)
+    #   0x402 moveq r1, #2
+    #   0x404 cmp r1, #2
+    #   0x406 bne bad          (to 0x40C: a wrong branch was taken)
+    #   0x408 b 0x3FC
+    #   0x40C b 0x40C          (bad: stays here)
+    base = 0x20000000
+    code = bytearray(b"\x00\xbf" * 0x200)                  # nops
+    code[0:2] = struct.pack("<H", 0x2000)                    # movs r0, #0, then the nops to 0x3FC
+    code[0x3FC:0x40E] = struct.pack("<9H", 0x2800, 0xBF14, 0x2101, 0x2102, 0x2902, 0xD101, 0xE7F8, 0xBF00, 0xE7FE)
+    # the stand-in tick, at 0x800: adds 1 to the word at 0x900
+    #   movs r0, #1; ldr r3, [pc, #12]; ldr r2, [r3]; adds r2, r2, r0; str r2, [r3]; bx lr; nop; nop; .word 0x20000900
+    tick_code = struct.pack("<8HI", 0x2001, 0x4B03, 0x681A, 0x1812, 0x601A, 0x4770, 0xBF00, 0xBF00, base + 0x900)
+    uc.mem_write(base, bytes(code))
+    uc.mem_write(base + 0x800, tick_code)
+    sym.update(main=base, cvlua_tick=base + 0x800, __StackTop=base + 0x4000)
+else:
+    elf = ELFFile(open(elf_path, "rb"))
+    for seg in elf.iter_segments():
+        if seg["p_type"] == "PT_LOAD" and seg["p_filesz"]:
+            uc.mem_write(seg["p_vaddr"], seg.data())
+    for s in elf.get_section_by_name(".symtab").iter_symbols():
+        if s.name:
+            sym.setdefault(s.name, s["st_value"])
+            size_of_sym.setdefault(s.name, s["st_size"])
 uc.reg_write(UC_ARM_REG_C1_C0_2, uc.reg_read(UC_ARM_REG_C1_C0_2) | (0xF << 20))    # the FPU on, as the SDK leaves it
 uc.reg_write(UC_ARM_REG_FPEXC, 0x40000000)
 
@@ -311,39 +348,46 @@ def call(fn):
     uc.emu_start(fn | 1, STOP)
 
 # The cart's 4 ms timer, which sets Lua's hook (port.c): the emulator has
-# no interrupts, so the run is stopped at the end of a block, cvlua_tick()
+# no interrupts, so the run is stopped at the start of a block, cvlua_tick()
 # is called with the registers set aside, and the run goes on from where it
-# was.
-TICK_US = 4000
-tick = dict(next=TICK_US, due=False, on=False)
+# was. Not at a block inside an IT block (the emulator starts one there at
+# a 1 KB page's edge): the chip's interrupt keeps the IT state aside, and
+# the emulator can't, so the tick would run under the block's condition.
+# It waits for the next block (--it-test checks this).
+TICK_US = 50 if it_test else 4000          # (--it-test: many ticks, soon)
+tick = dict(next=TICK_US, due=False, on=False, deferred=0, runs=0)
 def on_block_tick(u, addr, size, _):
     if tick["on"] and insns[0] * CYCLES / MHZ >= tick["next"]:
+        if not tick_anywhere and u.reg_read(UC_ARM_REG_XPSR) & 0x0600FC00:
+            tick["deferred"] += 1
+            return
         tick["due"] = True
         u.emu_stop()
 uc.hook_add(UC_HOOK_BLOCK, on_block_tick)
 
 top = sym["__StackTop"]
 try:
-    call(sym["runtime_init_mutex"])
-    for at in range(sym["__init_array_start"], sym["__init_array_end"], 4):
-        call(struct.unpack("<I", uc.mem_read(at, 4))[0])
+    if not it_test:
+        call(sym["runtime_init_mutex"])
+        for at in range(sym["__init_array_start"], sym["__init_array_end"], 4):
+            call(struct.unpack("<I", uc.mem_read(at, 4))[0])
     insns[0] = 0
     uc.reg_write(UC_ARM_REG_SP, top)
     uc.reg_write(UC_ARM_REG_LR, STOP | 1)
     pc = sym["main"]
     tick["on"] = "cvlua_tick" in sym
     while True:
-        uc.emu_start(pc | 1, STOP)
-        if not tick["due"] or st["done"] or st["failure"]: break
-        tick["due"] = False
-        tick["next"] = insns[0] * CYCLES / MHZ + TICK_US
+        uc.emu_start(pc | 1, STOP, count=200000 if it_test else 0)
+        if it_test and tick["runs"] >= 40: break
+        if not (tick["due"] or it_test) or st["done"] or st["failure"]: break
         pc = uc.reg_read(UC_ARM_REG_PC)
+        if not tick["due"]: continue
+        tick["due"] = False
+        tick["runs"] += 1
+        tick["next"] = insns[0] * CYCLES / MHZ + TICK_US
         ctx = uc.context_save()
         tick["on"] = False
         uc.reg_write(UC_ARM_REG_LR, STOP | 1)
-        # (as the chip's interrupt entry: out of an IT block the run may have
-        # stopped in, or the tick's first instructions would be conditional)
-        uc.reg_write(UC_ARM_REG_XPSR, uc.reg_read(UC_ARM_REG_XPSR) & ~0x0600FC00)
         uc.emu_start(sym["cvlua_tick"] | 1, STOP)
         tick["on"] = True
         uc.context_restore(ctx)
@@ -351,6 +395,19 @@ except UcError as e:
     sp, lim = uc.reg_read(UC_ARM_REG_SP), sym.get("stack", 0)
     over = " (the stack pointer is at its limit: a stack overflow)" if lim and sp <= lim + 64 else ""
     st["failure"] = st["failure"] or f"emulator: {e} at pc {uc.reg_read(UC_ARM_REG_PC):08x} sp {sp:08x}{over}"
+
+if it_test:
+    counted = struct.unpack("<I", uc.mem_read(sym["main"] + 0x900, 4))[0]
+    pc = uc.reg_read(UC_ARM_REG_PC)
+    wrong = []
+    if st["failure"]: wrong.append(st["failure"])
+    if tick["runs"] < 40: wrong.append(f"only {tick['runs']} ticks ran")
+    if counted != tick["runs"]: wrong.append(f"{tick['runs']} ticks ran and the tick counted {counted}")
+    if pc & ~1 == sym["main"] + 0x40C: wrong.append("the loop's IT block took the wrong branch")
+    print(f"{tick['runs']} ticks, {counted} counted, {tick['deferred']} put off for an IT block"
+          f"{' (ticked anywhere, as before)' if tick_anywhere else ''}")
+    print("FAILED: " + "; ".join(wrong) if wrong else "the timer ticks outside IT blocks")
+    sys.exit(1 if wrong else 0)
 
 # ---- the report ----------------------------------------------------------------------
 ms = lambda n: n * CYCLES / (MHZ * 1e6) * 1000
@@ -399,6 +456,7 @@ if cache_on:
     base = insns[0] * CYCLES
     print(f"at 70 clocks a miss and 55 a line written back: {extra / (MHZ * 1e6) * 1000:.1f} ms more, "
           f"{100 * extra / base if base else 0:.1f}% on top of the instructions")
+if tick["deferred"]: print(f"ticks put off for an IT block: {tick['deferred']}")
 if st["failure"]: print("FAILED:", st["failure"])
 elif not st["done"]: print("FAILED: the script didn't reach its last note")
 sys.exit(0 if st["done"] and not st["failure"] else 1)

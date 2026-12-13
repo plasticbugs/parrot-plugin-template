@@ -41,7 +41,7 @@ jobs:
         run: |
           # (MAME needs a BIOS: not here. The card examples run on FAT16 and
           # FAT32 images, with dosfstools and mtools; exFAT and GPT need a Mac)
-          NO_MAME=1 test/run.sh hello screen sound usb-gamepad usb-keyboard-mouse usb-midi-out sd-card open-file frames samples back-to-back release-check two-controllers psram usb midi-timed font timers leave vendor
+          NO_MAME=1 test/run.sh hello screen sound usb-gamepad usb-keyboard-mouse usb-midi-out sd-card open-file frames samples back-to-back release-check two-controllers psram usb midi-timed font timers leave vendor clash-ok
 
       - name: lib/'s smoke tests (the MAME cores and helpers)
         run: lib/test.sh

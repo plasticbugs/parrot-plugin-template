@@ -15,8 +15,8 @@
 #   sim/test.sh sound sd-card   just those
 #
 # The names: hello screen sound usb-gamepad usb-keyboard-mouse usb-midi-out
-# sd-card open-file frames samples two-controllers psram lua vdp usb
-# midi-timed font timers leave vendor. Pictures and logs: build-sim/test/.
+# sd-card open-file frames samples two-controllers psram lua clash-ok vdp
+# usb midi-timed font timers leave vendor. Pictures and logs: build-sim/test/.
 set -e
 # (on Windows, in Git Bash or MSYS2: C:/... paths throughout, and the shell
 # told not to turn the card's "/NOTES/..." into a path on this computer)
@@ -39,8 +39,14 @@ compared=0
 # run NAME DIR [simulator options] -- the plugin in DIR, headless; o= its
 # output, $out/NAME. A run clears that folder only if a run made it (it holds
 # .sim-test, or run.txt from an older sim/test.sh), so a card folder with the
-# test's name is left alone and the test fails.
+# test's name is left alone and the test fails. CLASH_OK=1 allows one
+# failure, as test/run.sh's PC_CLASH_OK: three colours in an 8-pixel run,
+# for a game drawn in lines that cross. Every other failure still counts.
 run() {
+    run_sim "$@"
+    CLASH_OK=
+}
+run_sim() {
     name=$1; dir=$2; shift 2
     o=$out/$name
     echo "$name"
@@ -51,8 +57,15 @@ run() {
     fi
     rm -rf "$o"; mkdir -p "$o"; : > "$o/.sim-test"
     [ -d "$dir" ] || { echo "  (not here: $dir)"; skip=1; return 0; }
-    if "$kit/sim/run.sh" "$dir" --headless --out "$o" "$@" >"$o/run.txt" 2>&1; then :; else
-        fail "the simulator stopped with an error:"; sed 's/^/    /' "$o/run.txt" | tail -15
+    code=0
+    "$kit/sim/run.sh" "$dir" --headless --out "$o" "$@" >"$o/run.txt" 2>&1 || code=$?
+    if [ $code != 0 ] && [ -n "${CLASH_OK:-}" ] && "$kit/test/clash-only.sh" "$o/run.txt" $code; then
+        code=0
+        sed -i.bak 's/ -- FAILED$//' "$o/run.txt"; rm -f "$o/run.txt.bak"
+        echo "  (CLASH_OK: colour clash allowed, $(grep -c 'colour clash\|three colours' "$o/run.txt") lines about it in $o/run.txt)"
+    fi
+    if [ $code != 0 ]; then
+        fail "the simulator stopped with an error:"; grep -v 'colour clash' "$o/run.txt" | sed 's/^/    /' | tail -15
     fi
     # (warnings fail the check, as in test/run.sh; not MSVC's, about code written for GCC)
     if grep -q 'compiler warnings' "$o/run.txt"; then
@@ -104,6 +117,19 @@ save_check() {
     got=$("$py" -I -c 'import struct,sys; d=open(sys.argv[1],"rb").read(); print(len(d), d[:len(sys.argv[2])].decode(), struct.unpack_from("<I", d, 8)[0])' "$1" "$2" 2>&1) || true
     if [ "$got" = "512 $2 $3" ]; then echo "  the folder: $(basename "$1") is 512 bytes, run $3"
     else fail "$1: $got (wanted run $3)"; fi
+}
+
+# lua_save_check FILE [TEXT] -- a save a Lua script wrote with file.save()
+# in a card folder (tools/lua-save.py reads it), holding TEXT if given;
+# lua_no_file FILE -- no such file
+lua_save_check() {
+    [ -z "$skip" ] || return 0
+    if got=$("$py" -I "$kit/tools/lua-save.py" "$1" ${2+"$2"}); then echo "  the folder: $(basename "$1") is $got"
+    else fail "$1: $got"; fi
+}
+lua_no_file() {
+    [ -z "$skip" ] || return 0
+    if [ -e "$1" ]; then fail "$1 is there"; else echo "  the folder: no $(basename "$1")"; fi
 }
 
 # a card, as a folder: test/run.sh's tree
@@ -246,6 +272,15 @@ if wanted lua; then
     LUA_RUN=1 run luasim-snake "$kit/lua" --open "$kit/lua/examples/snake.lua" --ms 9000 --script "1000:joy=fire 1100:joy= 1500:joy=down 1600:joy= 2500:joy=left 2600:joy="
     expect 'note "Snake: [0-9]+ points"'
     unset LUA_SEED LUA_RUN
+fi
+if wanted clash-ok; then
+    # CLASH_OK: a run whose only failure is colour clash passes (clash.lua as a Lua app)
+    "$kit/test/lua-app.sh" "$out/clash-ok-app" "$kit/lua/test/scripts/clash.lua"
+    CLASH_OK=1 run clash-ok "$out/clash-ok-app" --ms 1500
+    if [ -z "$skip" ]; then
+        if grep -q 'three colours' "$o/run.txt"; then echo "  the clash was there, and allowed"
+        else fail "the run had no colour clash to allow"; fi
+    fi
 fi
 if wanted vdp; then
     for k in 1 2 3 4 5 6; do

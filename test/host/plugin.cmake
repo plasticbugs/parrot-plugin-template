@@ -37,6 +37,13 @@
 #       prints the switches as compiler flags: -DCVUSB_PADS=1 ...
 #   cmake -DPLUGIN_DIR=DIR -DPLUGIN_PARTS=1 -P test/host/plugin.cmake
 #       prints plugin_parts(), a line each: "src FILE" and "inc FOLDER"
+#   cmake -DPLUGIN_DIR=DIR -DPLUGIN_LUA=1 -P test/host/plugin.cmake
+#       prints plugin_lua(), a line each: "main FILE" and "file FILE" (a
+#       Lua app's scripts, for test/lua-app.sh)
+#
+#   plugin_lua(DIR KIT MAIN_VAR FILES_VAR)
+#       parrotcart_lua()'s MAIN and FILES, as full paths ("" without a MAIN,
+#       and a path holding a variable this can't know is left out)
 #
 # Comments are left out. The last cvcart_features() in the file counts,
 # and only the words written in it: a feature in a ${VARIABLE} isn't seen.
@@ -242,6 +249,36 @@ function(plugin_parts dir kit sources_var includes_var)
   set(${includes_var} "${includes}" PARENT_SCOPE)
 endfunction()
 
+function(plugin_lua dir kit main_var files_var)
+  get_filename_component(kit "${kit}" ABSOLUTE)
+  plugin_text("${dir}" text cmdir)
+  set(main "")
+  set(files "")
+  if(text MATCHES "parrotcart_lua[ \t]*\\(([^)]*)\\)")
+    string(REGEX MATCHALL "\"[^\"]*\"|[^ \t\r\n\"]+" words "${CMAKE_MATCH_1}")    # ("a path" with spaces is a word)
+    set(in "")
+    foreach(w IN LISTS words)
+      if(w MATCHES "^(MAIN|FILES|HOME)$")
+        set(in "${w}")
+        continue()
+      endif()
+      if(in STREQUAL "MAIN" OR in STREQUAL "FILES")
+        plugin_path("${w}" "${cmdir}" "${kit}" p)
+        if(p STREQUAL "")
+          continue()
+        endif()
+        if(in STREQUAL "MAIN")
+          set(main "${p}")
+        else()
+          list(APPEND files "${p}")
+        endif()
+      endif()
+    endforeach()
+  endif()
+  set(${main_var} "${main}" PARENT_SCOPE)
+  set(${files_var} "${files}" PARENT_SCOPE)
+endfunction()
+
 # cmake -P: the switches, as flags for the compiler
 if(CMAKE_SCRIPT_MODE_FILE STREQUAL CMAKE_CURRENT_LIST_FILE)
   if(NOT PLUGIN_DIR)
@@ -256,6 +293,19 @@ if(CMAKE_SCRIPT_MODE_FILE STREQUAL CMAKE_CURRENT_LIST_FILE)
     endforeach()
     foreach(i IN LISTS includes)
       string(APPEND lines "inc ${i}\n")
+    endforeach()
+    execute_process(COMMAND "${CMAKE_COMMAND}" -E echo_append "${lines}")
+    return()
+  endif()
+  if(PLUGIN_LUA)
+    get_filename_component(kit "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
+    plugin_lua("${PLUGIN_DIR}" "${kit}" main files)
+    set(lines "")
+    if(main)
+      string(APPEND lines "main ${main}\n")
+    endif()
+    foreach(f IN LISTS files)
+      string(APPEND lines "file ${f}\n")
     endforeach()
     execute_process(COMMAND "${CMAKE_COMMAND}" -E echo_append "${lines}")
     return()
