@@ -134,6 +134,11 @@ goes in `/BIOS`, where every plugin looks. List it as
 menu, or for a file it doesn't list) looks in `/BIOS` first, then in its
 own home folder.
 
+A need is one file, and the menu can't offer a choice. A plugin that
+takes its BIOS in more than one form, such as a zip or a pair of `.bin`
+files, leaves it out of `NEEDS` and looks in `/BIOS` for each form
+itself. When none is there, it says which files it looks for.
+
 ## Extensions
 
 `OPENS .nes .fds` lists the file types your plugin opens. You can list up
@@ -143,7 +148,10 @@ the file in its launch block (`examples/open-file`).
 
 - When two plugins open the same extension, the menu shows an Open with
   list so you can choose. Please only list the types your plugin really
-  reads.
+  reads. The plugin registry
+  (<https://github.com/plasticbugs/parrot-cart-plugins>, a file for each
+  plugin in `plugins/`) has each released plugin's extensions in its
+  `opens` list, so you can see which are taken.
 - The menu opens ColecoVision games and movies itself: `.rom` and `.col`
   files that start with the ColecoVision header (`$AA55` or `$55AA`).
   Up to firmware 1.8 it does that even in another plugin's home folder,
@@ -214,6 +222,12 @@ console to itself.
   only write to files it made (`fs_create()`, at their final size) and
   to the launched file if it edits that file. Please don't delete or
   overwrite other files, since they belong to the person using the cart.
+- A file the user picks inside your plugin, such as the second disk of
+  a game on a disk page, can be written in place too, as the launched
+  file can. Put it in write protected, and show a switch on that page
+  that lets the user allow writing to it. Write only to that file, and
+  only the parts that changed. The launched file needs no switch, since
+  the user chose to open it with your plugin.
 - Keep the LED dark when the user turned it off. The menu's Light
   setting (About this cart, firmware 1.18) can turn the cart's LED off.
   A plugin on the SDK's kernels needs to do nothing: `cvk_start()` and

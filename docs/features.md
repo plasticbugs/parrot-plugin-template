@@ -283,7 +283,8 @@ keeps a save file, and `examples/open-file` reads the file the menu
 started the plugin with. A plugin made by `tools/new-plugin.py` keeps its
 save in its home folder (`HOME`), or in `/PLUGINS` next to the plugin if
 it has no home folder. Its `make_folder()` makes the home folder with
-`fs_mkdir()` (`fsro.h`) when it isn't on the card yet, a level at a time.
+`fs_mkdir()` (`fsro.h`, which comes with `cvsd.h`: include that) when
+it isn't on the card yet, a level at a time.
 With `--opens .ext --save-beside`, each file it opens gets its own save
 next to it instead, with the file's name and `.sav` (`Level 1.swp` saves
 to `Level 1.sav`), the way an emulator keeps a game's save beside the

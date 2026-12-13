@@ -97,6 +97,12 @@ The Mac builds (`test/host/build.sh`, the simulator) link `cvfont.c` and
 `cvedit.c` when the plugin calls them, as they do `swzip.c`.
 `test/font/main.c` uses both.
 
+The 6x8 font has the printable ASCII characters, 32 to 126, and nothing
+past them, so it has no box drawing or checkerboard characters. A plugin
+that shows a machine's other characters (the Apple IIe's MouseText, say)
+draws them itself, or uses the machine's character ROM when the user has
+it.
+
 The canvas is 256x192 with two colours per 8x1 run. Colours are `C_BLACK`
 to `C_WHITE` in `MH/vdp.h`. Write the whole picture in `draw()` each time,
 because the SDK sends only what changed.
@@ -255,10 +261,18 @@ plugin calls it (and leave it out when the plugin has its own copy in
 
 Match entries by `e.crc` against the CRCs in MAME's driver for the game.
 
+`swzip_read()` doesn't return until the whole entry is out, and it has no
+progress call, so a big entry (a few hundred K) holds up the task
+function and RESET for that long. Take big entries at the start, where
+one long step is fine, with the task function straight after.
+
 ## The SD card
 
 `SDK/cvsd.h`, `sdk/firmware/revc/sdplayer/fsro.h`,
 `examples/sd-card`, `examples/open-file`. `CARD` in `cvcart_features()`.
+Include `cvsd.h`, which brings `fsro.h` with it. `CARD` doesn't put the
+`sdplayer` folder on the include path, so `#include "fsro.h"` alone
+doesn't build.
 
 | Call | What it does |
 |---|---|
@@ -272,6 +286,19 @@ Match entries by `e.crc` against the CRCs in MAME's driver for the game.
 | `fs_mkdir(...)` | a folder |
 | `fs_write_sec(&fs, sector, buf)` | write a sector of a file, in place |
 
+An `fs_t` holds one open file, the last `fs_open()`'s: its map of the
+file's clusters, about 12 KB. For two files at once, mount a second
+`fs_t`, or note each sector's place on the card (`fs_lba()`) while the
+file is open, in a table in the PSRAM, and read those places with
+`cvsd_read()` later.
+
+An emulator that writes a disk image back as it changes does it the same
+way, as there's no helper for it yet. Note each 512-byte sector's LBA
+when the image is read in, mark the sectors the machine changes, write
+one or two of them with `cvsd_write(lba, buf)` after each list, and the
+rest from the exit function (`cvk_on_exit()`, `cvf_on_exit()`) and on a
+disk swap.
+
 ## PSRAM and the heap
 
 - `SDK/cvpsram.h`: `cvpsram_init()`, then 8 MB at `CVPSRAM_CACHED` (read
@@ -281,6 +308,10 @@ Match entries by `e.crc` against the CRCs in MAME's driver for the game.
   `malloc`. `cvheap_free()` and `cvheap_largest()` measure it.
 - `ROOM n` in `cvcart_plugin()`: the bytes the plugin takes when it starts
   (from the heap or `__bss_end__`). The link fails with fewer left.
+- The stack is 4 KB (`docs/hardware.md`), and the SDK has no setting for
+  more. An emulator that needs a bigger one gives it a static array and
+  switches the stack pointer to it and back around the emulator's call,
+  in a few lines of inline assembly.
 
 ## The launch block, notes and the way back to the menu
 

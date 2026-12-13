@@ -99,3 +99,45 @@ A plugin that uses one keeps its license with it: the folder's `LICENSE`
 and a credit in the plugin's README.
 
 `lib/test.sh` runs every folder's smoke test; the kit's CI runs it too.
+
+## Not in the kit yet
+
+Plugins have needed each of these and written it themselves. Where the
+docs say how to do it today, the item says where.
+
+- A 65C02. `m6502/` is the NMOS 6502 only, so the Apple IIe vendored
+  MII's 65C02. The IIc and the Lynx would want it too.
+- The TMS9900, and an assembler for it. `tms9918/`'s `tms_lines_by()`
+  counts the Z80's 228-cycle lines, so a TMS9900 machine needs a beam
+  count for its 191-cycle lines.
+- A disk controller (the FD1771 and its family) and LZW or `.ctg`
+  unpacking.
+- Writing a disk image back to the card as it changes: the sectors'
+  places, the changed ones, a few a list, the rest at the way out.
+  `references/sdk-api.md`, "The SD card", says how.
+- More than one open file per mount (`references/sdk-api.md`, "The SD
+  card").
+- A list kept going while the plugin does a long job, such as loading a
+  disk (`references/porting.md`, "Timing").
+- A stack bigger than 4 KB (`references/sdk-api.md`, "PSRAM and the
+  heap").
+- Characters past 126 in the 6x8 font, such as the Apple's MouseText.
+- A builder for lists of samples on `tms9918/`'s mirror, so a plugin
+  needn't reach into the mirror's fields.
+- A speech or sample DAC with a gain setting in `lib/`. The SCUMM plugin
+  has one.
+- A menu over a frame plugin's picture, beyond `dips/`'s settings page.
+- A 256-colour 320x200 picture on the console's video chip.
+- A picture drawn in parts to a cycle budget in `arcade/`.
+- One place for a plugin's build options. `test/run.sh`, `sim/test.sh`
+  and the CI workflow each take them by hand.
+- A choice of files for one `NEEDS` (`docs/plugin-rules.md`, "Files it
+  needs").
+- armcount for C++ and for code run from flash (`XIP`), and a file
+  loaded into the PSRAM for `tools/armcount/host.sh`.
+- A test on the M33 that sees the plugin's card writes and its exit
+  function. `lua/test/onarm.py` runs only the Lua plugin.
+- A way to leave the pad table out of a build by itself, a progress call
+  for `swzip_read()`, an icon edit that remakes the `.CVP` (`docs/icons.md`
+  has the line for now), and `_Static_assert` in `cvlaunch.h` that
+  GCC's C++ takes. These are the SDK's.

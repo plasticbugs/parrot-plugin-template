@@ -26,6 +26,15 @@ An icon is a plain text file with 8 lines of 8 characters. Use `#` for a
 pixel that's on and `.` for one that's off. The SDK skips blank lines,
 and anything else stops the build with an error.
 
+A build after you change only an icon doesn't make the `.CVP` again yet,
+as it does for the README. One line in `CMakeLists.txt`, after
+`cvcart_plugin()`, makes it:
+
+```cmake
+set_property(TARGET myplugin APPEND PROPERTY LINK_DEPENDS
+             ${CMAKE_CURRENT_SOURCE_DIR}/src/icon.txt ${CMAKE_CURRENT_SOURCE_DIR}/src/file_icon.txt)
+```
+
 ```
 ..####..
 .#....#.

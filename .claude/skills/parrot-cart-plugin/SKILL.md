@@ -363,6 +363,8 @@ them, so don't go looking for them when the kit already shows the way.
 | an arcade game's DIP switches on a settings page (keypad 3), kept as `<set>.dip` (`USES dips`), the table from MAME (`tools/mkdips.py`), the loop's part `dips_frame()` | `lib/dips/README.md` |
 | an arcade plugin's lists with samples, DAC, picture, loop, coin and ROMs from the card; black runs skipped, a picture in parts, putting right a byte the console misread (`tools/mame-heal.sh`) | `lib/arcade/README.md` |
 | how long the M33 takes over a list | `docs/testing.md`, "Fast enough on the cart" (`tools/armcount/`) |
+| a test that types (`type=`), reads a file back from the card image (`tools/cardcat.sh`), takes a MAME input script (`tools/pcscript.py`), or needs the user's BIOS (`test/user/`) | `docs/testing.md`, "On your computer" |
+| what the kit doesn't have yet (a 65C02, a disk controller, a bigger stack, a list kept going during a long job, and more) | `lib/README.md`, "Not in the kit yet" |
 
 ## Release it and get it listed
 

@@ -82,6 +82,15 @@ It's timed for the plugin's clock, 150 MHz or 200 with `CLOCK 200`.
   taken, or your copy and the console part ways. Make the next list as
   soon as the last is taken. A list that isn't there in time means the
   console runs the last one again, and its sound repeats.
+- **A long job.** Reading a disk image the user picked on a page, or
+  any job longer than a frame, means no new list until it's done, so the
+  console runs the last one again each frame. Keep calling the task
+  function through the job. A plain list repeated does no harm. A list
+  of samples repeats its sound, so before a long job publish a list
+  without samples (the page's, or a quiet one) for the console to
+  repeat. The models' last line counts the lists run again, and how many
+  of them were lists of samples (longer than a frame). There's no helper
+  yet that keeps a list going during a job.
 - **Telling you're behind.** The SDK has no signal for it, but
   `cvf_frames()` counts every list the console starts, a repeated one
   too. Count the lists you publish. When `cvf_frames()` has gone up by
@@ -1366,8 +1375,10 @@ files with the rest.
   names them all. A list of its own leaves out `cvpadtab.c`, the pad
   table's reader (firmware 1.17), which costs a plugin with USB pads
   about 5 KB of RAM and reads new pads and the Switch 2 Pro
-  (`docs/features.md`). A game that only ever takes one controller
-  saves about 0.7 KB more with `PADS ONE_PAD`.
+  (`docs/features.md`). Such a list doesn't link, since `cvpad.c` calls
+  the reader, and there's no switch yet that leaves the table out by
+  itself. A game that only ever takes one controller saves about 0.7 KB
+  more with `PADS ONE_PAD`.
   `XIP` (run from flash) is the last step, and the code that talks to the
   console still has to be in RAM (`cvxip.h`).
 

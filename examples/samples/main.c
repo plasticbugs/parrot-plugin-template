@@ -45,6 +45,10 @@
 // 105 for the frame's NMI). LIST_T is the commands: 59,700 cycles by the
 // header's costs, which run a little over MAME's (a sound byte is 51 there,
 // 52 here), so the list is still longer than a frame (59,736) in MAME.
+// PERIOD_T and RATE are the console's, where a sound byte costs the 52 the
+// header says. In MAME the period is a cycle shorter for each sound byte,
+// about 59,850 here, so the samples play about 0.5% faster there
+// (porting.md, "Lists back to back").
 #define SAMPLES     100                 // a list
 #define LIST_T      59700
 #define PERIOD_T    (LIST_T + 354 + 105)

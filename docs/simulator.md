@@ -279,6 +279,11 @@ A few notes about the folder:
   them.
 - The card has extra free space for new files, and the terminal shows
   its size when the simulator starts.
+- A file's read-only setting on your computer doesn't carry over, so
+  every file on the card can be written. To try a plugin's write
+  protection, give `--card` a disk image with the file's read-only flag
+  set (`mattrib +r` from mtools), or test it on the models with
+  `PC_CARD` (`docs/testing.md`).
 
 `--card` also takes a disk image of a whole card, such as a `.img` file.
 The plugin reads and writes that file directly.
@@ -397,7 +402,12 @@ cart:
 - Your computer runs the plugin's code many times faster than the cart's
   chip. The simulator keeps the console at 60 frames a second, but a loop
   that's too slow on the cart still looks fine here. You'll only see that
-  on a console.
+  on a console, or count it with armcount (`docs/testing.md`, "Fast
+  enough on the cart").
+- The plugin's clock is the models' (`test/host/host.c`): it moves on
+  100 us at each `time_us_32()` call and with the console's frames, but
+  not with the work done between calls. A plugin that times the work it
+  does sees it take no time here.
 - On the cart, a plugin's code, data and heap share about 507 KB, and its
   stack is 4 KB (`docs/hardware.md`). Your computer has far more memory,
   so a plugin that runs out on the cart may run fine here.
