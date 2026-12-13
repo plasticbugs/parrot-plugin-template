@@ -36,12 +36,20 @@
 #endif
 
 // ---- files built into the plugin (a Lua app as its own .CVP) ---------------------
+// tools/lua-embed.py stores an app's scripts deflated when that saves more
+// than the inflater costs: the plugin's image is copied into the chip's RAM,
+// so every byte saved there is a byte more for Lua's fast heap. A script is
+// inflated into Lua's heap when it's loaded, and is garbage once compiled.
 typedef struct {
     const char *name;                   // "main.lua", "levels/one.txt"
     const unsigned char *data;
-    unsigned len;
+    unsigned len;                       // its size
+    unsigned zlen;                      // 0: data is the file; else data is zlen bytes of raw deflate
 } cvlua_file_t;
 const cvlua_file_t *rt_builtin(const char *name);
+// A built-in file's bytes, as a Lua string on the stack. NULL, or what went
+// wrong (and nothing pushed).
+const char *rt_push_builtin(lua_State *L, const cvlua_file_t *b);
 
 // ---- main.c ------------------------------------------------------------------------
 canvas_t *rt_canvas(void);
@@ -80,6 +88,7 @@ size_t api_sprites(vdp_t *v, uint8_t *list, size_t max, bool whole);
 void api_tick_end(void);                // ...and after it: sounds that have run their time; the chip told
 
 unsigned int cvlua_seed(void);          // (cvlua_conf.h)
+unsigned int cvlua_seed2(void);         // a second 32 bits for math.random's seed (port.c)
 
 // ---- port.c ------------------------------------------------------------------------
 // main() on a stack big enough for Lua (the cart's own is 4 KB). On a

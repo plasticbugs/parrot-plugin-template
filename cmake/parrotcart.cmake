@@ -113,7 +113,8 @@ endfunction()
 # for require, and anything file.read() should find. Each is known by its
 # path from MAIN's folder (src/enemy.lua is "enemy.lua"). HOME is the
 # folder on the card where the app's saves go, the same one cvcart_plugin()
-# is given.
+# is given. The scripts are stored deflated when that saves RAM
+# (tools/lua-embed.py): they're inflated as they load.
 #
 # Without MAIN it's the Lua plugin itself (lua/CMakeLists.txt), which runs
 # scripts from the card.
@@ -154,7 +155,9 @@ function(parrotcart_lua TARGET)
             COMMAND python3 ${PARROTCART_DIR}/tools/lua-embed.py ${header} ${base} ${files}
             DEPENDS ${files} ${PARROTCART_DIR}/tools/lua-embed.py
             VERBATIM)
-        target_sources(${TARGET} PRIVATE ${header})
+        # the inflater, for the scripts lua-embed.py stores deflated
+        target_sources(${TARGET} PRIVATE ${header} ${LUA}/sdk_swzip.c)
+        set_source_files_properties(${LUA}/sdk_swzip.c PROPERTIES COMPILE_OPTIONS "-Os")
         target_compile_definitions(${TARGET} PRIVATE "CVLUA_APP_HEADER=\"${header}\"")
     elseif (P_FILES)
         message(FATAL_ERROR "parrotcart_lua(${TARGET}): FILES without MAIN, the script the plugin starts")

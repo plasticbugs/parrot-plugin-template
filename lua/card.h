@@ -30,6 +30,9 @@ const char *card_write(const fs_file_t *e, uint32_t off, const uint8_t *src, uin
 // The file at path, made with size bytes of zeros if it isn't there
 // (*made). Its folder must be there already.
 const char *card_create(const char *path, uint32_t size, fs_file_t *e, bool *made);
+// The folder at path, made if it isn't there, and each folder above it that
+// isn't (*made: the last one was made). A file in the way is an error.
+const char *card_mkdir(const char *path, bool *made);
 // Delete the file at path. *deleted is false when there was no such file
 // (or no such folder). A folder isn't deleted: that's an error.
 const char *card_delete(const char *path, bool *deleted);

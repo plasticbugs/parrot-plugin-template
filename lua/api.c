@@ -868,10 +868,7 @@ static const char *push_part(lua_State *L, const fs_file_t *e, uint32_t off, uin
 const char *rt_load_file(lua_State *L, const char *name) {
     if (name[0] != '/') {
         const cvlua_file_t *b = rt_builtin(name);
-        if (b) {
-            lua_pushlstring(L, (const char *)b->data, b->len);
-            return NULL;
-        }
+        if (b) return rt_push_builtin(L, b);
     }
     char path[256];
     if (!rt_path(name, path, sizeof path)) return "the path is too long";
@@ -894,6 +891,12 @@ static int l_file_read(lua_State *L) {
         if (n < 0) n = 0;
         if (!lua_isnoneornil(L, 3) && luaL_checkinteger(L, 3) < n) n = lua_tointeger(L, 3);
         if (n < 0) n = 0;
+        if (b->zlen) {                  // deflated: the whole file, then the part
+            const char *err = rt_push_builtin(L, b);
+            if (err) return luaL_error(L, "%s: %s", name, err);
+            lua_pushlstring(L, lua_tostring(L, -1) + (n ? off : 0), (size_t)n);
+            return 1;
+        }
         lua_pushlstring(L, (const char *)b->data + (n ? off : 0), (size_t)n);
         return 1;
     }
@@ -1003,6 +1006,20 @@ static int l_file_delete(lua_State *L) {
     return 1;
 }
 
+// file.mkdir([path]): the folder made, with any folder above it that isn't
+// there. True if it made it, false if it was there. Without a path, the
+// script's folder: an app's HOME.
+static int l_file_mkdir(lua_State *L) {
+    char path[256];
+    if (!rt_path(luaL_optstring(L, 1, ""), path, sizeof path)) return luaL_argerror(L, 1, "the path is too long");
+    bool made;
+    const char *err = card_mkdir(path, &made);
+    rt_clock_restart();
+    if (err) return card_error(L, path, err);
+    lua_pushboolean(L, made);
+    return 1;
+}
+
 // file.save(path, text [, room]) and file.load(path): a string kept in a
 // file of its own. The file is made with room for `room` bytes (4000 unless
 // given) and never grows: 8 bytes of header ("LUASAVE1" would be nicer to
@@ -1023,9 +1040,17 @@ static int l_file_save(lua_State *L) {
     if (err) return card_error(L, path, err);
     if (n + SAVE_HEAD > e.size) return luaL_error(L, "%s: the save holds %d bytes, and this is %d", path, (int)(e.size - SAVE_HEAD), (int)n);
     uint8_t headb[SAVE_HEAD] = {'L', 'S', 'V', '1', (uint8_t)n, (uint8_t)(n >> 8), (uint8_t)(n >> 16), (uint8_t)(n >> 24)};
-    // the text first, its length last: a write cut short leaves the old length
-    err = card_write(&e, SAVE_HEAD, (const uint8_t *)text, (uint32_t)n);
-    if (!err) err = card_write(&e, 0, headb, SAVE_HEAD);
+    if (n + SAVE_HEAD <= 512) {
+        // one sector, written once: a write cut short leaves the old save or the new
+        uint8_t one[512];
+        memcpy(one, headb, SAVE_HEAD);
+        memcpy(one + SAVE_HEAD, text, n);
+        err = card_write(&e, 0, one, (uint32_t)(SAVE_HEAD + n));
+    } else {
+        // the text first, its length last: a write cut short leaves the old length
+        err = card_write(&e, SAVE_HEAD, (const uint8_t *)text, (uint32_t)n);
+        if (!err) err = card_write(&e, 0, headb, SAVE_HEAD);
+    }
     rt_clock_restart();
     if (err) return card_error(L, path, err);
     return 0;
@@ -1205,7 +1230,8 @@ static const luaL_Reg GLOBALS[] = {
     {NULL, NULL}};
 static const luaL_Reg FILE_LIB[] = {
     {"read", l_file_read}, {"size", l_file_size}, {"list", l_file_list}, {"create", l_file_create},
-    {"write", l_file_write}, {"delete", l_file_delete}, {"save", l_file_save}, {"load", l_file_load}, {NULL, NULL}};
+    {"write", l_file_write}, {"delete", l_file_delete}, {"mkdir", l_file_mkdir}, {"save", l_file_save},
+    {"load", l_file_load}, {NULL, NULL}};
 static const luaL_Reg MIDI_LIB[] = {{"send", l_midi_send}, {NULL, NULL}};
 static const luaL_Reg USB_LIB[] = {{"mode", l_usb_mode}, {"host", l_usb_host}, {"status", l_usb_status}, {NULL, NULL}};
 

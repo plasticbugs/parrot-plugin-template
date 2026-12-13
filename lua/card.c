@@ -153,6 +153,39 @@ const char *card_create(const char *path, uint32_t size, fs_file_t *e, bool *mad
     return NULL;
 }
 
+const char *card_mkdir(const char *path, bool *made) {
+    *made = false;
+    const char *err = card_mount();
+    if (err) return err;
+    if (path[0] != '/' || strlen(path) >= sizeof folder) return "that name can't be used";
+    // a level at a time: the folder so far, and the next name in it
+    size_t at = 1;
+    while (path[at]) {
+        size_t end = at;
+        while (path[end] && path[end] != '/') end++;
+        if (end > at) {
+            const size_t up = at > 1 ? at - 1 : 1;     // the folder above: "/" or "/A/B"
+            memcpy(folder, path, up);
+            folder[up] = 0;
+            int n = 0;
+            for (size_t i = at; i < end; i++) {
+                if (n == 127) return "that name can't be used";
+                name16[n++] = (uint8_t)path[i];
+            }
+            fs_file_t e;
+            const int r = fs_mkdir(fs, folder, name16, n, &e, made);
+            if (r == FS_ENAME) {                        // a file of that name, or a name a card can't have
+                memcpy(folder, path, end);
+                folder[end] = 0;
+                return fs_find(fs, folder, &e) == FS_OK && !e.is_dir ? "a file has that name" : why(r);
+            }
+            if (r != FS_OK) return why(r);
+        }
+        at = path[end] ? end + 1 : end;
+    }
+    return NULL;
+}
+
 const char *card_delete(const char *path, bool *deleted) {
     *deleted = false;
     const char *err = card_mount();

@@ -706,6 +706,19 @@ static void save_file(int i, const char *rel, fs_file_t *f) {
     else fprintf(stderr, "card: /%s couldn't be read back from the volume\n", rel);
 }
 
+// a folder made on the volume (file.mkdir in Lua, fs_mkdir): made here too,
+// even while it's empty. One that's there already is left as it is.
+static void make_folder(const char *rel) {
+    char host[4096];
+    snprintf(host, sizeof host, "%s/%s", C.root, rel);
+    for (char *p = host + strlen(C.root) + 1; *p; p++)
+        if (strchr("?*:\"<>|\\", *p)) *p = '_';
+    SDL_PathInfo info;
+    if (SDL_GetPathInfo(host, &info)) return;
+    if (SDL_CreateDirectory(host)) printf("card: made /%s/\n", rel);
+    else fprintf(stderr, "card: can't make %s: %s\n", host, SDL_GetError());
+}
+
 static bool walk(const fs_file_t *dir, const char *prefix, int depth) {
     fs_dir_t *d = malloc(sizeof *d);
     if (!d || depth > MAX_DEPTH + 1 || fs_dir_open(&sync_fs, d, dir) != FS_OK) { free(d); return false; }
@@ -716,6 +729,7 @@ static bool walk(const fs_file_t *dir, const char *prefix, int depth) {
         char rel[1024];
         snprintf(rel, sizeof rel, "%s%s%s", prefix, *prefix ? "/" : "", d->lname);
         if (e.is_dir) {
+            make_folder(rel);
             if (!walk(&e, rel, depth + 1)) ok = false;
             continue;
         }

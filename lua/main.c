@@ -44,8 +44,14 @@
 #ifdef CVLUA_APP_HEADER
 #include CVLUA_APP_HEADER
 #else
-static const cvlua_file_t cvlua_app[1] = {{NULL, NULL, 0}};
+static const cvlua_file_t cvlua_app[1] = {{NULL, NULL, 0, 0}};
 #define CVLUA_APP_COUNT 0
+#endif
+#ifndef CVLUA_APP_DEFLATED
+#define CVLUA_APP_DEFLATED 0            // (lua-embed.py says when the scripts are deflated)
+#endif
+#if CVLUA_APP_DEFLATED
+#include "swzip.h"
 #endif
 // where a script's files are when it gives no folder: an app's HOME, or the
 // folder of the script that was opened
@@ -128,6 +134,22 @@ void rt_memory(size_t *su, size_t *ss, size_t *pu, size_t *ps) {
 const cvlua_file_t *rt_builtin(const char *name) {
     for (int i = 0; i < CVLUA_APP_COUNT; i++)
         if (!strcmp(cvlua_app[i].name, name)) return &cvlua_app[i];
+    return NULL;
+}
+
+const char *rt_push_builtin(lua_State *l, const cvlua_file_t *b) {
+#if CVLUA_APP_DEFLATED
+    if (b->zlen) {
+        luaL_Buffer buf;
+        char *p = luaL_buffinitsize(l, &buf, b->len ? b->len : 1);
+        const bool ok = swzip_inflate(b->data, b->zlen, (uint8_t *)p, b->len);
+        luaL_pushresultsize(&buf, ok ? b->len : 0);
+        if (ok) return NULL;
+        lua_pop(l, 1);
+        return "its copy in the plugin doesn't inflate";
+    }
+#endif
+    lua_pushlstring(l, (const char *)b->data, b->len);
     return NULL;
 }
 
@@ -404,13 +426,15 @@ static void start_script(void) {
         luaL_requiref(L, lib->name, lib->func, 1);
         lua_pop(L, 1);
     }
-    // math.random's seed: the chip's random numbers on the cart; on a
-    // computer the clock, or LUA_SEED (Lua's own seed mixes in an address,
+    // math.random's seed: 64 bits of the chip's random numbers on the cart
+    // (math.randomseed takes two 32-bit integers here); on a computer the
+    // clock, or LUA_SEED and LUA_SEED2 (Lua's seed mixes in an address,
     // which differs from run to run there)
     lua_getglobal(L, "math");
     lua_getfield(L, -1, "randomseed");
-    lua_pushinteger(L, (lua_Integer)(cvlua_seed() & 0x7FFFFFFF));
-    lua_call(L, 1, 0);
+    lua_pushinteger(L, (lua_Integer)cvlua_seed());
+    lua_pushinteger(L, (lua_Integer)cvlua_seed2());
+    lua_call(L, 2, 0);
     lua_pop(L, 1);
     api_open(L);
 #if !CVLUA_TIMER_HOOK

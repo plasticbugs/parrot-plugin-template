@@ -1,5 +1,6 @@
 -- files.lua: the card. Opened from the menu, it reads, lists, makes,
--- writes and deletes files in its folder, and counts its runs in a save.
+-- writes and deletes files in its folder, makes folders, and counts its
+-- runs in a save.
 -- test/run.sh runs it three times on a card image and checks the files.
 
 local ok, err = pcall(function()
@@ -44,6 +45,16 @@ local ok, err = pcall(function()
   assert(not pcall(file.delete, "SUB"), "a folder isn't deleted")
   assert(file.read("SUB/deep.txt") == "deep\n", "the folder is still there")
 
+  -- folders: made once, with the folders above them; a file in the way is an error
+  assert(file.mkdir("NEWDIR") == first, "mkdir")
+  assert(file.mkdir("NEWDIR") == false, "mkdir of a folder that's there")
+  assert(#file.list("NEWDIR") == 0, "a new folder is empty")
+  assert(file.mkdir("NEST/ONE/TWO") == first, "mkdir with the folders above it")
+  file.save("NEST/ONE/TWO/DEEP.SAV", "deep")
+  assert(file.load("NEST/ONE/TWO/DEEP.SAV") == "deep", "a save in a new folder")
+  assert(not pcall(file.mkdir, "notes.txt"), "mkdir where a file is")
+  assert(file.mkdir() == false, "mkdir of the script's folder, which is there")
+
   -- a save: a string, kept between runs
   local runs = (tonumber(file.load("RUNS.SAV")) or 0) + 1
   file.save("RUNS.SAV", tostring(runs))
@@ -52,6 +63,15 @@ local ok, err = pcall(function()
   assert(not pcall(file.save, "SMALL.SAV", string.rep("x", 200), 100), "a save too big for its room")
   file.save("SMALL.SAV", string.rep("y", 100), 100)
   assert(file.load("SMALL.SAV") == string.rep("y", 100), "a save that just fits")
+  -- up to 504 bytes a save is one sector, written once; past that, two writes
+  local long = string.rep("b", 600) .. runs
+  file.save("SIZES.SAV", string.rep("a", 504))
+  assert(file.load("SIZES.SAV") == string.rep("a", 504), "a save of one sector")
+  file.save("SIZES.SAV", long)
+  assert(file.load("SIZES.SAV") == long, "a save longer than a sector")
+  file.save("SIZES.SAV", "short")
+  assert(file.load("SIZES.SAV") == "short", "a short save after a long one")
+  file.save("SIZES.SAV", long)
   menu_note("files run " .. runs)
 end)
 if not ok then menu_note(tostring(err):sub(1, 32)) print(err) end

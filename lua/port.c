@@ -118,6 +118,7 @@ void port_served(uint32_t now_us) { served_us = now_us; }
 bool port_run_at_once(void) { return false; }
 
 unsigned int cvlua_seed(void) { return (unsigned int)get_rand_32(); }
+unsigned int cvlua_seed2(void) { return (unsigned int)get_rand_32(); }
 
 void cvlua_write(const char *s, size_t n) { (void)s; (void)n; }
 void cvlua_write_error(const char *fmt, const char *arg) { (void)fmt; (void)arg; }
@@ -309,6 +310,13 @@ unsigned int cvlua_seed(void) {
     const char *s = getenv("LUA_SEED");
     if (s) return (unsigned int)strtoul(s, NULL, 0);
     return (unsigned int)time(NULL);
+}
+// with LUA_SEED, LUA_SEED2 or 0, so LUA_SEED alone gives the numbers it always has
+unsigned int cvlua_seed2(void) {
+    const char *s = getenv("LUA_SEED2");
+    if (s) return (unsigned int)strtoul(s, NULL, 0);
+    if (getenv("LUA_SEED")) return 0;
+    return (unsigned int)clock() * 2654435761u ^ (unsigned int)time(NULL) >> 7;
 }
 
 void cvlua_write(const char *s, size_t n) {
