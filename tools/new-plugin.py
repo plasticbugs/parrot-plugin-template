@@ -18,6 +18,9 @@
 #               read, not the plugin's)
 #   --git       make it a git repository (git init, unless it is one) and
 #               commit the new plugin, with your git name and email
+#   --message TEXT  the commit's message in place of the tool's own line;
+#               more than one is a paragraph each, as git commit -m takes
+#               them (trailer lines such as Co-Authored-By go in the last)
 #
 # What it writes: CMakeLists.txt (the features on), src/main.c (each
 # feature on the TV, working, and YOUR CODE where yours goes), src/icon.txt,
@@ -260,6 +263,7 @@ class Plugin:
         self.by = a.by
         self.id = a.id or default_id(a.by, a.name)
         self.version = a.version
+        self.message = getattr(a, "message", None)
         self.about = a.about or "A plugin for the Parrot Cart, the ColecoVision SD cartridge."
         self.screen = a.screen
         self.features = a.features
@@ -1783,7 +1787,8 @@ def commit(root, p):
         git("symbolic-ref", "HEAD", "refs/heads/main")      # (the workflows build on pushes to main)
         made = True
     git("add", "-A")
-    git("commit", "-q", "-m", f"Start {p.name} {p.version} from the plugin kit (tools/new-plugin.py)")
+    msg = p.message or [f"Start {p.name} {p.version} from the plugin kit (tools/new-plugin.py)"]
+    git("commit", "-q", *[x for m in msg for x in ("-m", m)])
     head = git("rev-parse", "--short", "HEAD")
     return ("a new repository, " if made else "") + f"first commit {head}"
 
@@ -1830,10 +1835,14 @@ def main():
                     help="keep examples/, the small plugins that each show one thing (default: left out)")
     ap.add_argument("--git", action="store_true", default=None,
                     help="make the plugin's folder a git repository (git init, unless it is one) and commit it")
+    ap.add_argument("--message", action="append",
+                    help="with --git: the commit's message (default: a line saying the kit started it); more than "
+                         "one is a paragraph each, as git commit -m, so trailer lines go in the last")
     ap.add_argument("--force", action="store_true", help="write over src/main.c that isn't Hello, or into a folder that isn't empty")
     a = ap.parse_args()
     if a.here and a.out:
         ap.error("--here or --out, not both")
+
     try:
         a.screen = check_screen(a.screen)
         a.features = check_features(a.features)
@@ -1863,6 +1872,8 @@ def main():
             p = Plugin(a)
     except Bad as e:
         raise SystemExit(f"new-plugin.py: {e}")
+    if a.message and not a.git:
+        raise SystemExit("new-plugin.py: --message is the commit's message: it needs --git")
 
     if a.here:
         root = KIT
