@@ -15,6 +15,8 @@
 //   note "pad1 at 1500,-900 -2048,2047"    its sticks: left x,y, then right x,y
 //   note "midi 90 3C 64"               a MIDI message that came in (and went back out)
 //   note "joy 11 key 5"                the console's controller: wired.h's WIRED_* held (hex), the keypad
+//   note "light off"                   at the start, when the launch block says the menu's
+//                                      Light setting is off (cvl_light_off(CVL_BLOCK))
 //
 // The TV shows the last of them.
 #include <stdio.h>
@@ -50,6 +52,7 @@ static void draw(canvas_t *c, bool all, void *ctx) {
 int main(void) {
     static const cvk_config_t cfg = {rom_image, addr_line, data_bit, handoff_bin, HANDOFF_BIN_LEN};
     cvk_start(&cfg);
+    if (cvl_light_off(CVL_BLOCK)) note("light off");
     cvs_init(&screen);
     cvusb_start();
     cvusb_mode_t mode = CVUSB_NONE;

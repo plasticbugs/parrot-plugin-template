@@ -13,7 +13,9 @@
 //   the card       a disk image (PC_CARD), through the SDK's own file system
 //   the launch     PC_OPEN=/PATH/ON/THE/CARD: a launch block, as the menu makes it;
 //                  PC_NEED0=/PATH ... PC_NEED3: the files the plugin needs
-//                  (cvplugin's NEEDS) as the menu found them, for cvsd_need()
+//                  (cvplugin's NEEDS) as the menu found them, for cvsd_need();
+//                  PC_LIGHT_OFF=1: the menu's Light setting is off. The block is
+//                  CVL_BLOCK too (include/host_cvl.h), for cvl_light_off(CVL_BLOCK)
 //   the inputs     PC_SCRIPT, below
 //
 // The clock moves on 100 us with each time_us_32() call and by what a sleep
@@ -51,6 +53,11 @@
 //   pad2=... lstick2=... rstick2=... pad2kind=...   the same for USB pad 2
 //   keydown=04 keyup=04     a USB keyboard's key, by HID usage (hex); E0-E7 are the modifiers
 //   mods=02            the keyboard's modifiers held (hex, HID's bits: 02 left shift); mods=0 lets go
+//   type=RUN\r        text typed on a US keyboard, a key every typems (50 ms: down, then
+//                      up halfway), with Shift where it's needed. \s is a space, \r a
+//                      Return, \t a Tab, \b a Backspace, \e an Escape and \\ a backslash.
+//                      The words after it go on at the times they give while it types
+//   typems=120         the time for each key that type= presses from now on
 //   mouse=DX,DY,BUTTONS[,WHEEL]   a USB mouse
 //   midiin=90,3C,64    MIDI that comes in (hex bytes): from a MIDI device on a hub when the
 //                      port is a host, from the computer when it is a device
@@ -61,6 +68,13 @@
 // Each word is done at its millisecond, on the plugin's next SDK call after
 // it. The console reads its controllers once a TV frame, so joy= and key=
 // reach the plugin at the next frame; USB and MIDI words land between frames.
+// A TV frame here is 16,683 us (FRAME_US, 59.94 a second), so the model's
+// frame n starts at n * 16.683 ms. MAME's ColecoVision frame is 59,736 Z80
+// cycles, 16,688 us, which drifts from it by a frame every 3,300 or so.
+// tools/pcscript.py turns tools/mame-compare's input scripts into these
+// words and back.
+// The words go in time order: one with an earlier time than the word before
+// it stops the run with an error, as does a word or a name it doesn't know.
 //
 // The plugin's USB features (cvusb.h) are the ones its CMakeLists.txt turns
 // on: build.sh reads cvcart_features() (with plugin.cmake, as the simulator
@@ -99,7 +113,9 @@
 
 #include "pico/stdlib.h"
 
+#include "cvdiag.h"
 #include "cvframes.h"
+#include "cvheap.h"
 #include "cvhome.h"
 #include "cvkernel.h"
 #include "cvpad.h"
@@ -111,6 +127,8 @@
 #if CVUSB_MIDI_TIMED
 #include "cvmidiq.h"
 #endif
+#include "cvxip.h"
+#include "hardware/watchdog.h"
 #include "mailbox.h"
 #include "tms9918.h"
 
@@ -317,6 +335,82 @@ static uint32_t names(const char *v, const char *const *tab, int n) {
     return bits;
 }
 
+// key=5: the keypad key held (0-9, 10 for *, 11 for #), or -1 for none
+static int keypad_key(const char *what, const char *v) {
+    if (!*v) return -1;
+    if (!v[1] && *v >= '0' && *v <= '9') return *v - '0';
+    if (!strcmp(v, "*")) return 10;
+    if (!strcmp(v, "#")) return 11;
+    fprintf(stderr, "PC_SCRIPT: %s=%s? A keypad key is 0 to 9, * or #, and %s= lets go\n", what, v, what);
+    exit(2);
+}
+
+// type=TEXT: the keys of a US keyboard, a step at a time from script_step()
+static char type_buf[512];              // what's left to type, escapes undone
+static size_t type_n, type_at;
+static bool type_up;                    // the key is down: let it go next
+static uint64_t type_next;              // when the next step is due
+static unsigned type_ms = 50;           // a key's time (typems=)
+
+// a character's HID usage on a US keyboard, and whether it needs Shift
+static bool us_key(char c, uint8_t *usage, bool *shift) {
+    static const char plain[] = "1234567890\n\x1b\b\t -=[]\\#;'`,./";      // from 1E
+    static const char shifted[] = "!@#$%^&*()\n\x1b\b\t _+{}|~:\"~<>?";
+    *shift = false;
+    if (c >= 'a' && c <= 'z') { *usage = (uint8_t)(0x04 + c - 'a'); return true; }
+    if (c >= 'A' && c <= 'Z') { *usage = (uint8_t)(0x04 + c - 'A'); *shift = true; return true; }
+    for (int i = 0; plain[i]; i++) {
+        if (i == 0x32 - 0x1E) continue;     // (0x32, the non-US # key: not on a US keyboard)
+        if (c == plain[i]) { *usage = (uint8_t)(0x1E + i); return true; }
+        if (c == shifted[i] && i < 10) { *usage = (uint8_t)(0x1E + i); *shift = true; return true; }
+        if (c == shifted[i] && i > 14) { *usage = (uint8_t)(0x1E + i); *shift = true; return true; }
+    }
+    return false;
+}
+
+static void type_text(const char *v) {
+    if (type_at < type_n) { fprintf(stderr, "PC_SCRIPT: type=%s while type= is still typing\n", v); exit(2); }
+    type_n = type_at = 0;
+    for (const char *p = v; *p && type_n < sizeof type_buf; p++) {
+        char c = *p;
+        if (c == '\\' && p[1]) {
+            p++;
+            c = *p == 's' ? ' ' : *p == 'r' || *p == 'n' ? '\n' : *p == 't' ? '\t' : *p == 'b' ? '\b' : *p == 'e' ? '\x1b' : *p;
+        }
+        uint8_t u;
+        bool sh;
+        if (!us_key(c, &u, &sh)) {
+            if (c > ' ' && c < 127) fprintf(stderr, "PC_SCRIPT: type= can't type \"%c\" on a US keyboard\n", c);
+            else fprintf(stderr, "PC_SCRIPT: type= can't type the byte %02X on a US keyboard (\\s is a space)\n", (unsigned char)c);
+            exit(2);
+        }
+        type_buf[type_n++] = c;
+    }
+    type_up = false;
+    type_next = now_us;
+}
+
+// the typing's steps due by then: a key down (with Shift if it needs it),
+// then up half a key's time later
+static void type_step(uint64_t by) {
+    while (type_at < type_n && type_next <= by) {
+        uint8_t u;
+        bool sh;
+        us_key(type_buf[type_at], &u, &sh);
+        if (!type_up) {
+            if (sh) usb_key(0xE1, true);
+            usb_key(u, true);
+            type_next += (uint64_t)type_ms * 500;
+        } else {
+            usb_key(u, false);
+            if (sh) usb_key(0xE1, false);
+            type_at++;
+            type_next += (uint64_t)type_ms * 500;
+        }
+        type_up = !type_up;
+    }
+}
+
 // "pad", "pad2" ...: which USB pad an event is about (0 or 1), or -1 if it isn't BASE's
 static int pad_of(const char *what, const char *base, const char *tail) {
     const size_t n = strlen(base);
@@ -332,9 +426,9 @@ static void event(const char *what, const char *v) {
     int a = 0, b = 0, c = 0, k;
     logline("script %s=%s", what, v);
     if (!strcmp(what, "joy")) joy_held = (uint8_t)names(v, joy, 6);
-    else if (!strcmp(what, "key")) key_held = !*v ? -1 : *v == '*' ? 10 : *v == '#' ? 11 : *v - '0';
+    else if (!strcmp(what, "key")) key_held = keypad_key(what, v);
     else if (!strcmp(what, "joy2")) joy2_held = (uint8_t)names(v, joy, 6);
-    else if (!strcmp(what, "key2")) key2_held = !*v ? -1 : *v == '*' ? 10 : *v == '#' ? 11 : *v - '0';
+    else if (!strcmp(what, "key2")) key2_held = keypad_key(what, v);
     else if ((k = pad_of(what, "pad", "")) >= 0) {
         pad_in[k] = strcmp(v, "off") != 0;
         if (pad_in[k]) pad_state[k].buttons = names(v, pad, 18);
@@ -345,10 +439,20 @@ static void event(const char *what, const char *v) {
         static const char *const kinds[][2] = {{"switch", "SWITCH PRO"}, {"hid", "HID PAD"}, {"xbox360", "XBOX 360"},
                                                {"xbox360w", "XBOX 360 WIRELESS"}, {"xboxone", "XBOX ONE"},
                                                {"xbox", "XBOX"}};
-        for (size_t j = 0; j < sizeof kinds / sizeof kinds[0]; j++)
-            if (!strcmp(v, kinds[j][0])) pad_kind[k] = kinds[j][1];
+        size_t j = 0;
+        while (j < sizeof kinds / sizeof kinds[0] && strcmp(v, kinds[j][0])) j++;
+        if (j == sizeof kinds / sizeof kinds[0]) {
+            fprintf(stderr, "PC_SCRIPT: %s=%s? It's switch, hid, xbox360, xbox360w, xboxone or xbox\n", what, v);
+            exit(2);
+        }
+        pad_kind[k] = kinds[j][1];
     }
     else if (!strcmp(what, "keydown") || !strcmp(what, "keyup")) usb_key((uint8_t)strtol(v, NULL, 16), what[3] == 'd');
+    else if (!strcmp(what, "type")) type_text(v);
+    else if (!strcmp(what, "typems")) {
+        if (atoi(v) < 2) { fprintf(stderr, "PC_SCRIPT: typems=%s? A key's time is 2 ms or more\n", v); exit(2); }
+        type_ms = (unsigned)atoi(v);
+    }
     else if (!strcmp(what, "mods")) {
         kb_count = 1;
         kb_mods = (uint8_t)strtol(v, NULL, 16);
@@ -368,22 +472,34 @@ static void event(const char *what, const char *v) {
 // start, and between frames at each SDK call, so a USB or MIDI word lands
 // at its own millisecond (as near as the plugin's calls come), not on the
 // next frame. The console reads its controllers once a frame either way.
-static void script_step(uint64_t by) {
+static void script_words(uint64_t by) {
+    static unsigned last_ms;
     while (script_at && *script_at) {
-        char what[32], v[128] = "";
+        char what[32], v[512] = "";
         unsigned ms;
         int used = 0;
         if (sscanf(script_at, " %u:%31[a-z0-9]=%n", &ms, what, &used) < 2 || !used) { fprintf(stderr, "PC_SCRIPT: can't read \"%s\"\n", script_at); exit(2); }
+        if (ms < last_ms) {
+            fprintf(stderr, "PC_SCRIPT: %u:%s= comes after a word at %u ms. Put the words in time order\n", ms, what, last_ms);
+            exit(2);
+        }
+        last_ms = ms;
         if ((uint64_t)ms * 1000 > by) return;
         script_at += used;
         int n = 0;
-        while (script_at[n] && !isspace((unsigned char)script_at[n]) && n < 127) n++;
+        while (script_at[n] && !isspace((unsigned char)script_at[n]) && n < (int)sizeof v - 1) n++;
         memcpy(v, script_at, (size_t)n);
         v[n] = 0;
         script_at += n;
         while (isspace((unsigned char)*script_at)) script_at++;
         event(what, v);
     }
+}
+
+static void script_step(uint64_t by) {
+    type_step(by);
+    script_words(by);
+    type_step(by);
 }
 
 // ---- PNGs ------------------------------------------------------------------------
@@ -614,6 +730,7 @@ static bool f_b2b;                      // the plugin's lists may run back to ba
 static uint64_t f_ticks;                // TV frames (NMIs) so far, for the console's clock
 static int64_t f_next = -1;             // T of the next list's first command, or -1: after the next NMI
 static uint32_t f_b2b_lists, f_b2b_min = UINT32_MAX, f_b2b_max, f_reruns;
+static uint32_t f_reruns_long;          // of them, lists longer than a frame: samples played twice
 static bool f_ran;                      // a list has run (one to run again)
 static struct { size_t n; uint8_t bytes[CVF_LIST_MAX]; } f_last;
 
@@ -741,6 +858,7 @@ static void f_take(uint32_t t0, bool in_blank, uint32_t *real) {
         f_reruns++;
         f_run(f_last.bytes, f_last.n, t0, true, in_blank);
         f_cost(f_last.bytes, f_last.n, &c, false);
+        if (f_is_b2b(&c)) f_reruns_long++;      // (a short one again, an idle page's, plays nothing twice)
     } else {
         c.real = 54 + 52;               // an empty list (0, 0)
     }
@@ -868,6 +986,14 @@ bool cvf_publish(const uint8_t *list, size_t n) {
 // ---- the launch block, the card --------------------------------------------------
 static cvl_t block;
 static bool launched;
+// CVL_BLOCK for the plugin (include/host_cvl.h): the 1K the menu leaves at
+// CVL_ADDR on the cart, the launch block at its start. All zeros without a
+// launch (PC_NO_LAUNCH), as a cold start's garbage would read: no block
+#if defined(_MSC_VER) && !defined(__clang__)
+__declspec(align(16)) unsigned char host_cvl_block[CVL_SIZE];
+#else
+_Alignas(16) unsigned char host_cvl_block[CVL_SIZE];
+#endif
 static int card_fd = -1;
 static cvsd_info_t sd_info = {.hc = true, .mb = 64, .khz = 25000, .name = "MAC"};
 
@@ -939,8 +1065,10 @@ static void launch(const char *id, const char *path) {
         block.file_clus = e.first_clus;
         block.file_contig = e.contig;
     }
+    if (getenv("PC_LIGHT_OFF") && atoi(getenv("PC_LIGHT_OFF"))) block.flags |= CVL_F_LIGHT_OFF;   // About this cart: Light Off
     cvl_seal(&block);
     launched = true;
+    memcpy(host_cvl_block, &block, sizeof block);
     need_n = 0;
     for (int k = 0; k < CVN_NEEDS && need_given[k] && *need_given[k]; k++) {
         static fs_t fs;
@@ -1264,6 +1392,36 @@ bool cvusb_midi_send(const uint8_t *m, uint32_t n) {
 
 uint32_t cvusb_midi_dropped(void) { return usb_midi_dropped; }
 
+// ---- the heap, the watchdog, a stack to watch, the flash ---------------------------
+// What emulator plugins call beside the kernels, answered so they build and
+// run here as they are. Each is weak, so a plugin that defines one
+// itself keeps its version. The heap's figures are about what the cart has once
+// a plugin of a few hundred K is loaded; this computer's malloc has room.
+#if defined(__GNUC__) || defined(__clang__)
+#define HOST_WEAK __attribute__((weak))
+#else
+#define HOST_WEAK
+#endif
+#ifdef SIM_FREE_RAM
+#define HOST_FREE_RAM SIM_FREE_RAM
+#else
+#define HOST_FREE_RAM 307200
+#endif
+HOST_WEAK uint32_t cvheap_free(void) { return HOST_FREE_RAM; }
+HOST_WEAK uint32_t cvheap_largest(void) { return HOST_FREE_RAM; }
+HOST_WEAK uint32_t cvheap_reserve(void) { return HOST_FREE_RAM; }
+watchdog_hw_t host_watchdog_hw;
+HOST_WEAK void watchdog_enable(uint32_t delay_ms, bool pause_on_debug) {
+    (void)delay_ms;
+    (void)pause_on_debug;
+    host_watchdog_hw.ctrl |= WATCHDOG_CTRL_ENABLE_BITS;
+}
+HOST_WEAK void watchdog_update(void) {}
+HOST_WEAK bool watchdog_caused_reboot(void) { return false; }
+HOST_WEAK void cvd_stack(void *base, uint32_t bytes) { (void)base; (void)bytes; }
+HOST_WEAK uint32_t cvd_stack_used(void) { return 0; }
+HOST_WEAK bool cvxip_fast(void) { return true; }
+
 // ---- the PSRAM -------------------------------------------------------------------
 uint8_t host_psram[CVPSRAM_SIZE];
 bool cvpsram_init(void) { return !getenv("PC_NO_PSRAM"); }
@@ -1289,7 +1447,8 @@ static void finish(void) {
     if (k_on) k_frame();                // a list still out runs
     if (f_on) f_frame();
     if (f_b2b_lists)
-        logline("%u lists back to back, %u to %u T each by MAME's costs, %u run again", f_b2b_lists, f_b2b_min, f_b2b_max, f_reruns);
+        logline("%u lists back to back, %u to %u T each by MAME's costs, %u run again (%u of them lists of samples)", f_b2b_lists,
+                f_b2b_min, f_b2b_max, f_reruns, f_reruns_long);
     const bool returned = exit_run(k_exit, CVK_EXIT_MS, "cvk_on_exit") && exit_run(f_exit, CVF_EXIT_MS, "cvf_on_exit");
     if (returned) logline("%s: back to the menu, its bottom line \"%s\"", end_why ? "the controllers" : "RESET", note);
     else logline("%s: back to the menu where it was, with no note (the watchdog)", end_why ? "the controllers" : "RESET");
@@ -1299,7 +1458,9 @@ static void finish(void) {
     if (k_on) printf(", %u sound changes", sounds_sent);
     if (f_on) printf(" (%u taken in %u frames; longest: blank part %u T of %d, list %u T of %d), %u PSG bytes", f_taken, f_frames,
                      f_worst_vb, VBLANK_T, f_worst_all, FRAME_T, f_psg_bytes);
-    if (f_b2b_lists) printf(", %u lists back to back (%u to %u T each by MAME's costs, %u run again)", f_b2b_lists, f_b2b_min, f_b2b_max, f_reruns);
+    if (f_b2b_lists)
+        printf(", %u lists back to back (%u to %u T each by MAME's costs, %u run again, %u of them lists of samples)", f_b2b_lists,
+               f_b2b_min, f_b2b_max, f_reruns, f_reruns_long);
     if (midi_bytes) printf(", %u MIDI bytes", midi_bytes);
     printf(", note \"%s\"%s\n", note, fails ? " -- FAILED" : "");
     fclose(log_file);

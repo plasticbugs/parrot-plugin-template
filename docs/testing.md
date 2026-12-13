@@ -95,7 +95,17 @@ open /tmp/screen.png; cat /tmp/log.txt
 Spaces or new lines both part them, so a long script can live in a file,
 a word or a few to a line, and go in as `PC_SCRIPT="$(cat
 test/game.script)"`. A word the models can't read stops the run with
-what it was.
+what it was. So does a word with an earlier time than the word before
+it, a keypad key that isn't 0 to 9, `*` or `#`, and a pad kind the
+models don't know.
+
+`type=TEXT` types on a US keyboard, a key every 50 ms, with Shift held
+for the keys that need it. Write a space as `\s`, Return as `\r`, Tab as
+`\t`, Backspace as `\b`, Escape as `\e` and a backslash as `\\`. So
+`1000:type=SAVE\sPARROT\r` types a line at a BASIC prompt. `typems=120`
+slows the keys that come after it, for a machine that drops keys typed
+too fast. Words after a `type=` still happen at their times while it
+types, and a second `type=` before the first is done stops the run.
 
 A plugin with sources outside `src/`, such as a vendored emulator, gives
 `test/host/build.sh` the simulator's options: `--src PATTERN` for more of
@@ -108,6 +118,31 @@ folder, before the patterns:
 run mygame "$kit/src" --vendor '../vendor/core/*.c' --include ../vendor/core 'back to the menu'
 ```
 
+A pattern takes every file it matches, so name files one by one when a
+folder has one you don't want. `lib/tms9918/*.c` includes its `bench.c`,
+which is for armcount, so give `../lib/tms9918/tms.c` and
+`../lib/tms9918/mirror.c` instead.
+
+`.cpp` and `.cc` files build as C++17, as in the simulator, and the
+plugin's `main()` can be in one. The SDK's headers are C, so keep the
+calls to them in C files where you can. GCC (Linux, and the GCC pass on
+a Mac) doesn't take `cvlaunch.h`'s `_Static_assert` in C++.
+
+`--vendor` turns off warnings in someone else's `.c` files, but a
+warning in their header still counts when one of your files includes it.
+Put those includes between `#pragma GCC diagnostic push`, a `#pragma GCC
+diagnostic ignored "-W..."` for each warning, and `#pragma GCC diagnostic
+pop`. Clang and GCC both take it.
+
+Functions the plugin never calls are left out at the link, on the Mac
+and in the simulator, as on the cart. So an emulator core's calls that
+the plugin never makes need no stubs. The models also answer
+`cvheap_free()`, `cvheap_largest()`, `cvheap_reserve()`, `cvd_stack()`,
+`cvd_stack_used()`, `cvxip_fast()` and the pico-sdk's `watchdog_*`
+calls, the same in both. A function in an ELF section by name
+(`__attribute__((section(".time_critical.x")))`) builds on the Mac too,
+where the attribute becomes `used`.
+
 Each pattern is `grep -E`, and the log must match it. A pattern that
 starts with `!` must not match: `'!psg.* F0'` fails the run if any line
 has it.
@@ -117,6 +152,20 @@ SDK after it. The console reads its controllers once a TV frame, so a
 `joy=` or `key=` reaches the plugin at the next frame, as on the cart.
 USB and MIDI events (`keydown=`, `mouse=`, `midiin=` ...) arrive between
 frames, so a test can time MIDI to the millisecond.
+
+A TV frame is 16,683 us in the models (`FRAME_US` in `host.c`, 59.94
+frames a second), so frame n starts at n times 16.683 ms. MAME's
+ColecoVision frame is 59,736 Z80 cycles, 16,688 us, so the two drift
+apart by a frame every 3,300 or so. To give the models the inputs of a
+MAME run, `tools/pcscript.py to-pc MAP SCRIPT` turns a
+`tools/mame-compare` input script into `PC_SCRIPT` words, and `to-mame`
+turns words back into a script, for a MAME run of what you tried on the
+models. MAP is a line for each MAME input, saying which control it is
+on the cart (`P1_BUTTON1 joy=fire`, `COIN1 key=*`). The script's frame n
+lands at the start of the models' frame n+1, as MAME's game reads it in
+frame n+1. When the plugin's game starts some frames after the console
+does, `--shift N` moves every word N frames. The tool's help has the
+rest.
 
 In `test/run.sh`, `card SPEC` makes a small card image as
 `$out/card-NAME.cdr`, for `PC_CARD`. After the SPEC, `/FOLDER` adds an
@@ -132,6 +181,34 @@ PC_CARD=$out/card-game.cdr PC_OPEN="/GAMES/Game one.rom" PC_END=3000 run game "$
 the files it needs, as the cart's menu would after finding them, for
 `cvsd_need()`. Without them `cvsd_need()` returns NULL, as under a menu
 older than firmware 1.11.
+
+The launch block the models make is also `CVL_BLOCK`, so a plugin that
+reads it there, as `cvl_light_off(CVL_BLOCK)` does, works on the Mac
+and in the simulator. `PC_LIGHT_OFF=1` turns the menu's Light setting
+off in it. With `PC_NO_LAUNCH` there is no block, and the 1K reads as
+zeros.
+
+`tools/cardcat.sh IMAGE /PATH [OUT]` reads a file back out of a card
+image through the cart's file system code, with nothing mounted, so a
+test can check what the plugin wrote. A folder's path lists the folder. It
+reads FAT16, FAT32 and exFAT, on any system with a C compiler:
+
+```sh
+tools/cardcat.sh "$out/card-game.cdr" /GAMES/SAVE.DAT "$out/save.dat"
+cmp "$out/save.dat" test/save-wanted.dat
+```
+
+### Files you can't put in the repository
+
+A plugin that needs the user's BIOS or ROMs can't keep them in its
+repository, so its tests can't count on them. Keep them in `test/user/`,
+which the kit's `.gitignore` leaves out, or name them in an environment
+variable for files kept elsewhere (`GALAGA_CARD=card.img` in the
+`galaga` test below). A test that needs one checks the variable first,
+then `test/user/`. When neither has it, the test says in one line what
+it skipped and why, and checks the plugin's message for a missing file
+instead, which always runs. So the tests still pass on GitHub's
+runners.
 
 `tools/mkcard.sh FOLDER IMAGE [fat16|fat32|exfat] [mbr|gpt]` makes a
 card image from a folder, for `PC_CARD=IMAGE`. On a Mac it uses `hdiutil`
@@ -458,6 +535,31 @@ zip and the clone's. Give the bench the decoded arrays instead. Have
 the plugin's Mac model write the board's ROM arrays to a file once
 they're decoded, `--load` that into the same arrays in the bench, and
 leave the ROM code out of the bench.
+
+### What a bench has to do itself
+
+`build.sh` doesn't read the plugin's `CMakeLists.txt`, so a bench gets
+only what you give it:
+
+- The defines `cvcart_features()` makes. Code that changes with them
+  (`#if CVUSB_KEYBOARD`) needs them after `--`: `-DCVUSB_PADS=1
+  -DCVUSB_KEYBOARD=1` and so on (`docs/features.md`).
+- The SDK files the plugin's build adds. `lib/scalen` calls the SDK's
+  scaler, so a bench that uses it adds
+  `sdk/firmware/revc/sdk/cvscale.c`, as the plugin's build does.
+- The console's pace. Nothing in a bench waits for a TV frame: each list
+  runs as soon as the last one ends. A plugin that runs its machine to
+  the TV (a machine frame a TV frame, and more when it's behind) does the
+  same in `bench_list()`, one machine frame a list, unless the bench is
+  timing the catch-up.
+- Keys. A bench for a computer types at its prompt as a user would.
+  Put the keys in the machine's keyboard from `bench_list()`, about one
+  key every other list. After a Return, wait while the machine takes the
+  line: Applesoft drops keys typed then, and 30 lists was enough for it.
+  The models can type for a test with `type=` (above).
+
+It counts C built for SRAM, which is how most plugins run. Code in C++,
+or an engine run from flash (`XIP`), can't be counted yet.
 
 ### A plugin that times itself
 

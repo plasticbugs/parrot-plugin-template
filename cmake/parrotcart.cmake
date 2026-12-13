@@ -41,6 +41,11 @@ include(${PARROTCART_SDK}/sdk/cvpad_tinyusb.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/pico_sdk_import.cmake)
 
 macro(parrotcart_init)
+    # (pico-sdk 2.1.1's picotool step hands add_custom_command(TARGET) a
+    # DEPENDS it never took: CMake 3.31 and later warn about it, CMP0175,
+    # on every plugin. The pico-sdk's folder leaves the policy unset, so its
+    # default here is the old way, which lets it be, as earlier CMakes did.)
+    set(CMAKE_POLICY_DEFAULT_CMP0175 OLD)
     pico_sdk_init()
     if (NOT PICO_SDK_VERSION_STRING VERSION_EQUAL "2.1.1")
         message(WARNING "The cart's SDK is built and tested with pico-sdk 2.1.1; this is ${PICO_SDK_VERSION_STRING}")

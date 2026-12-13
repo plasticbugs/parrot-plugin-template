@@ -1,5 +1,6 @@
-// The simulator's stand-in for the pico-sdk's watchdog: there is none on
-// the desktop, so a plugin that feeds it carries on (sim/extra.c).
+// The models' stand-in for the pico-sdk's watchdog (test/host and the
+// simulator): there is none on this computer, so a plugin that feeds it
+// carries on (host.c).
 #pragma once
 #include <stdbool.h>
 #include <stdint.h>
