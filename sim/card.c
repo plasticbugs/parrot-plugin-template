@@ -491,6 +491,14 @@ static SDL_IOStream *file_io(int node, bool rw) {
     return fh[i].io;
 }
 
+static void file_io_close(int node) {
+    for (int i = 0; i < 8; i++)
+        if (fh[i].io && fh[i].node == node) {
+            SDL_CloseIO(fh[i].io);
+            fh[i].io = NULL;
+        }
+}
+
 static const span_t *span_at(uint32_t lba) {
     int lo = 0, hi = C.nspans - 1;
     while (lo <= hi) {
@@ -646,11 +654,23 @@ static bool touched(const node_t *e) {      // a sector of it held in memory
     return false;
 }
 
-// a file from the volume into the folder: an original over itself, a new one by its name
+// a file from the volume into the folder: an original over itself, a new one by its name.
+// An original's sectors that weren't written are read from the file itself,
+// so its new bytes go to a hidden file beside it first, which then takes its
+// place (a session that made or deleted a file keeps every later write in
+// memory, a save's one sector too).
 static void save_file(int i, const char *rel, fs_file_t *f) {
-    char host[4096];
-    if (i >= 0) snprintf(host, sizeof host, "%s", C.n[i].host);
-    else {
+    char host[4096], out[4200];
+    if (i >= 0) {
+        snprintf(host, sizeof host, "%s", C.n[i].host);
+        const char *slash = strrchr(host, '/');
+#ifdef _WIN32
+        const char *bs = strrchr(host, '\\');
+        if (!slash || (bs && bs > slash)) slash = bs;
+#endif
+        const int dir = slash ? (int)(slash - host + 1) : 0;
+        snprintf(out, sizeof out, "%.*s.sim-%s", dir, host, host + dir);
+    } else {
         snprintf(host, sizeof host, "%s/%s", C.root, rel);
         for (char *p = host + strlen(C.root) + 1; *p; p++)
             if (strchr("?*:\"<>|\\", *p)) *p = '_';
@@ -661,8 +681,9 @@ static void save_file(int i, const char *rel, fs_file_t *f) {
             *slash = '/';
         }
     }
-    SDL_IOStream *io = SDL_IOFromFile(host, "wb");
-    if (!io) { fprintf(stderr, "card: can't write %s: %s\n", host, SDL_GetError()); return; }
+    if (i < 0) snprintf(out, sizeof out, "%s", host);
+    SDL_IOStream *io = SDL_IOFromFile(out, "wb");
+    if (!io) { fprintf(stderr, "card: can't write %s: %s\n", out, SDL_GetError()); return; }
     uint8_t buf[SEC];
     uint64_t left = f->size;
     bool ok = f->size == 0 || fs_open(&sync_fs, f) == FS_OK;
@@ -673,6 +694,14 @@ static void save_file(int i, const char *rel, fs_file_t *f) {
         left -= n;
     }
     SDL_CloseIO(io);
+    if (i >= 0) {
+        file_io_close(i);                   // (Windows renames over no open file)
+        if (ok && !SDL_RenamePath(out, host)) {
+            fprintf(stderr, "card: can't put %s in place of %s: %s\n", out, host, SDL_GetError());
+            ok = false;
+        }
+        if (!ok) SDL_RemovePath(out);       // the original stays as it was
+    }
     if (ok) printf("card: %s /%s\n", i < 0 ? "made" : "wrote", rel);
     else fprintf(stderr, "card: /%s couldn't be read back from the volume\n", rel);
 }
