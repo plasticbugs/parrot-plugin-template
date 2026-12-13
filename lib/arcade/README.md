@@ -329,8 +329,8 @@ and every 4th list it sends the sprites' tables again a piece at a time:
 all the attributes, then each pattern a sprite shows, in turn. It never
 replaces a run of theirs. `lib/test.sh` breaks an attribute, a pattern a
 sprite shows and R1: all are right again in 20 lists.
-`tools/mame-heal.sh` checks the registers against the kernel's, so with
-sprites on, judge R1 against a clean run's.
+`tools/mame-heal.sh` judges the registers against a clean run's, so R1
+at $E2 passes, and it says which registers the plugin sets itself.
 
 A pattern byte the screen's copy of the console (`vram_pat`) has as
 wanted is on the console. The heal forgets a byte by making its copy
