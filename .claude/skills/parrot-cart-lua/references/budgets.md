@@ -57,7 +57,7 @@ slow. About 1,900 bytes of changes fit in a frame.
 code, its constants and the scripts built in) is copied into the chip's
 RAM, and what's left is Lua's fast heap. So every byte of script an app
 carries comes out of fast memory. Scripts are stored deflated (below),
-about a third of their size: Real Video Poker's 88 KB script left 5,476
+about a third of their size: an 88 KB video poker script left 5,476
 bytes free when it was stored as it is, and leaves 65,140 now. Keep the
 build's "bytes free" line in view as the script grows.
 

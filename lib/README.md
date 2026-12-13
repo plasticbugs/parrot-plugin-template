@@ -162,7 +162,7 @@ docs say how to do it today, the item says where.
   crash the runtime where source only fails to load.
 - A Lua app's built-in scripts out of the chip's RAM once they're
   compiled. They're needed only at the start, but they stay in the
-  plugin's image for the whole run: deflated, Real Video Poker's 88 KB
+  plugin's image for the whole run: deflated, an 88 KB video poker
   script still takes 25 KB of fast memory. Giving that back to the heap
   needs the scripts placed last in the image and the allocator told
   about the space, which is SDK work (the linker script is the SDK's).

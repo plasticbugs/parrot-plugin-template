@@ -53,7 +53,7 @@ cart.say("ok", cart.note)               -- print() is the cart's now
 
 ### What a good game test does
 
-The tests behind Real Video Poker, a Lua card game, are a good model:
+The tests behind a video poker game written in Lua are a good model:
 
 - **Exact checks of the rules.** Every pay table against the published
   one, every kind of hand against its exact count, and a slow, obvious
