@@ -174,13 +174,17 @@ endif()
 # launch block. Here it's sim_free_ram (sim/extra.c), SIM_FREE_RAM bytes.
 set(free_ram SIM_FREE_RAM=307200)
 
+# CVL_BLOCK, the launch block, is the models' copy here (test/host's
+# include/host_cvl.h, given to every file first, as test/host/build.sh does)
+set(host_cvl "${KIT}/test/host/include/host_cvl.h")
 if(MSVC)
-  set(common_options /W3 /utf-8 "/FI${CMAKE_CURRENT_LIST_DIR}/compat/msvc/msvc.h")
+  set(common_options /W3 /utf-8 "/FI${CMAKE_CURRENT_LIST_DIR}/compat/msvc/msvc.h" "/FI${host_cvl}")
   list(APPEND includes "${CMAKE_CURRENT_LIST_DIR}/compat/msvc")
   list(APPEND sim_includes "${CMAKE_CURRENT_LIST_DIR}/compat/msvc")
 else()
   # (-Wno-deprecated-declarations: macOS's sprintf, fine in code for the Pico)
-  set(common_options -Wall -Wextra -Wno-missing-field-initializers -Wno-unused-parameter -Wno-deprecated-declarations)
+  set(common_options -Wall -Wextra -Wno-missing-field-initializers -Wno-unused-parameter -Wno-deprecated-declarations
+                     -include "${host_cvl}")
   if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
     # (GCC at -O2: text cut to fit 32 columns on purpose, in the SDK and the examples)
     list(APPEND common_options -Wno-format-truncation -Wno-stringop-truncation)
@@ -189,6 +193,15 @@ endif()
 if(SIM_SANITIZE)
   add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer)
   add_link_options(-fsanitize=address,undefined)
+endif()
+# Unused functions are left out at the link, as on the cart: an emulator
+# core's calls that the plugin never makes need no stubs. (MSVC's Release
+# link does it already.)
+if(APPLE)
+  add_link_options(-Wl,-dead_strip)
+elseif(NOT MSVC)
+  add_compile_options(-ffunction-sections -fdata-sections)
+  add_link_options(-Wl,--gc-sections)
 endif()
 # someone else's code (PLUGIN_VENDOR): its warnings and its undefined
 # behaviour (a shift of a negative number, a read off a word's boundary)

@@ -69,7 +69,7 @@ fi
 # one list into the next, instead of failing lists longer than a frame.
 run() {
     run_one "$@"
-    unset PC_SCRIPT PC_END PC_CARD PC_OPEN PC_ID PC_NO_PSRAM PC_NO_LAUNCH PC_BACK_TO_BACK PC_B2B_T PC_B2B_PSG PC_NEED0 PC_NEED1 PC_NEED2 PC_NEED3
+    unset PC_SCRIPT PC_END PC_CARD PC_OPEN PC_ID PC_NO_PSRAM PC_NO_LAUNCH PC_LIGHT_OFF PC_BACK_TO_BACK PC_B2B_T PC_B2B_PSG PC_NEED0 PC_NEED1 PC_NEED2 PC_NEED3
 }
 run_one() {
     name=$1; dir=$2; shift 2
@@ -234,6 +234,10 @@ check_card() (
         MTOOLS_SKIP_CHECK=1 mcopy -n -i "$img@@$(part_offset "$img")" "::$save" "$file" 2>/dev/null || true
     fi
     got=$(python3 -I -c 'import struct,sys; d=open(sys.argv[1],"rb").read(); print(len(d), d[:len(sys.argv[2])].decode(), struct.unpack_from("<I", d, 8)[0])' "$file" "$magic" 2>&1) || true
+    # (and tools/cardcat.sh, the cart's file system code, must read the same bytes)
+    if ! "$kit/tools/cardcat.sh" "$img" "$save" "$out/cardcat-$cname.bin" || ! cmp -s "$file" "$out/cardcat-$cname.bin"; then
+        echo "  FAIL: tools/cardcat.sh doesn't read $save as $([ $have_hdiutil = 1 ] && echo macOS || echo mtools) does"; ok=0
+    fi
     [ $have_hdiutil = 0 ] || detach "$mnt"
     if [ "$got" = "512 $magic $runs" ]; then echo "  $([ $have_hdiutil = 1 ] && echo macOS || echo fsck.fat): fsck clean, $save is 512 bytes, run $runs"
     else echo "  FAIL: $save on the card: $got (wanted run $runs)"; ok=0; fi
@@ -586,6 +590,32 @@ if wanted usb; then
     if log_check "$out/usb-device/log.txt" '!midi 90 3C 64' >/dev/null || ! log_check "$out/usb-device/log.txt" '!midi F0' 'midi C0'; then
         echo "  FAIL: run's ! patterns: one that matches passed, or one that doesn't failed"; status=1
     fi
+    # type=: text on a US keyboard, Shift where it's needed; and the launch
+    # block as CVL_BLOCK, with the menu's Light setting off
+    PC_END=2500 PC_LIGHT_OFF=1 PC_SCRIPT='0:computer=0 1600:type=Ab\s1!\r' run usb-type "$kit/test/usb" \
+        'note "light off"' 'note "key E1 dn 00 m02"' 'note "key 04 dn 41 m02"' 'note "key 05 dn 62 m00"' 'note "key 2C dn 20 m00"' \
+        'note "key 1E dn 31 m00"' 'note "key 1E dn 21 m02"' 'note "key 28 dn 0D m00"' 'note "key 28 up 0D m00"'
+    # a script's mistakes stop the run and say what's wrong: a keypad key
+    # that isn't one, a pad that isn't a kind, words out of time order
+    mkdir -p "$out/usb-bad"
+    for bad in '100:key=x' '100:key2=12' '100:padkind=snes' '500:key=1 400:key=2' '100:type=a 120:type=b'; do
+        if PC_OUT=$out/usb-bad PC_END=1000 PC_SCRIPT=$bad "$out/usb-host/run" >"$out/usb-bad/out.txt" 2>&1; then
+            echo "  FAIL: PC_SCRIPT=\"$bad\" ran"; status=1
+        elif ! grep -q '^PC_SCRIPT: ' "$out/usb-bad/out.txt"; then
+            echo "  FAIL: PC_SCRIPT=\"$bad\" failed without saying why:"; sed 's/^/    /' "$out/usb-bad/out.txt" | head -5; status=1
+        fi
+    done
+    # tools/pcscript.py: a MAME input script as PC_SCRIPT words, which the
+    # model runs, and back to the same script
+    printf 'P1_UP joy=up\nP1_BUTTON1 joy=fire\nKEY5 key=5\nENTER keydown=28\n' >"$out/usb-bad/map.txt"
+    printf '30 P1_UP ff\n30 P1_BUTTON1 ff\n36 KEY5 ff\n90 ENTER ff\n91 ENTER 00\n100 P1_UP 00\n' >"$out/usb-bad/mame.txt"
+    if words=$(python3 -I "$kit/tools/pcscript.py" to-pc "$out/usb-bad/map.txt" "$out/usb-bad/mame.txt") &&
+       python3 -I "$kit/tools/pcscript.py" to-mame "$out/usb-bad/map.txt" "$words" >"$out/usb-bad/back.txt" &&
+       cmp -s "$out/usb-bad/mame.txt" "$out/usb-bad/back.txt" &&
+       PC_OUT=$out/usb-bad PC_END=2000 PC_SCRIPT="0:computer=0 $words" "$out/usb-host/run" >/dev/null &&
+       log_check "$out/usb-bad/log.txt" 'note "joy 11 key 5"' 'note "key 28 dn 0D m00"' >/dev/null; then
+        echo "  tools/pcscript.py: a MAME script's inputs reach the plugin, and come back the same"
+    else echo "  FAIL: tools/pcscript.py (words: ${words:-none}; $out/usb-bad)"; status=1; fi
 fi
 # the SDK's font and text editor (cvfont.c, cvedit.c), which the models
 # link when a plugin calls them (test/font/main.c): every character, and an
