@@ -14,8 +14,8 @@
 #   lua/test/run.sh api snake       just those
 #   NO_MAME=1 lua/test/run.sh       without the MAME step
 #
-# The names: heap api draw hello snake sprites colours clash sound input midi error stuck memory
-# nothing syntax nocard card. Output: $TMPDIR/parrotcart-test/lua-*.
+# The names: heap api draw hello snake sprites colours clash sound input midi seed host error stuck
+# memory nothing syntax nocard card. Output: $TMPDIR/parrotcart-test/lua-*.
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
 kit=$(cd "$here/../.." && pwd)
@@ -33,15 +33,13 @@ wanted() { [ -z "$ONLY" ] && return 0; case " $ONLY " in *" $1 "*) return 0 ;; e
 fail() { echo "  FAIL: $*"; status=1; }
 
 # app NAME MAIN.lua [FILE ...] -- a plugin folder for test/host/build.sh:
-# the runtime's own files, with the scripts built in (tools/lua-embed.py)
+# the runtime's files, with the scripts built in (test/lua-app.sh, as
+# tools/new-plugin.py's apps are built here), and lua/CMakeLists.txt's
+# features
 app() {
     name=$1; shift
     dir=$out/lua-$name-src
-    rm -rf "$dir"; mkdir -p "$dir"
-    python3 -I "$kit/tools/lua-embed.py" "$dir/app.h" "$(dirname "$1")" "$@"
-    for f in api card heap port lua_vm lua_libs sdk_cvfont sdk_cvedit; do echo "#include \"$lua/$f.c\"" > "$dir/$f.c"; done
-    printf '#define CVLUA_APP_HEADER "%s/app.h"\n#include "%s/main.c"\n' "$dir" "$lua" > "$dir/main.c"
-    cp "$lua/CMakeLists.txt" "$dir/CMakeLists.txt"      # (its cvcart_features line: the USB switches)
+    "$kit/test/lua-app.sh" "$dir" "$@"
 }
 
 # run NAME DIR [PATTERN ...] -- with PC_* in the environment; the log must
@@ -153,6 +151,45 @@ if wanted midi; then
     app midi "$s/midi.lua"
     PC_END=2500 PC_SCRIPT="1000:midiin=90,40,50 1500:midiin=F8" run midi "$dir" 'note "usb host midi' \
         'note "midi 144 64 80"' 'midi 90 41 50 \(to the MIDI device\)' 'note "midi 248 nil nil"'
+fi
+
+# math.random: seeded at each start (on a computer from LUA_SEED, on the
+# cart from the chip's random numbers). The same seed, the same numbers
+if wanted seed; then
+    app seed "$s/seed.lua"
+    PC_END=1000 run seed-1 "$dir" 'note "random [0-9]+ [0-9]+ [0-9]+ [0-9]+"'
+    one=$(grep -o 'note "random [0-9 ]*"' "$o/log.txt")
+    PC_END=1000 run seed-1-again "$dir" 'note "random '
+    [ "$(grep -o 'note "random [0-9 ]*"' "$o/log.txt")" = "$one" ] || fail "the same seed gave other numbers"
+    LUA_SEED=2 PC_END=1000 run seed-2 "$dir" 'note "random '
+    export LUA_SEED=1
+    [ "$(grep -o 'note "random [0-9 ]*"' "$o/log.txt")" != "$one" ] || fail "another seed gave the same numbers"
+    # the seed's second 32 bits (the cart's are random too) count as well
+    LUA_SEED2=7 PC_END=1000 run seed-1-7 "$dir" 'note "random '
+    unset LUA_SEED2             # (an assignment before a function call can outlive it in sh)
+    [ "$(grep -o 'note "random [0-9 ]*"' "$o/log.txt")" != "$one" ] || fail "the seed's second half changed nothing"
+fi
+
+# the host harness (tools/lua32.sh, lua/test/cartstub.lua): its
+# checks, and math.random as the model has it for the same seed
+if wanted host; then
+    echo "host"
+    if ! command -v "${CC:-cc}" >/dev/null 2>&1; then
+        echo "  (skipped: no C compiler)"
+    else
+        r=$("$kit/tools/lua32.sh" "$here/cartstub_test.lua" 2>&1) || fail "cartstub_test.lua: $r"
+        echo "  $r"
+        printf '%s\n' 'local cart = require("cartstub")' 'cart.start{}' \
+            "cart.load(\"$s/seed.lua\")" 'cart.say(cart.note)' > "$out/lua-host-seed.lua"
+        host=$("$kit/tools/lua32.sh" "$out/lua-host-seed.lua" 2>&1) || fail "the seed on lua32: $host"
+        if [ -f "$out/lua-seed-1/log.txt" ]; then
+            model=$(grep -o 'note "random [0-9 ]*"' "$out/lua-seed-1/log.txt" | sed 's/^note "//; s/"$//')
+            [ "$host" = "$model" ] || fail "lua32 gave \"$host\" for LUA_SEED=1, the model \"$model\""
+            echo "  the same numbers as the model for LUA_SEED=1: $host"
+        else
+            echo "  $host (run the seed test first to compare it with the model)"
+        fi
+    fi
 fi
 
 # ---- scripts that go wrong ----
