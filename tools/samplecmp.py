@@ -24,8 +24,13 @@ the mean of the board's output over their time. Both then lose their
 resting level (a high-pass at --hp Hz) and the first --skip seconds. MAME's
 clipped samples (at an int16 end) are left out of the sums.
 
+The lag is looked for in a window of 10 seconds that starts where MAME's
+sound does (its first tenth of a second 20 dB over --silence), and not
+before --skip, so a game that starts quiet still lines up. --window FROM
+SECONDS sets it by hand.
+
 It prints each one's peak and RMS in dBFS (int16 and WAV against full
-scale, float32 against 1.0), the lag found in the --window, the correlation
+scale, float32 against 1.0), the lag found in the window, the correlation
 and the gain (MAME / cart) over the rest, the difference's level under
 MAME's, and the worst second. With --min-corr, it exits 1 below that.
 
@@ -211,7 +216,18 @@ def rms_from(x, lo):
     return math.sqrt(dot(x[lo:], x[lo:]) / max(len(x) - lo, 1))
 
 
-def compare(ms, cs, at=None, hp=20.0, skip=1.0, window=(1.0, 10.0), max_lag=0.01, out=print, silence=-80.0):
+def sound_starts(m, rate, frm, silence):
+    """where m's sound starts, in samples from frm: its first tenth of a
+    second 20 dB over the silence line (frm if none is)"""
+    block = max(1, int(rate / 10))
+    loud = 10 ** ((silence + 20) / 20)
+    for k in range(frm, len(m) - block + 1, block):
+        if rms_from(m[k:k + block], 0) >= loud:
+            return k
+    return frm
+
+
+def compare(ms, cs, at=None, hp=20.0, skip=1.0, window=None, max_lag=0.01, out=print, silence=-80.0):
     """(lag, correlation, gain, dB under, silent): silent is None, "both",
     "mame" or "cart" (the one of the two alone that is)"""
     rate = at or min(ms.rate, cs.rate)
@@ -234,8 +250,14 @@ def compare(ms, cs, at=None, hp=20.0, skip=1.0, window=(1.0, 10.0), max_lag=0.01
         out(f"only {'MAME' if alone == 'mame' else 'the cart'} is silent ({heard}, the line {silence:g} dBFS): no match")
         return 0, 0.0, float("nan"), 0.0, alone
     most = max(1, int(round(max_lag * rate)))
-    w0 = int(window[0] * rate)
-    w1 = w0 + int(window[1] * rate)
+    if window is None:
+        w0 = sound_starts(m, rate, max(start, int(rate)), silence)
+        w1 = min(w0 + int(10.0 * rate), len(m) - most, len(c) - most)
+        if w0 > max(start, int(rate)):
+            out(f"MAME's sound starts at {w0 / rate:.1f} s: the lag is looked for from there")
+    else:
+        w0 = int(window[0] * rate)
+        w1 = w0 + int(window[1] * rate)
     lag, wr = best_lag(m, c, w0, w1, most)
     # then to a sample of MAME's: each phase of its averaging, the lags beside
     phase = 0
@@ -393,6 +415,14 @@ def self_test():
         # the line is --silence: the clicks (about -110 and -97 dBFS) count at -130
         _, _, _, _, silent = compare(read(hush), read(hush2), out=quiet, silence=-130)
         check(silent is None, f"silent at -130 dBFS: {silent}")
+        # a game that starts silent: 13 s of nothing, then a tone with a hiss,
+        # the cart's 2 samples late (the fixed 1-11 s window had no sound in it)
+        late_tone = [0.0] * int(13 * CART_HZ) + [6000 * math.sin(2 * math.pi * 300 * k / CART_HZ) + 3000 * noise()
+                                                  for k in range(int(6 * CART_HZ))]
+        lm = raw("late-mame.s16", late_tone)
+        lc = raw("late-cart.s16", [0.0, 0.0] + late_tone[:-2])
+        lag, corr, _, _, silent = compare(read(lm), read(lc), out=quiet)
+        check(silent is None and lag == 2 and corr > 0.99, f"a game that starts silent: lag {lag}, correlation {corr:.4f}")
         # the clipped samples are left out
         ms = read(wav)
         check(ms.clip is not None and sum(ms.clip) > 0, "no clipped samples found in the WAV")
@@ -411,8 +441,8 @@ def main():
     ap.add_argument("--at", type=float, help="compare at this rate (default: the slower file's)")
     ap.add_argument("--hp", type=float, default=20.0, help="the high-pass's pole, Hz (default 20)")
     ap.add_argument("--skip", type=float, default=1.0, help="seconds left out at the start (default 1)")
-    ap.add_argument("--window", type=float, nargs=2, default=(1.0, 10.0), metavar=("FROM", "SECONDS"),
-                    help="where to look for the lag (default from 1 s, 10 s of it)")
+    ap.add_argument("--window", type=float, nargs=2, metavar=("FROM", "SECONDS"),
+                    help="where to look for the lag (default: 10 s from where MAME's sound starts, after --skip)")
     ap.add_argument("--max-lag", type=float, default=0.01, help="the most lag to look for, seconds (default 0.01)")
     ap.add_argument("--min-corr", type=float, help="exit 1 if the correlation is under this")
     ap.add_argument("--silence", type=float, default=-80.0, metavar="DBFS",
@@ -423,7 +453,7 @@ def main():
         return self_test()
     if not a.mame or not a.cart:
         ap.error("MAME's file and the cart's")
-    _, corr, _, _, silent = compare(read(a.mame), read(a.cart), a.at, a.hp, a.skip, tuple(a.window), a.max_lag,
+    _, corr, _, _, silent = compare(read(a.mame), read(a.cart), a.at, a.hp, a.skip, tuple(a.window) if a.window else None, a.max_lag,
                                     silence=a.silence)
     return verdict(corr, silent, a.min_corr)
 
