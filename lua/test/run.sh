@@ -180,6 +180,7 @@ if wanted card; then
             printf 'return {answer = 42}\n' > "$tree/Lua/lib.lua"
             printf 'one\ntwo\nthree\n' > "$tree/Lua/notes.txt"
             printf 'deep\n' > "$tree/Lua/SUB/deep.txt"
+            printf 'old\n' > "$tree/Lua/OLD.TXT"
             case $fsname in "MS-DOS FAT16") fs=fat16 ;; "MS-DOS FAT32") fs=fat32 ;; *) fs=exfat ;; esac
             case $layout in GPT*) lay=gpt ;; *) lay=mbr ;; esac
             "$kit/tools/mkcard.sh" "$tree" "$out/lua-card-$cname.cdr" $fs $lay

@@ -30,6 +30,9 @@ const char *card_write(const fs_file_t *e, uint32_t off, const uint8_t *src, uin
 // The file at path, made with size bytes of zeros if it isn't there
 // (*made). Its folder must be there already.
 const char *card_create(const char *path, uint32_t size, fs_file_t *e, bool *made);
+// Delete the file at path. *deleted is false when there was no such file
+// (or no such folder). A folder isn't deleted: that's an error.
+const char *card_delete(const char *path, bool *deleted);
 // Each entry of a folder, but the ones a computer hides: name is its full
 // name. fn returns false to stop.
 typedef bool (*card_list_fn)(const char *name, const fs_file_t *e, void *ctx);

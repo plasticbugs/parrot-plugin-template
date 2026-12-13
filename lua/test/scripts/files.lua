@@ -1,5 +1,5 @@
--- files.lua: the card. Opened from the menu, it reads, lists, makes and
--- writes files in its own folder, and counts its runs in a save.
+-- files.lua: the card. Opened from the menu, it reads, lists, makes,
+-- writes and deletes files in its folder, and counts its runs in a save.
 -- test/run.sh runs it three times on a card image and checks the files.
 
 local ok, err = pcall(function()
@@ -29,6 +29,20 @@ local ok, err = pcall(function()
   assert(file.read("DATA.BIN", 508, 10) == "\0\0ACROSS\0\0", "write")
   assert(not pcall(file.write, "DATA.BIN", 998, "TOO LONG"), "a write past the end")
   assert(file.create("DATA.BIN", 1000) == false, "create again")
+
+  -- OLD.TXT was on the card: deleted on the first run, and not there after
+  local first = file.load("RUNS.SAV") == nil
+  assert(file.delete("OLD.TXT") == first, "delete of a file that was on the card")
+  assert(file.size("OLD.TXT") == nil, "OLD.TXT is gone")
+
+  -- a file made, then deleted: gone from the card, and a second delete finds nothing
+  assert(file.create("GONE.BIN", 2000) == true, "create before a delete")
+  assert(file.delete("GONE.BIN") == true, "delete")
+  assert(file.size("GONE.BIN") == nil, "a deleted file has no size")
+  assert(file.delete("GONE.BIN") == false, "delete of nothing")
+  assert(file.delete("NOFOLDER/x.txt") == false, "delete in a folder that isn't there")
+  assert(not pcall(file.delete, "SUB"), "a folder isn't deleted")
+  assert(file.read("SUB/deep.txt") == "deep\n", "the folder is still there")
 
   -- a save: a string, kept between runs
   local runs = (tonumber(file.load("RUNS.SAV")) or 0) + 1

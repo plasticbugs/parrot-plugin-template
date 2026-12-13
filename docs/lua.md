@@ -244,11 +244,15 @@ starts with `/` is a path from the top of the card.
 | `file.list(folder)` | the folder's entries. Each is a table with `name`, `size` and `folder` (true for a folder) |
 | `file.create(name, size)` | makes a file of that size, full of zeros, if it isn't there yet. It gives back true if it made it |
 | `file.write(name, offset, text)` | writes over part of a file |
+| `file.delete(name)` | deletes a file. It gives back true if it deleted it, and false if there was no such file. It won't delete a folder |
 
 A file on the card can't grow after it's made. That's why `file.save`
 makes the file with room to spare, and why `file.write` only writes over
-what's there. A script reads up to 4 MB at a time and makes files up to
-1 MB.
+what's there. To make a save bigger, delete it and save it again with more
+room. A script reads up to 4 MB at a time and makes files up to 1 MB.
+
+Only delete files your script made, such as its saves. The rest of the
+card belongs to the person using the cart.
 
 The card may be missing, so a save can fail. A game that should keep going
 wraps it:

@@ -889,6 +889,18 @@ static int l_file_write(lua_State *L) {
     return 0;
 }
 
+// file.delete(path): the file deleted. True if it was there, false if not.
+static int l_file_delete(lua_State *L) {
+    char path[256];
+    if (!rt_path(luaL_checkstring(L, 1), path, sizeof path)) return luaL_argerror(L, 1, "the path is too long");
+    bool deleted;
+    const char *err = card_delete(path, &deleted);
+    rt_clock_restart();
+    if (err) return card_error(L, path, err);
+    lua_pushboolean(L, deleted);
+    return 1;
+}
+
 // file.save(path, text [, room]) and file.load(path): a string kept in a
 // file of its own. The file is made with room for `room` bytes (4000 unless
 // given) and never grows: 8 bytes of header ("LUASAVE1" would be nicer to
@@ -1091,7 +1103,7 @@ static const luaL_Reg GLOBALS[] = {
     {NULL, NULL}};
 static const luaL_Reg FILE_LIB[] = {
     {"read", l_file_read}, {"size", l_file_size}, {"list", l_file_list}, {"create", l_file_create},
-    {"write", l_file_write}, {"save", l_file_save}, {"load", l_file_load}, {NULL, NULL}};
+    {"write", l_file_write}, {"delete", l_file_delete}, {"save", l_file_save}, {"load", l_file_load}, {NULL, NULL}};
 static const luaL_Reg MIDI_LIB[] = {{"send", l_midi_send}, {NULL, NULL}};
 static const luaL_Reg USB_LIB[] = {{"mode", l_usb_mode}, {"host", l_usb_host}, {"status", l_usb_status}, {NULL, NULL}};
 
