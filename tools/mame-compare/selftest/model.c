@@ -4,12 +4,14 @@
 // selftest.sh to see compare.py catch it (or let it pass).
 //
 //   model OUTDIR [-script FILE] [-glitch F] [-lasting F] [-burst F] [-reg F]
-//         [-pixel F] [-tapdata K] [-taptime K] [-early]
+//         [-pixel F] [-tapdata K] [-taptime K] [-tapframe K] [-early]
 //         [-video] [-pen F] [-entry F] [-bgdata K] [-rot N [-flipx]]
 //
 // -glitch: one RAM byte wrong in frame F only; -lasting: in F and F+1;
 // -burst: three bytes in F; -reg: the main CPU's PC in F; -pixel: a pixel
 // in frame F's picture; -tapdata, -taptime: the Kth write's data or time;
+// -tapframe: the Kth write logged in the next frame, at the same time (a
+// write on the other side of a frame's end);
 // -early: the script's events applied before their frame runs (the pitfall
 // README.md describes), not after.
 //
@@ -45,7 +47,7 @@ int main(int argc, char **argv) {
         return 2;
     }
     const char *dir = argv[1], *script = NULL;
-    int glitch = 0, lasting = 0, burst = 0, reg = 0, pixel = 0, tapdata = 0, taptime = 0, early = 0;
+    int glitch = 0, lasting = 0, burst = 0, reg = 0, pixel = 0, tapdata = 0, taptime = 0, tapframe = 0, early = 0;
     int video = 0, pen = 0, entry = 0, bgdata = 0, rot = -1, flipx = 0;
     for (int i = 2; i < argc; i++) {
         int *opt = !strcmp(argv[i], "-glitch")    ? &glitch
@@ -55,6 +57,7 @@ int main(int argc, char **argv) {
                    : !strcmp(argv[i], "-pixel")   ? &pixel
                    : !strcmp(argv[i], "-tapdata") ? &tapdata
                    : !strcmp(argv[i], "-taptime") ? &taptime
+                   : !strcmp(argv[i], "-tapframe") ? &tapframe
                    : !strcmp(argv[i], "-pen")     ? &pen
                    : !strcmp(argv[i], "-entry")   ? &entry
                    : !strcmp(argv[i], "-bgdata")  ? &bgdata
@@ -113,7 +116,7 @@ int main(int argc, char **argv) {
             int64_t at = (int64_t)(k + 1) * 1000 + f;
             if (nwrite == tapdata) d ^= 1;
             if (nwrite == taptime) at += 3000000000000LL;               // 3 us
-            mc_tap_at(taps, "sound", f - 1, a, d, (int64_t)f - 1, at);
+            mc_tap_at(taps, "sound", nwrite == tapframe ? f : f - 1, a, d, (int64_t)f - 1, at);
             regs[a - 0x4000] = (uint8_t)d;
         }
         for (unsigned k = 0; video && k < 3; k++) {                    // the background's writes

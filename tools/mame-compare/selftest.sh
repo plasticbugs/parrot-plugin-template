@@ -93,6 +93,7 @@ expect 1 "a picture difference fails" "first difference 8 at 5,0" -pixel 8
 expect 1 "a write's data fails" "write 7 differs" -tapdata 7
 expect 1 "a write's time fails" "by 3.000 us" -taptime 9
 expect 0 "a write's time within --slack-us passes" "by 3.000 us" -taptime 9 -- --slack-us 3
+expect 0 "a write logged a frame later at the same time passes" "1 logged a frame apart (first: write 5" -tapframe 5
 expect 1 "inputs applied before their frame fail (the pitfall)" "first lasting difference frame 3 at 0000" -early
 expect 0 "--from skips the early frames" "frames compared: 6 (7..12)" -glitch 3 -- --from 7
 expect 0 "--rebuild compares an image made from each log" "sound writes         12/12 frames identical" -- --rebuild sound 0x4000 0x4003

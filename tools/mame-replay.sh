@@ -17,6 +17,10 @@
 # that to the kernel too, at its times, and runs until it ends (so give
 # SECONDS enough for the whole run). tools/loudness.sh does all of this.
 #
+# SECONDS (60 by default) is MAME's limit, in the console's time: the lists
+# take as long in MAME as they did in the model. When it runs out before
+# the last list, this says so and exits 1.
+#
 # MAME runs headless, always: no window, no sound, as fast as it goes, and a
 # time limit so it can't hang. Never run it another way from this kit.
 set -e
@@ -48,7 +52,12 @@ PC_LISTS=$lists PC_SOUND=${sound:-} SDL_VIDEODRIVER=dummy mame coleco ${MAME_ROM
     -nothrottle -frameskip 0 -skip_gameinfo -seconds_to_run "${3:-60}" \
     -snapshot_directory "$out/mame" -snapname snap \
     -cfg_directory "$out/mame/cfg" -nvram_directory "$out/mame/nvram" ${MAME_WAV:+-wavwrite "$MAME_WAV"} \
-    -autoboot_script "$kit/tools/mame/replay.lua" | grep '^replay:' || true
+    -autoboot_script "$kit/tools/mame/replay.lua" | grep '^replay:' | tee "$out/mame/replay.txt" || true
+if [ -f "$out/mame/snap.png" ] && ! grep -q 'lists run' "$out/mame/replay.txt"; then
+    # (MAME snapshots the screen when -seconds_to_run ends: a picture from the middle of the run)
+    echo "mame-replay: MAME's ${3:-60} s ran out before the lists did: give it more (SECONDS, the third argument, or PC_MAME_SECONDS in test/run.sh)" >&2
+    exit 1
+fi
 if [ ! -f "$out/mame/snap.png" ]; then       # (the BIOS asked about only now, so a good run doesn't wait for it)
     . "$kit/tools/mame/bios.sh"
     if bios_check; then echo "mame-replay: MAME took no snapshot (it has the BIOS: what it printed above says why)" >&2

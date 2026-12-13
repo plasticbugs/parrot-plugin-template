@@ -180,9 +180,31 @@ mc_written_dump(dump, &bg);               // rebuilt: in the record
 
 ## The input script and when inputs land
 
-Script lines are `frame name hex`, 1 for pressed, held from that frame on.
-The name is a description `input` (its fields, by mask) or a port's tag
-such as `:IN0` (every field of the port, by its mask).
+Script lines are `frame name hex`, held from that frame on. The name is
+a description `input` (its fields, by mask) or a port's tag such as
+`:IN0` (every field of the port, by its mask).
+
+The value is matched against each field's mask. A digital field is
+pressed when the value has a bit of its mask set, and let go when it has
+none. A 1 bit means pressed whether the board reads the line high or
+low. So `1` presses only a field whose mask is `01`. For a coin on mask
+`40`, write `40`, or `ff`, which presses every field of the input. `0`
+lets go of all of them.
+
+An analog field (a wheel, a pedal, a dial: MAME's `PORT_POSITIONAL`,
+`PORT_PADDLE`, `PORT_PEDAL` and the like) takes the value itself, which
+MAME clamps to the field's minimum and maximum (`mame -listxml` has
+them). A model reads that value from the event as it is, since
+`mc_apply()` only sets bits. By a port's tag, an analog field gets the
+bits of its mask, moved down to start at bit 0.
+
+MAME takes a field's new value at its next port update, once a frame at
+the frame's start. A coin with `PORT_IMPULSE(n)` in the driver is then
+held shut for n frames from that update, however long the script holds
+it, so give the model the same pulse. A `PORT_TOGGLE` field (a gear
+shift, a switch that stays where it's put) flips each time it is
+pressed. Press it and let go on a later frame to flip it once. Holding
+it doesn't flip it again, and the model has to flip on the press too.
 
 `dump.lua` runs in MAME's `frame_done`, at the VBLANK start, and sets
 frame n's events there. Frame n has run by then, so the game first reads
@@ -241,6 +263,14 @@ uint64_t done = (uint64_t)((start + FRAME) / CYCLE);                     // fram
 
 With 59,736 a frame, a model stays with MAME for about 180 frames, then
 a cycle off, which a game that polls the status shows sooner or later.
+
+MAME rounds each period down to a whole attosecond (`attotime::from_hz`
+divides and drops the rest). So a frame that should be a whole number of
+a CPU's cycles comes out a few attoseconds short, and its VBLANK falls in
+the cycle before. A board whose frame is exactly N cycles of its CPU in
+theory sees each VBLANK a cycle early in MAME. Work the moments out in
+attoseconds with MAME's rounded periods and run the CPU to the whole
+cycles before each, as above, instead of adding N cycles a frame.
 
 ## The files
 

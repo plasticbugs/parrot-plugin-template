@@ -137,7 +137,9 @@ Apache-2.0, GPL-2.0 and GPL-3.0 (each `-only` or `-or-later`) and
 LGPL-2.1-or-later. `docs/features.md` describes the features. Its tests
 in `test/run.sh` are named after the file (`SWEEPER.CVP` gets `sweeper`,
 `sweeper-usb` and so on), and `--git` makes the folder a git repository
-with the new plugin as its first commit.
+with the new plugin as its first commit. `--message` sets that commit's
+message, and more than one `--message` makes a paragraph each,
+so trailer lines such as `Co-Authored-By:` can go in the last.
 
 To do it by hand instead, edit this line in `CMakeLists.txt`:
 

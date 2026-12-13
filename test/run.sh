@@ -67,9 +67,12 @@ fi
 # (parrotcart_frames(TARGET BACK_TO_BACK)), or PC_BACK_TO_BACK=1 here: the
 # model and the MAME step then check that the console goes straight from
 # one list into the next, instead of failing lists longer than a frame.
+# MAME plays the lists for as long as the run took in the model, so its
+# limit is the run's PC_END and a minute more (120 s at the least).
+# PC_MAME_SECONDS=N sets it for a run that needs more.
 run() {
     run_one "$@"
-    unset PC_SCRIPT PC_END PC_CARD PC_OPEN PC_ID PC_NO_PSRAM PC_NO_LAUNCH PC_BACK_TO_BACK PC_B2B_T PC_B2B_PSG PC_NEED0 PC_NEED1 PC_NEED2 PC_NEED3
+    unset PC_SCRIPT PC_END PC_CARD PC_OPEN PC_ID PC_NO_PSRAM PC_NO_LAUNCH PC_BACK_TO_BACK PC_B2B_T PC_B2B_PSG PC_NEED0 PC_NEED1 PC_NEED2 PC_NEED3 PC_MAME_SECONDS
 }
 run_one() {
     name=$1; dir=$2; shift 2
@@ -92,12 +95,16 @@ run_one() {
     fi
     if grep -v '^ld: warning' "$o/build.log" | grep -q 'warning:'; then echo "  FAIL: warnings:"; grep 'warning:' "$o/build.log" | sed 's/^/    /' | head; status=1; fi
     PC_OUT=$o "$o/run" || status=1
+    # MAME's time for the replay: the run's (PC_END, 3 s by default) and a minute more, 120 s at
+    # the least, or PC_MAME_SECONDS
+    mame_s=$(( ${PC_END:-3000} / 1000 + 60 )); [ $mame_s -lt 120 ] && mame_s=120
+    mame_s=${PC_MAME_SECONDS:-$mame_s}
     # (sh keeps a function's VAR=value prefixes set after it: not into the next run)
     unset PC_SCRIPT PC_OPEN PC_CARD PC_NO_PSRAM PC_END PC_BACK_TO_BACK PC_B2B_T PC_B2B_PSG PC_NEED0 PC_NEED1 PC_NEED2 PC_NEED3
     log_check "$o/log.txt" "$@" || status=1
     python3 -I "$kit/tools/png256.py" check "$o/screen.png" >/dev/null || { echo "  FAIL: screen.png isn't a 256x192 screenshot"; status=1; }
     if [ $have_mame = 1 ]; then
-        if "$kit/tools/mame-replay.sh" "$o/lists.bin" "$o" 120 >"$o/mame.log" 2>&1 &&
+        if "$kit/tools/mame-replay.sh" "$o/lists.bin" "$o" "$mame_s" >"$o/mame.log" 2>&1 &&
            python3 -I "$kit/tools/png256.py" same "$o/screen.png" "$o/mame-256x192.png" >>"$o/mame.log" 2>&1; then
             echo "  MAME: the real kernel shows the same picture ($(grep -o '[0-9]* of [0-9]* lists run' "$o/mame.log"))"
             if grep -q 'longer than their TV frame' "$o/mame.log" && ! grep -q 'replay: 0 lists took longer' "$o/mame.log"; then
@@ -213,6 +220,29 @@ fsck_card() (
     [ $fsck_ok = 1 ]
 )
 
+# a file from a card image, to check its bytes: card_get NAME /PATH FILE
+# copies /PATH on card-NAME.cdr to FILE (a save, a <set>.dip, a <set>.nv),
+# and fails if the card hasn't one:
+#   card_get game /ARCADE/digdug.dip "$out/digdug.dip" &&
+#       python3 -I -c 'import sys; d = open(sys.argv[1], "rb").read(); sys.exit(d[:4] != b"DIPS")' "$out/digdug.dip" ||
+#       { echo "  FAIL: no digdug.dip"; status=1; }
+card_get() (
+    img=$out/card-$1.cdr
+    rm -f "$3"
+    if [ $have_hdiutil = 1 ]; then
+        mnt=$out/mnt-$1
+        mkdir -p "$mnt"
+        hdiutil attach -quiet -readonly -nobrowse -mountpoint "$mnt" "$img"
+        got=0
+        [ -f "$mnt$2" ] && cp "$mnt$2" "$3" && got=1
+        detach "$mnt"
+        [ $got = 1 ]
+    else
+        # (Linux: mtools copies it out, the partition at its byte offset)
+        MTOOLS_SKIP_CHECK=1 mcopy -n -i "$img@@$(part_offset "$img")" "::$2" "$3" 2>/dev/null
+    fi
+)
+
 # card_fsck, then the save file's bytes: 512 of them, starting with MAGIC,
 # a run count at byte 8 (card_check NAME FS RUNS [/PATH/OF.SAV MAGIC]:
 # /SDCARD.SAV and PCSAVE1)
@@ -221,20 +251,9 @@ check_card() (
     cname=$1; fs=$2; runs=$3; save=${4:-/SDCARD.SAV}; magic=${5:-PCSAVE1}
     ok=1
     fsck_card "$cname" "$fs" quiet || ok=0
-    img=$out/card-$cname.cdr
-    mnt=$out/mnt-$cname
-    mkdir -p "$mnt"
-    if [ $have_hdiutil = 1 ]; then
-        hdiutil attach -quiet -readonly -nobrowse -mountpoint "$mnt" "$img"
-        file=$mnt$save
-    else
-        # (Linux: mtools copies the save out, the partition at its byte offset)
-        file=$out/save-$cname.bin
-        rm -f "$file"
-        MTOOLS_SKIP_CHECK=1 mcopy -n -i "$img@@$(part_offset "$img")" "::$save" "$file" 2>/dev/null || true
-    fi
+    file=$out/save-$cname.bin
+    card_get "$cname" "$save" "$file" || true
     got=$(python3 -I -c 'import struct,sys; d=open(sys.argv[1],"rb").read(); print(len(d), d[:len(sys.argv[2])].decode(), struct.unpack_from("<I", d, 8)[0])' "$file" "$magic" 2>&1) || true
-    [ $have_hdiutil = 0 ] || detach "$mnt"
     if [ "$got" = "512 $magic $runs" ]; then echo "  $([ $have_hdiutil = 1 ] && echo macOS || echo fsck.fat): fsck clean, $save is 512 bytes, run $runs"
     else echo "  FAIL: $save on the card: $got (wanted run $runs)"; ok=0; fi
     [ $ok = 1 ]

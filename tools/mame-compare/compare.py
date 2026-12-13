@@ -203,7 +203,10 @@ def compare_taps(a_name, b_name, slack_as, from_frame):
     a = [t for t in taps(a_name) if t[1] + 1 >= from_frame]
     b = [t for t in taps(b_name) if t[1] + 1 >= from_frame]
     n = min(len(a), len(b))
-    k = next((i for i in range(n) if a[i][:4] != b[i][:4]), None)
+    # the same write is its tap, address and data: a write logged in the
+    # next frame by one side (it fell on the other side of a frame's end)
+    # is the same write, and its time says how far apart the two were
+    k = next((i for i in range(n) if (a[i][0], a[i][2], a[i][3]) != (b[i][0], b[i][2], b[i][3])), None)
     bad = 0
     line = '  %-20s %d vs %d writes' % ('writes', len(a), len(b))
     if k is not None:
@@ -218,6 +221,11 @@ def compare_taps(a_name, b_name, slack_as, from_frame):
         line += ', the same writes in the same order'
     print(line)
     upto = k if k is not None else n
+    edge = [i for i in range(upto) if a[i][1] != b[i][1]]
+    if edge:
+        i = edge[0]
+        print('  %-20s %d logged a frame apart (first: write %d, %s %04X, frame %d vs %d): judged by their times'
+              % ('frame edges', len(edge), i + 1, a[i][0], a[i][2], a[i][1], b[i][1]))
     off = [(abs(a[i][4] - b[i][4]), i) for i in range(upto) if a[i][4] != b[i][4]]
     if off:
         worst, wi = max(off)

@@ -178,10 +178,13 @@ static inline int mc_script_load(const char *path, mc_script_t *s) {
 }
 static inline void mc_script_free(mc_script_t *s) { free(s->ev); s->ev = NULL; s->n = 0; }
 
-// a port's value after an event, 1 for pressed, as MAME's fields see it:
-// the bits in masks (the description's input) set from v, the rest as they
-// were. masks 0 for an event by the port's tag, which sets every field.
-// An active-low port inverts this when the board reads it.
+// a port's value after an event, a 1 bit for pressed, as MAME's digital
+// fields see it: the bits in masks (the description's input) set from v,
+// the rest as they were. masks 0 for an event by the port's tag, which
+// sets every field. An active-low port inverts this when the board reads
+// it. A field pressed by "1" has mask 01: for another mask give its bits,
+// or ff. An analog field (a wheel, a pedal) takes the event's value as it
+// is, clamped to the field's range: read it from the event, not from here.
 static inline unsigned mc_apply(unsigned held, unsigned masks, unsigned v) {
     if (!masks) return v;
     return (held & ~masks) | (v & masks);

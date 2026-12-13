@@ -19,8 +19,12 @@
 -- MC_TRACE for traces (trace.lua, through mame-trace.sh).
 --
 -- Script lines are "frame name hex": the description's input of that name
--- (its fields by mask, 1 for pressed), or a port's tag (every field of the
--- port by its mask). They are held from that frame on. An event on frame n
+-- (its fields by mask), or a port's tag (every field of the port by its
+-- mask). A digital field is pressed when the value has a bit of its mask
+-- set (ff presses every field of an input), whatever level the board
+-- reads. An analog field (a wheel, a pedal, a dial) takes the value
+-- itself, which MAME clamps to the field's range. They are held from that
+-- frame on. An event on frame n
 -- is set in frame n's frame_done, so the game first reads it in frame n+1:
 -- a model applies it after running frame n.
 --
@@ -245,13 +249,27 @@ if not _G.mc_dump then
     for _, m in ipairs(inp.masks) do
       if not by_mask[m] then fail(string.format("no field %02X on %s", m, inp.port)) end
     end
-    setters[nm] = function(v) for m, f in pairs(by_mask) do f:set_value((v & m) ~= 0 and 1 or 0) end end
+    setters[nm] = function(v)
+      for m, f in pairs(by_mask) do
+        if f.is_analog then f:set_value(v) else f:set_value((v & m) ~= 0 and 1 or 0) end
+      end
+    end
   end
   local function setter(nm)
     if setters[nm] then return setters[nm] end
     local port = nm:sub(1, 1) == ":" and ports[nm]
     if not port then fail("the script names " .. nm .. ": not an input or a port") end
-    setters[nm] = function(v) for _, f in pairs(port.fields) do f:set_value((v & f.mask) ~= 0 and 1 or 0) end end
+    setters[nm] = function(v)
+      for _, f in pairs(port.fields) do
+        if f.is_analog then
+          local m, sh = f.mask, 0                     -- the field's bits of v, moved down
+          while m ~= 0 and m & 1 == 0 do m = m >> 1; sh = sh + 1 end
+          f:set_value((v & f.mask) >> sh)
+        else
+          f:set_value((v & f.mask) ~= 0 and 1 or 0)
+        end
+      end
+    end
     return setters[nm]
   end
   local events = {}

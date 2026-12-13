@@ -3,8 +3,9 @@
 #
 # Does the console's picture put itself right after a byte read wrong off
 # the cart's bus? The lists a run of the models sent (test/host/host.c's
-# lists.bin, from a frame plugin with lists back to back) play twice on
-# MAME's ColecoVision with the SDK's frame kernel (tools/mame/heal.lua):
+# lists.bin, from a frame plugin, its lists back to back or plain) play
+# twice on MAME's ColecoVision with the SDK's frame kernel
+# (tools/mame/heal.lua):
 #
 #   clean   as they were sent
 #   hit     with what a misread byte does to the VDP at list HIT_AT
@@ -14,10 +15,14 @@
 #           hit, every third frame gets the last list again, as when the
 #           plugin is late
 #
-# At the end the hit run's registers must be the kernel's, and its
-# patterns, names, $1B00 and colours the clean run's. It prints what
-# differs and exits 1 if anything does. lib/arcade's arc_heal_t is one way
-# to pass (lib/arcade/README.md, "When the console misreads a byte").
+# At the end the hit run's registers, patterns, names, $1B00 and colours
+# must be the clean run's. It prints what differs and exits 1 if anything
+# does. The registers are judged against the clean run's, not the
+# kernel's, so a plugin that sets one itself passes (R1 = $E2 for
+# lib/arcade's 16x16 sprites); it says which registers those are.
+# lib/arcade's heal is one way to pass: arc_heal_list() with lists back
+# to back, arc_screen_plain_list_heal() with plain lists
+# (lib/arcade/README.md, "When the console misreads a byte").
 #
 # Needs mame, sjasmplus, python3 and the ColecoVision BIOS (MAME_ROMPATH,
 # as tools/mame-replay.sh). MAME runs headless, always: no window, no
@@ -67,11 +72,15 @@ out = sys.argv[1]
 clean = open(out + "/clean/vram.bin", "rb").read()
 hit = open(out + "/hit/vram.bin", "rb").read()
 regs = [int(x, 16) for x in open(out + "/hit/regs.txt").read().split()]
+want = [int(x, 16) for x in open(out + "/clean/regs.txt").read().split()]
 kernel = [0x02, 0xE0, 0x06, 0xFF, 0x03, 0x36, 0x07, 0x01]    # gbkernel.asm's, after its start
 bad = 0
+own = ["R%d = %02X" % (r, want[r]) for r in range(8) if want[r] != kernel[r]]
+if own:
+    print("heal: registers the plugin sets (the kernel's otherwise): " + ", ".join(own))
 for r in range(8):
-    if regs[r] != kernel[r]:
-        print("heal: register %d is %02X, not %02X" % (r, regs[r], kernel[r])); bad += 1
+    if regs[r] != want[r]:
+        print("heal: register %d is %02X, not %02X" % (r, regs[r], want[r])); bad += 1
 for name, lo, hi in (("patterns", 0x0000, 0x1800), ("names", 0x1800, 0x1B00), ("sprites' end", 0x1B00, 0x1B01), ("colours", 0x2000, 0x3800)):
     diff = [a for a in range(lo, hi) if clean[a] != hit[a]]
     if diff:
