@@ -136,6 +136,7 @@ When you leave a colour out, the function uses the last colour you gave.
 | `pset(x, y, colour)` | sets one pixel |
 | `pget(x, y)` | gives the colour of a pixel, or 0 off the screen |
 | `line(x1, y1, x2, y2, colour)` | draws a line |
+| `lines(points, x, y, colour, angle, scale)` | joins a list of points `{x1, y1, x2, y2, ...}` with lines, drawn around `x, y`. `angle` turns them (in radians, clockwise) and `scale` sizes them. A `false` in the list starts a new line, and a point on its own is one pixel |
 | `rect(x, y, w, h, colour)` | draws the outline of a box `w` wide and `h` high |
 | `rectfill(x, y, w, h, colour)` | draws a filled box |
 | `circ(x, y, r, colour)` | draws a circle around `x, y` |
@@ -146,6 +147,15 @@ When you leave a colour out, the function uses the last colour you gave.
 | `blit(img, x, y, flip_x, flip_y, colour)` | draws a picture made by `image`. `flip_x` and `flip_y` mirror it. With a colour, every pixel is drawn in that colour |
 
 A picture from `image` has `img.w` and `img.h`, its width and height.
+
+`lines` draws a whole shape in one call, which is much quicker than a
+`line` for each side, and turning it costs nothing. A shape drawn
+pointing right, turned by `math.atan(dy, dx)`, points along `dx, dy`:
+
+```lua
+local ARROW = {8, 0, -6, -5, -3, 0, -6, 5, 8, 0}
+lines(ARROW, x, y, YELLOW, math.atan(dy, dx))
+```
 
 ### Sprites
 
@@ -196,6 +206,7 @@ so 60 is one second. Without it the sound plays until you change it.
 | `tone(voice, hz, volume, time)` | plays a tone on voice 1, 2 or 3. The lowest the chip can play is 110 Hz |
 | `note(voice, name, volume, time)` | plays a note by name, like `"C4"`, `"F#3"` or `"Bb5"`. `"C4"` is middle C. A number is a MIDI note number |
 | `noise(kind, volume, time)` | plays noise. Kinds 1 to 3 are a hiss from high to low, and 4 is a hiss at the pitch of voice 3. Kinds 5 to 8 are the same as a buzz |
+| `volume(voice, level)` | turns a sound that's playing up or down without starting it again, so it can fade out. Voice 4 is the noise |
 | `mute()` | stops all four |
 
 ## The controller
@@ -337,6 +348,9 @@ about 50,000 in each TV frame. Some figures from `lua/test/onarm.sh`:
 | `update()` for a game with 20 things, each checked against the others | 1.0 ms |
 | `fib(22)`, 57,000 function calls | 0.11 s |
 | filling, adding up and sorting a list of 5,000 numbers | 0.15 s |
+| `cls()`, on a screen with a little drawn on it | 0.6 ms |
+| a `pset()`, or a short `line()` | 0.006 to 0.011 ms |
+| a 4-sided shape with `lines()`, turned | 0.03 ms |
 
 A TV frame is 16.7 ms, so there's room for a game with a few dozen things
 on the screen. Lua is too slow to write an emulator in.

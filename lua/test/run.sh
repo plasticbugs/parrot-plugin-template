@@ -14,7 +14,7 @@
 #   lua/test/run.sh api snake       just those
 #   NO_MAME=1 lua/test/run.sh       without the MAME step
 #
-# The names: heap api hello snake sprites colours clash sound input midi error stuck memory
+# The names: heap api draw hello snake sprites colours clash sound input midi error stuck memory
 # nothing syntax nocard card. Output: $TMPDIR/parrotcart-test/lua-*.
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
@@ -93,6 +93,13 @@ if wanted api; then
     app api "$s/api.lua" "$s/helper.lua" "$s/data.txt"
     PC_END=1500 run api "$dir" 'note "api [0-9]+ passed"'
     absent 'check failed'
+fi
+# lines(), volume() and the tile-fast cls() and rectfill() (draw_test.lua
+# checks each and leaves the count in its note)
+if wanted draw; then
+    app draw "$here/draw_test.lua"
+    PC_END=2000 run draw "$dir" 'note "draw test: [0-9]+ passed"'
+    absent 'draw test FAILED'
 fi
 if wanted hello; then
     app hello "$lua/examples/hello.lua"

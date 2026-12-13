@@ -42,13 +42,49 @@ static inline void put(canvas_t *c, int x, int y, uint8_t col) {
     c->dirty[y >> 3][x >> 3] = 1;
 }
 
+// A box, a row at a time and a tile's 8 pixels at a time: each run that has
+// a pixel of another colour is set and its tile marked, as put() would do
+// pixel by pixel. (Pixel by pixel, cls() took 4.7 ms on the cart.)
+static void fill_run(uint8_t *row, uint8_t *dirty, int i, int stop, uint8_t col) {
+    for (int k = i; k < stop; k++)
+        if (row[k] != col) {
+            memset(row + i, col, (size_t)(stop - i));
+            dirty[i >> 3] = 1;
+            return;
+        }
+}
+
 static void fill(canvas_t *c, int x, int y, int w, int h, uint8_t col) {
     if (x < 0) { w += x; x = 0; }
     if (y < 0) { h += y; y = 0; }
     if (x + w > VDP_W) w = VDP_W - x;
     if (y + h > VDP_H) h = VDP_H - y;
     if (w <= 0 || h <= 0) return;
-    canvas_fill(c, x, y, w, h, col);
+    const uint32_t four = col * 0x01010101u;
+    const int end = x + w, head = (x + 7) & ~7, body = end & ~7;
+    for (int j = y; j < y + h; j++) {
+        uint8_t *row = c->px[j], *dirty = c->dirty[j >> 3];
+        if (head >= body) {                     // within one or two tiles
+            for (int i = x; i < end;) {
+                const int stop = (i | 7) + 1 < end ? (i | 7) + 1 : end;
+                fill_run(row, dirty, i, stop, col);
+                i = stop;
+            }
+            continue;
+        }
+        if (x < head) fill_run(row, dirty, x, head, col);
+        for (int i = head; i < body; i += 8) {  // whole tiles: two words each
+            uint32_t a, b;
+            memcpy(&a, row + i, 4);
+            memcpy(&b, row + i + 4, 4);
+            if ((a ^ four) | (b ^ four)) {
+                memcpy(row + i, &four, 4);
+                memcpy(row + i + 4, &four, 4);
+                dirty[i >> 3] = 1;
+            }
+        }
+        if (body < end) fill_run(row, dirty, body, end, col);
+    }
 }
 
 static int print_y;
@@ -71,11 +107,7 @@ static int l_pget(lua_State *L) {
     return 1;
 }
 
-static int l_line(lua_State *L) {
-    int x0 = geti(L, 1), y0 = geti(L, 2);
-    const int x1 = geti(L, 3), y1 = geti(L, 4);
-    const uint8_t col = colour(L, 5);
-    canvas_t *c = rt_canvas();
+static void segment(canvas_t *c, int x0, int y0, int x1, int y1, uint8_t col) {
     const int dx = x1 > x0 ? x1 - x0 : x0 - x1, dy = y1 > y0 ? y0 - y1 : y1 - y0;
     const int sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1;
     int err = dx + dy;
@@ -85,6 +117,63 @@ static int l_line(lua_State *L) {
         const int e2 = 2 * err;
         if (e2 >= dy) { err += dy; x0 += sx; }
         if (e2 <= dx) { err += dx; y0 += sy; }
+    }
+}
+
+static int l_line(lua_State *L) {
+    const int x0 = geti(L, 1), y0 = geti(L, 2);
+    const int x1 = geti(L, 3), y1 = geti(L, 4);
+    segment(rt_canvas(), x0, y0, x1, y1, colour(L, 5));
+    return 0;
+}
+
+// A point of lines(), to the nearest pixel, within reach of the screen as
+// geti() keeps one.
+static int nearest(lua_Number v) {
+    if (!(v > -4096)) return -4096;
+    if (v > 4096) return 4096;
+    return (int)l_mathop(floor)(v + (lua_Number)0.5);
+}
+
+// lines(points [, x, y [, colour [, angle [, scale]]]]): lines joining the
+// points of a list {x1, y1, x2, y2, ...}, each scaled and turned about 0, 0
+// (angle in radians, clockwise on the screen) and then moved by x, y. A
+// false in the list lifts the pen, and a point on its own is one pixel.
+// One call draws a whole shape, which is much quicker than a line() for
+// each side, and the turn costs nothing.
+static int l_lines(lua_State *L) {
+    luaL_checktype(L, 1, LUA_TTABLE);
+    const lua_Number ox = luaL_optnumber(L, 2, 0), oy = luaL_optnumber(L, 3, 0);
+    const uint8_t col = colour(L, 4);
+    const lua_Number a = luaL_optnumber(L, 5, 0), s = luaL_optnumber(L, 6, 1);
+    const lua_Number ca = a != 0 ? l_mathop(cos)(a) * s : s, sa = a != 0 ? l_mathop(sin)(a) * s : 0;
+    const lua_Integer n = (lua_Integer)lua_rawlen(L, 1);
+    canvas_t *c = rt_canvas();
+    int px = 0, py = 0, run = 0;            // the pen, and the points since it went down
+    for (lua_Integer i = 1; i <= n + 1;) {
+        const int t = i <= n ? lua_rawgeti(L, 1, i) : LUA_TNIL;
+        if (t != LUA_TNUMBER) {             // false, or the end: the pen goes up
+            if (i <= n) {
+                const bool pen_up = t == LUA_TBOOLEAN && !lua_toboolean(L, -1);
+                lua_pop(L, 1);
+                if (!pen_up) return luaL_error(L, "lines: item %d of the list isn't a number or false", (int)i);
+            }
+            if (run == 1) put(c, px, py, col);
+            run = 0;
+            i++;
+            continue;
+        }
+        if (i + 1 > n) return luaL_error(L, "lines: the list ends with an x and no y");
+        if (lua_rawgeti(L, 1, i + 1) != LUA_TNUMBER)
+            return luaL_error(L, "lines: item %d of the list isn't a number", (int)(i + 1));
+        const lua_Number vx = lua_tonumber(L, -2), vy = lua_tonumber(L, -1);
+        lua_pop(L, 2);
+        const int qx = nearest(ox + vx * ca - vy * sa), qy = nearest(oy + vx * sa + vy * ca);
+        if (run) segment(c, px, py, qx, qy, col);
+        px = qx;
+        py = qy;
+        run++;
+        i += 2;
     }
     return 0;
 }
@@ -478,6 +567,19 @@ static int l_noise(lua_State *L) {
     cvk_mb(MB_NSEQ, ++noise_seq);
     snd[9] = (uint8_t)(0xF0 | (15 - vol));
     snd_left[3] = (uint16_t)n;
+    snd_dirty = true;
+    return 0;
+}
+
+// volume(voice, level): a playing voice's volume, its pitch, noise and time
+// left as they are (voice 4 is the noise). noise() and tone() start a sound
+// over; this only turns it up or down, for a sound that fades.
+static int l_volume(lua_State *L) {
+    const int v = geti(L, 1);
+    luaL_argcheck(L, v >= 1 && v <= 4, 1, "a voice is 1 to 4 (4 is the noise)");
+    const int vol = volume(L, 2);
+    if (v < 4) snd[3 * (v - 1) + 2] = (uint8_t)(0x90 | (v - 1) << 5 | (15 - vol));
+    else snd[9] = (uint8_t)(0xF0 | (15 - vol));
     snd_dirty = true;
     return 0;
 }
@@ -1091,11 +1193,11 @@ void api_reset(void) {
 
 // ---- the globals ---------------------------------------------------------------------
 static const luaL_Reg GLOBALS[] = {
-    {"cls", l_cls}, {"pset", l_pset}, {"pget", l_pget}, {"line", l_line}, {"rect", l_rect},
+    {"cls", l_cls}, {"pset", l_pset}, {"pget", l_pget}, {"line", l_line}, {"lines", l_lines}, {"rect", l_rect},
     {"rectfill", l_rectfill}, {"circ", l_circ}, {"circfill", l_circfill}, {"print", l_print},
     {"shape", l_shape}, {"sprite", l_sprite}, {"zoom", l_zoom},
     {"image", l_image}, {"blit", l_blit},
-    {"tone", l_tone}, {"note", l_note}, {"noise", l_noise}, {"mute", l_mute},
+    {"tone", l_tone}, {"note", l_note}, {"noise", l_noise}, {"volume", l_volume}, {"mute", l_mute},
     {"btn", l_btn}, {"btnp", l_btnp}, {"keypad", l_keypad}, {"keypadp", l_keypadp},
     {"pad", l_pad}, {"key", l_key}, {"mouse", l_mouse},
     {"time", l_time}, {"frame", l_frame}, {"fps", l_fps}, {"mem", l_mem}, {"menu_note", l_note_for_menu},
