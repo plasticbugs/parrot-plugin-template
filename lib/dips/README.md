@@ -82,6 +82,29 @@ the page still works until the cart is switched off, and says so on the
 page ("NOT SAVED: GET FIRMWARE 1.14"). A plugin that keeps a save of its
 own (`<set>.nv`) has `fs_create()` already and makes the file itself.
 
+Saving needs the card's writer. Call `fs_set_writer(&fs, cvsd_write)`
+once the card is mounted (`cvsd.h`), or `dips_save()` returns false and
+the page only says "not saved", with nothing to show why.
+
+A big FAT32 card that's nearly full can take a long time to make the
+file: `fs_create()` reads the FAT a sector at a time looking for room,
+thousands of sectors on a 32 GB card. `cvsd_write()` feeds the watchdog
+and `cvsd_read()` doesn't, so a long search could trip the cart's 4 s
+watchdog while the page saves. Until the SDK's reader does it, mount the
+card with a reader that feeds it, as the Vectrex plugin does:
+
+```c
+static bool read_fed(uint32_t lba, uint8_t *buf) {
+    watchdog_update();                  // hardware/watchdog.h
+    return cvsd_read(lba, buf);
+}
+...
+fs_mount(&fs, read_fed);
+fs_set_writer(&fs, cvsd_write);
+```
+
+`DIPS_NO_CREATE` leaves `fs_create()` out, and with it the search.
+
 `DIPS_NO_CREATE` goes in the plugin's CMakeLists.txt as
 `target_compile_definitions(mygame PRIVATE DIPS_NO_CREATE)`. The Mac
 builds (`test/host/build.sh` and the simulator) take it from there too, so

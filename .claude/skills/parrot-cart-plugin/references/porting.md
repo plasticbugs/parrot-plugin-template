@@ -630,7 +630,18 @@ ER-2055 (`lib/er2055`) is MAME's `nvram/digdug/earom`, its 64 bytes as
 they are.
 
 - Make the file once, at its full size, at the start (`fs_create()`),
-  so later writes go to sectors that are already there.
+  so later writes go to sectors that are already there. Mount the card
+  with `fs_set_writer(&fs, cvsd_write)` too, or every write fails.
+  `fs_create()` and the writing code it brings cost about 19 KB of RAM at
+  `-O3`. Build fsro with `-Os` if that's too much:
+  `set_source_files_properties(${PARROTCART_SDK}/sdplayer/fsro.c
+  TARGET_DIRECTORY mygame PROPERTIES COMPILE_OPTIONS -Os)`. Look at the
+  "bytes free" line before and after.
+- On a big, nearly full FAT32 card, `fs_create()` can read thousands of
+  FAT sectors looking for room. `cvsd_read()` doesn't feed the watchdog
+  (`cvsd_write()` does), so mount the card with a reader that calls
+  `watchdog_update()` before `cvsd_read()` (`lib/dips/README.md` shows
+  one).
 - Check what you read. A file that's all zeros, or not in the board's
   format, means a fresh start, as MAME does with no file.
 - Write it during play, a sector a list, and only when it has changed
