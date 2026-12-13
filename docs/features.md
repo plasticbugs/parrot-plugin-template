@@ -249,7 +249,10 @@ queue holds 4 KB (`CVUSB_MIDI_OUT_QUEUE`), and `MIDI_TIMED` adds about
 stalls for 80 ms twice, and the notes still go out 50 ms apart.
 
 The queue and the clock are in `cvmidiq.h` by themselves too, for a
-plugin that sends MIDI some other way.
+plugin that sends MIDI some other way. `cvmidiq_push()` queues a message
+from the loop, and a timer sends what's due with `cvmidiq_send()`, or
+with `cvmidiq_peek()` and `cvmidiq_pop()` for a sender that takes whole
+messages.
 
 ### The port
 

@@ -96,6 +96,12 @@ The name can be a friendly one with spaces, the way people name folders,
 such as `/Game Boy` or `/PC Engine`. Put it in quotes in `CMakeLists.txt`:
 `HOME "/Game Boy"` (`tools/new-plugin.py --home "/Game Boy"` does that).
 
+If you write a plugin for a system that already has one, such as a
+second NES emulator, give it the same home as that plugin (`HOME` in its
+`CMakeLists.txt`), so it sees the games people already keep there. Case
+doesn't matter when the menu compares homes. When two plugins with one
+home open the same type, the menu asks which one to use.
+
 ## Files it needs
 
 `NEEDS /ARCADE/dkong.zip` names a file the plugin can't start without,
@@ -165,6 +171,21 @@ the file in its launch block (`examples/open-file`).
   start with no file, so it needs something to show without one, such as
   an empty page or a demo. In the Plugin Manager, A on a plugin that needs
   a file opens its `HOME` folder.
+- From firmware 1.18, a plugin that needs a file is also listed on Home,
+  in Apps or its folder's group, with a plug icon. A there opens its
+  game list,
+  which is its home folder (or the card's top folder without a `HOME`)
+  showing only folders and the files it opens. A on a game starts your
+  plugin, even when other plugins open that type too. The list opens on
+  the game started from it last time (`/PLUGINS/LAST.TXT`), and the menu
+  comes back to that list when your plugin ends.
+- People can also put any plugin on Home (firmware 1.18): `1`, or Start
+  on a pad, on its details page in the Plugin Manager. A pinned app
+  starts with A, and a pinned plugin that needs a file opens its game
+  list. Pins are kept by ID in `/PLUGINS/HOME.TXT`, so a plugin keeps
+  its pin when it's updated or moved to another folder. Your plugin
+  doesn't need to do anything for any of this. It works from `ID`,
+  `HOME` and `OPENS`.
 
 ## What it uses
 

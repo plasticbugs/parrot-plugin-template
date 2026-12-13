@@ -94,6 +94,10 @@ tools/new-plugin.py --name "Star Sweeper" --by "Ann Lee" --id annlee.starsweeper
   and the menu lists it with the apps (`docs/plugin-rules.md`).
 - `--home` is the plugin's folder on the card. It can be a friendly name
   with spaces, like the folders people make: `--home "/Game Boy"`. A
+  plugin for a system that already has one (a second NES emulator) uses
+  that plugin's `HOME`, so it finds the games already there.
+  From firmware 1.18 a plugin that needs a game opens a list of its home
+  folder from Home, and people can pin any plugin to Home. A
   system or BIOS file the plugin needs goes in `/BIOS`
   (`NEEDS /BIOS/name`). A plugin that looks for one itself looks in
   `/BIOS` first, then in its home folder.

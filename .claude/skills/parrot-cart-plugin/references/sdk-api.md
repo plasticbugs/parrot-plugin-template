@@ -65,6 +65,9 @@ ONE_PAD)`) gives one pad slot instead of two, for a game that only ever
 takes one controller: never with `cvusb_pad(1, ...)` or `cvplayers.h`.
 A plugin's pads have no Switch 2 Pro driver of their own: that pad comes
 through the firmware's pad table, so it needs firmware 1.17 or later.
+`cvpad_use(myplugin ALL_DRIVERS)` builds the pads the way the menu has
+them (the Switch 2 Pro driver and six Xbox interfaces, about 3 KB more).
+Plugins don't need it.
 `HOME "/Game Boy"`: a home folder's name can have spaces, in quotes.
 
 The menu gives a `.rom` or `.col` file that has the ColecoVision header
