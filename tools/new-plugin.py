@@ -1286,6 +1286,7 @@ add_executable({p.target} src/main.c)
 # USB port with only what it needs, and puts its flag in the .CVP's USES:
 #   PADS KEYBOARD MOUSE MIDI_IN   the USB port as a host, through a powered hub
 #   MIDI_OUT                      the USB port as a MIDI device, on a computer
+#   MIDI_TIMED                    with MIDI_IN or MIDI_OUT: MIDI sent on time
 #   PSRAM                         the 8 MB PSRAM
 #   CARD                          the card: files and saves (a plugin with
 #                                 OPENS needs it to read its file)

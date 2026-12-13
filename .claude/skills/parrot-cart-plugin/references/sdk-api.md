@@ -238,6 +238,21 @@ entry in the firmware's pad table (`SDK/cvpadtab.h`, `SDK/padtable.txt`).
 From firmware 1.17 the SDK reads a pad that table has before its own
 drivers, so new pads reach a plugin through a firmware update.
 
+For MIDI that must keep time while the loop is sometimes busy (an
+emulator's music, a sequencer), add `MIDI_TIMED` to `MIDI_IN` or
+`MIDI_OUT`. Each message is stamped with the time it was meant for and goes out a
+fixed lead later from a 1 ms timer (`SDK/cvmidiq.h`,
+`docs/features.md`, "MIDI on time"):
+
+```c
+cvusb_midi_lead(150000);                        // 150 ms after its stamp
+cvmidi_clock_t clk; cvmidi_clock_start(&clk, time_us_32(), 10000);
+uint32_t t;
+while (cvmidi_clock_next(&clk, time_us_32(), &t))   // every step due, late ones too
+    cvusb_midi_send_at(t, msg, n);
+cvusb_midi_late_max();                          // the worst lateness so far, in us
+```
+
 ## Zip files (`swzip`)
 
 `SDK/swzip.h`. Add `${PARROTCART_SDK}/sdk/swzip.c` to the sources in

@@ -29,6 +29,7 @@ The new plugin leaves out the kit's `examples/`, unless you add
 | `MOUSE` | a USB mouse | host | usb-host |
 | `MIDI_IN` | a USB MIDI keyboard, or any class-compliant MIDI device | host | usb-host |
 | `MIDI_OUT` | a computer, with the cart as a MIDI device on it | device | usb-device |
+| `MIDI_TIMED` | nothing (MIDI sent on time, with `MIDI_IN` or `MIDI_OUT`) | | |
 | `PSRAM` | nothing (it's the cart's 8 MB PSRAM) | | psram |
 | `CARD` | nothing (it's the SD card, for files and saves) | | |
 
@@ -201,6 +202,54 @@ cvusb_midi_send(note_on, 3);    // whole messages (a SysEx too); false: nowhere 
 Incoming MIDI includes note, controller, program and pitch messages, the
 clock, and the other one-byte messages, but not SysEx. Up to 64 messages
 can be waiting, and `cvusb_midi_dropped()` counts any that didn't fit.
+
+### MIDI on time: `MIDI_TIMED`
+
+Music made in your loop comes out bunched up whenever the loop is busy
+for a while, like an emulator's long frame or a read from the card. With
+`MIDI_TIMED`, each message carries the time it was meant for, and a 1 ms
+timer sends it a fixed lead after that time. As long as the busy stretch
+is shorter than the lead, the notes go out evenly spaced. The music then
+plays that much behind the picture. The SCUMM plugin's MT-32 music works
+this way, with a lead of 150 ms.
+
+```cmake
+cvcart_features(myplugin MIDI_OUT MIDI_TIMED)
+```
+
+```c
+#include "cvmidiq.h"                // cvmidi_clock_t
+
+cvusb_midi_lead(150000);            // send everything 150 ms after its time
+cvmidi_clock_t clk;
+cvmidi_clock_start(&clk, time_us_32(), 10000);   // a step every 10 ms
+
+for (;;) {
+    ...
+    uint32_t t;
+    while (cvmidi_clock_next(&clk, time_us_32(), &t))   // each step that's due, even late ones
+        song_step(t);               // which calls cvusb_midi_send_at(t, msg, n)
+}
+```
+
+In `cvusb_midi_send_at(stamp, msg, n)`, the stamp is a `time_us_32()`
+time. A message stamped earlier than the one before it goes out right after
+it, so the order stays the same. `cvusb_midi_send()` stamps with the time
+now. For a message made outside the steps, like a key press,
+`cvmidi_clock_stamp(&clk, now)` gives a stamp that keeps its place among
+steps that are running late. `cvusb_midi_late_max()` tells you the most
+any message went out late, in microseconds, which shows whether the lead
+is long enough.
+
+When the cart is a computer's MIDI device, TinyUSB's device work also
+runs from that timer, so `cvusb_task()` doesn't have to be called on
+time. When the port is a host, a message must fit in 192 bytes. The
+queue holds 4 KB (`CVUSB_MIDI_OUT_QUEUE`), and `MIDI_TIMED` adds about
+1 KB of code. `test/midi-timed` is a small plugin that uses it. Its loop
+stalls for 80 ms twice, and the notes still go out 50 ms apart.
+
+The queue and the clock are in `cvmidiq.h` by themselves too, for a
+plugin that sends MIDI some other way.
 
 ### The port
 

@@ -81,3 +81,11 @@ also, from elsewhere:
   firmware/revc/sdk/reserve.ld, cvplugin.cmake and README.md
       the kit's own: ROOM, the RAM a plugin takes when it starts, checked
       at the link. Not in the cart's repository yet
+  firmware/revc/sdk/cvmidiq.c, cvmidiq.h, test/cvmidiq_test.c,
+  test/run.sh, and in cvusb.c/.h, cvusb_midid.c, cvusb_pvt.h,
+  cvplugin.cmake and README.md
+      the kit's own: MIDI_TIMED (cvcart_features), MIDI on time with
+      cvusb_midi_send_at() and cvusb_midi_lead(), from the SCUMM plugin's
+      midiq.c (0.2.21, branch midi-steady). Without MIDI_TIMED, plugins and
+      the firmware build the same to the byte. Not in the cart's
+      repository yet

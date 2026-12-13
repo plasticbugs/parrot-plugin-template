@@ -122,4 +122,4 @@ ar rcs "$obj/libsdkextra.a" "$obj"/*.lib.o
 rm -f "$obj"/*.lib.o
 # shellcheck disable=SC2086
 cc $flags "$kit/test/host/host.c" "$kit/test/host/tms9918.c" "$sdk/midihello/vdp.c" "$sdk/sdplayer/fsro.c" \
-    "$sdk/sdk/cvusb_keys.c" "$sdk/sdk/cvusb_midi.c" "$sdk/sdk/cvscale.c" "$obj"/*.o "$obj/libsdkextra.a" -lz -lm -o "$out"
+    "$sdk/sdk/cvusb_keys.c" "$sdk/sdk/cvusb_midi.c" "$sdk/sdk/cvmidiq.c" "$sdk/sdk/cvscale.c" "$obj"/*.o "$obj/libsdkextra.a" -lz -lm -o "$out"

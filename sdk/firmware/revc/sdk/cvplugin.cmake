@@ -30,7 +30,7 @@
 #                                or with OWN_TUSB_CONFIG the plugin's own
 #                                (host, HID); USES usb-host
 #   cvcart_features(myplugin [PADS] [KEYBOARD] [MOUSE] [MIDI_IN] [MIDI_OUT]
-#                   [PSRAM] [CARD])
+#                   [MIDI_TIMED] [PSRAM] [CARD])
 #                                what the plugin uses, each a switch, before
 #                                cvcart_plugin(): the USB ones are cvusb.h
 #                                (instead of cvpad_use), PSRAM cvpsram_use,
@@ -305,6 +305,8 @@ endfunction()
 #   ONE_PAD                        with PADS: one pad slot, for a game that
 #                                  only ever takes one controller (cvpad.h)
 #   MIDI_OUT                       the USB port a MIDI device on a computer (usb-device)
+#   MIDI_TIMED                     with MIDI_IN or MIDI_OUT: MIDI sent at its stamp
+#                                  plus a lead, from a 1 ms timer (cvusb.h, cvmidiq.h)
 #   PSRAM                          the 8 MB PSRAM: cvpsram_use (psram)
 #   CARD                           the SD card: cvsd_use
 #
@@ -314,7 +316,7 @@ endfunction()
 # set here. Call it before cvcart_plugin(), which adds the USES it sets to
 # its own. It takes the place of cvpad_use() (the two can't be together).
 function(cvcart_features TARGET)
-    set(known PADS ONE_PAD KEYBOARD MOUSE MIDI_IN MIDI_OUT PSRAM CARD)
+    set(known PADS ONE_PAD KEYBOARD MOUSE MIDI_IN MIDI_OUT MIDI_TIMED PSRAM CARD)
     cmake_parse_arguments(F "${known}" "" "" ${ARGN})
     if (F_UNPARSED_ARGUMENTS)
         string(REPLACE ";" " " known_s "${known}")
@@ -322,6 +324,9 @@ function(cvcart_features TARGET)
     endif()
     if (F_ONE_PAD AND NOT F_PADS)
         message(FATAL_ERROR "cvcart_features(${TARGET}): ONE_PAD is the number of PADS' slots, so it comes with PADS")
+    endif()
+    if (F_MIDI_TIMED AND NOT (F_MIDI_IN OR F_MIDI_OUT))
+        message(FATAL_ERROR "cvcart_features(${TARGET}): MIDI_TIMED times the MIDI that goes out, so it comes with MIDI_IN or MIDI_OUT")
     endif()
     get_target_property(done ${TARGET} CVCART_PLUGIN)
     if (done)
@@ -385,6 +390,10 @@ function(cvcart_features TARGET)
         endif()
         if (F_MIDI_IN OR F_MIDI_OUT)
             list(APPEND usb_src ${CVSDK_DIR}/cvusb_midi.c)
+        endif()
+        if (F_MIDI_TIMED)
+            list(APPEND usb_src ${CVSDK_DIR}/cvmidiq.c)
+            target_compile_definitions(${TARGET} PRIVATE CVUSB_MIDI_TIMED=1)
         endif()
         target_sources(${TARGET} PRIVATE ${usb_src})
         cvusb_small(${TARGET} ${usb_src})

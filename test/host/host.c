@@ -108,6 +108,9 @@
 #include "cvsd.h"
 #include "cvusb.h"
 #include "cvusb_midi.h"
+#if CVUSB_MIDI_TIMED
+#include "cvmidiq.h"
+#endif
 #include "mailbox.h"
 #include "tms9918.h"
 
@@ -1020,6 +1023,14 @@ static cvmouse_t usb_mice;
 static struct { int n; uint8_t m[3]; } usb_mq[64];
 static int usb_mq_head, usb_mq_tail;
 static uint32_t usb_midi_dropped;
+#if CVUSB_MIDI_TIMED
+// MIDI_TIMED's queue and its timer (below)
+static uint8_t usb_tq_buf[4096];
+static cvmidiq_t usb_tq;
+static uint32_t usb_tq_lead;
+static repeating_timer_t usb_tq_timer;
+static void usb_tq_start(void);
+#endif
 
 static void usb_mode_now(cvusb_mode_t m) {
     if (m == usb_mode) return;
@@ -1112,6 +1123,9 @@ static void usb_midi_in(const char *hex) {
 void cvusb_start(void) {
     if (usb_mode != CVUSB_NONE) return;
     usb_t0 = now_us;
+#if CVUSB_MIDI_TIMED
+    usb_tq_start();
+#endif
     if (CVUSB_MIDI_OUT) {
         usb_mode = CVUSB_WAITING;
         logline("usb: looking for a computer");
@@ -1121,7 +1135,12 @@ void cvusb_start(void) {
 }
 
 void cvusb_host_now(void) {
-    if (CVUSB_HOST_FEATURES && (usb_mode == CVUSB_WAITING || usb_mode == CVUSB_ASKING)) usb_mode_now(CVUSB_HOST);
+    if (CVUSB_HOST_FEATURES && (usb_mode == CVUSB_WAITING || usb_mode == CVUSB_ASKING)) {
+#if CVUSB_MIDI_TIMED
+        cvmidiq_init(&usb_tq, usb_tq_buf, sizeof usb_tq_buf);   // as cvusb.c: nothing went to a computer
+#endif
+        usb_mode_now(CVUSB_HOST);
+    }
 }
 
 void cvusb_task(void) {
@@ -1130,7 +1149,7 @@ void cvusb_task(void) {
     const uint64_t dt = now_us - usb_t0;
     if (computer && dt >= 300000) usb_mode_now(CVUSB_DEVICE);
     else if (computer_asks && dt >= 700000 && dt < 60000000) usb_mode_now(CVUSB_ASKING);
-    else if (CVUSB_HOST_FEATURES && dt >= (computer_asks ? 60000000u : 1500000u)) usb_mode_now(CVUSB_HOST);
+    else if (CVUSB_HOST_FEATURES && dt >= (computer_asks ? 60000000u : 1500000u)) cvusb_host_now();
 }
 
 cvusb_mode_t cvusb_mode(void) { return usb_mode; }
@@ -1187,17 +1206,61 @@ int cvusb_midi_read(uint8_t msg[3]) {
     return n;
 }
 
-bool cvusb_midi_send(const uint8_t *m, uint32_t n) {
-    const bool to_computer = usb_mode == CVUSB_DEVICE && CVUSB_MIDI_OUT;
-    const bool to_device = usb_mode == CVUSB_HOST && CVUSB_MIDI_IN && usb_midi_dev;
-    if (!to_computer && !to_device) return false;
+// a message out: to the log (its first 16 bytes) and to the simulator's MIDI
+static void usb_midi_out(const uint8_t *m, uint32_t n, bool to_device) {
     char hex[3 * 16 + 1] = "";
     for (uint32_t k = 0; k < n && k < 16; k++) snprintf(hex + 3 * k, 4, " %02X", m[k]);
     logline("midi%s%s", hex, to_device ? " (to the MIDI device)" : "");
     midi_bytes += n;
     SIM_MIDI(m, n, to_device);
+}
+
+#if CVUSB_MIDI_TIMED
+// MIDI_TIMED as sdk/cvusb.c has it: the SDK's queue (cvmidiq.c), sent from a
+// 1 ms repeating timer at each message's stamp + lead. The models' timers
+// keep their times through sleeps and busy waits (above), so a busy
+// stretch made with busy_wait_us() is one the timer goes on through.
+
+static bool usb_tq_tick(repeating_timer_t *rt) {
+    (void)rt;
+    static uint8_t m[sizeof usb_tq_buf];
+    int n;
+    while ((n = cvmidiq_peek(&usb_tq, (uint32_t)now_us, usb_tq_lead, m, sizeof m)) != 0) {
+        if (n > 0) usb_midi_out(m, (uint32_t)n, usb_mode == CVUSB_HOST);
+        cvmidiq_pop(&usb_tq, (uint32_t)now_us, usb_tq_lead);
+    }
     return true;
 }
+
+static void usb_tq_start(void) {
+    cvmidiq_init(&usb_tq, usb_tq_buf, sizeof usb_tq_buf);
+    if (!usb_tq_timer.alarm_id) add_repeating_timer_us(-1000, usb_tq_tick, NULL, &usb_tq_timer);
+}
+
+void cvusb_midi_lead(uint32_t us) { usb_tq_lead = us; }
+uint32_t cvusb_midi_late_max(void) { return usb_tq.late_max; }
+
+bool cvusb_midi_send_at(uint32_t stamp, const uint8_t *m, uint32_t n) {
+    const bool to_computer = usb_mode == CVUSB_DEVICE && CVUSB_MIDI_OUT;
+    const bool to_device = usb_mode == CVUSB_HOST && CVUSB_MIDI_IN && usb_midi_dev;
+    if (!to_computer && !to_device) return false;
+    if ((to_device && n > 64 * 3) || !cvmidiq_push(&usb_tq, stamp, m, n)) {
+        usb_midi_dropped++;
+        return false;
+    }
+    return true;
+}
+
+bool cvusb_midi_send(const uint8_t *m, uint32_t n) { return cvusb_midi_send_at((uint32_t)now_us, m, n); }
+#else
+bool cvusb_midi_send(const uint8_t *m, uint32_t n) {
+    const bool to_computer = usb_mode == CVUSB_DEVICE && CVUSB_MIDI_OUT;
+    const bool to_device = usb_mode == CVUSB_HOST && CVUSB_MIDI_IN && usb_midi_dev;
+    if (!to_computer && !to_device) return false;
+    usb_midi_out(m, n, to_device);
+    return true;
+}
+#endif
 
 uint32_t cvusb_midi_dropped(void) { return usb_midi_dropped; }
 

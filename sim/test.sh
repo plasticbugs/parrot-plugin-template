@@ -15,8 +15,8 @@
 #   sim/test.sh sound sd-card   just those
 #
 # The names: hello screen sound usb-gamepad usb-keyboard-mouse usb-midi-out
-# sd-card open-file frames samples two-controllers psram lua vdp usb font
-# timers leave vendor. Pictures and logs: build-sim/test/.
+# sd-card open-file frames samples two-controllers psram lua vdp usb
+# midi-timed font timers leave vendor. Pictures and logs: build-sim/test/.
 set -e
 # (on Windows, in Git Bash or MSYS2: C:/... paths throughout, and the shell
 # told not to turn the card's "/NOTES/..." into a path on this computer)
@@ -288,6 +288,16 @@ if wanted usb; then
     # Xbox pads, named as the cart names them (cvusb_pad_kind)
     run usb-xbox "$kit/test/usb" --usb host --ms 2200 --script "1600:simpad=xbox360 1650:simbuttons=1:south 1700:simpad=xboxone 1750:simbuttons=2:east"
     expect 'note "pad1 XBOX 360 00000010"' 'note "pad2 XBOX ONE 00000020"'
+fi
+# MIDI on time (MIDI_TIMED; test/midi-timed/main.c): the steps 50 ms apart
+# through the plugin's busy stretches, in the MIDI the simulator sends out
+if wanted midi-timed; then
+    run midi-timed "$kit/test/midi-timed" --ms 2000 --midi-log "$out/midi-timed.midi"
+    expect 'note "timed 16 late [0-2] dropped 0"'
+    if [ -z "$skip" ]; then
+        awk '{ if (n++ && ($1 - last < 48 || $1 - last > 52)) bad = 1; last = $1 } END { exit !(n == 16 && !bad) }' "$out/midi-timed.midi" ||
+            fail "$out/midi-timed.midi: the 16 messages aren't 50 ms apart"
+    fi
 fi
 # the SDK's font and text editor (cvfont.c, cvedit.c), linked when a
 # plugin calls them, as test/run.sh's font

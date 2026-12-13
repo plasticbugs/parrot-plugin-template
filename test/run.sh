@@ -587,6 +587,20 @@ if wanted usb; then
         echo "  FAIL: run's ! patterns: one that matches passed, or one that doesn't failed"; status=1
     fi
 fi
+# MIDI on time (cvusb.h's MIDI_TIMED; test/midi-timed/main.c says what it
+# plays): 16 steps 50 ms apart, made late by two busy stretches of 80 ms,
+# still go out 50 ms apart with a lead of 100 ms, to a computer and then to
+# a MIDI device on a hub
+if wanted midi-timed; then
+    PC_END=2000 run midi-timed-device "$kit/test/midi-timed" 'note "timed 16 late [0-2] dropped 0"' ' midi 90 3C 64$' ' midi 80 43 00$'
+    PC_END=3500 PC_SCRIPT="0:computer=0 1600:midiin=90,40,40" run midi-timed-host "$kit/test/midi-timed" \
+        'note "timed 16 late [0-2] dropped 0"' 'midi 90 3C 64 \(to the MIDI device\)' 'midi 80 43 00 \(to the MIDI device\)'
+    for o in midi-timed-device midi-timed-host; do
+        [ -f "$out/$o/log.txt" ] || continue
+        awk '$2 == "midi" { if (n++ && ($1 - last < 48 || $1 - last > 52)) bad = 1; last = $1 } END { exit !(n == 16 && !bad) }' "$out/$o/log.txt" ||
+            { echo "  FAIL: $o: the 16 messages aren't 50 ms apart ($out/$o/log.txt)"; status=1; }
+    done
+fi
 # the SDK's font and text editor (cvfont.c, cvedit.c), which the models
 # link when a plugin calls them (test/font/main.c): every character, and an
 # editor that a USB keyboard types "Hi", Enter, "there" into

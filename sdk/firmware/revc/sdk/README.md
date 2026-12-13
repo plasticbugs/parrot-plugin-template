@@ -17,7 +17,8 @@ example to copy.
 | `cvpsram.c/.h` | The cart's 8 MB PSRAM, set up the same way as in the menu's Game Boy mode. It runs QPI at clk_sys / 2, mapped through the XIP cache (`CVPSRAM_CACHED`), with an uncached alias for filling it. |
 | `cvpad.c/.h` | USB game pads. The USB port becomes a host (TinyUSB, through a powered hub), and up to two pads are read as `gamepad_t` (`gamepad.h`, with buttons named by where they are and sticks from -2048 to 2047). It supports the Switch Pro Controller and pads that act like one (`swpro.c`, which starts them up), plain HID pads (`hidpad.c`, which reads their report descriptor), Xbox pads (`xinput.c`: the Xbox 360 wired and its wireless receiver, the Xbox One and Series, and the original Xbox's on an adapter, through the TinyUSB class driver in `cvpad.c` and `cvpad_xi.h`), and the Switch 2 Pro Controller with a cable (`sw2pro.c`, which sends its start on its vendor interface through a second class driver in `cvpad.c`; TinyUSB 0.21 only). The Switch 2 Pro's C, GL and GR buttons aren't in `gamepad_t`: `cvpad_info()` has them as `extra`. A plugin with TinyUSB class drivers of its own defines `CVPAD_OWN_APP_DRIVERS` and puts `CVPAD_DRIVERS` in its array. A pad reads as at rest from the moment it's mounted, since many send nothing until something on them moves. `cvpad_dirs()` gives the d-pad or the left stick as directions. The TinyUSB configuration is `cvpad_tusb/tusb_config.h`. If you include `cvpad_tinyusb.cmake` before `pico_sdk_import.cmake`, as the NES plugin does, the USB host is `tinyusb/` (TinyUSB 0.21 and later fixes, listed in `tinyusb/VENDORED.md`). The pads' task then runs every millisecond from a timer interrupt and never waits, and `cvpad_get()` latches a button tapped between two calls. Without it, the host is the pico-sdk's TinyUSB 0.18, run from the plugin's loop by `cvpad_task()`. That version sleeps for 450 ms or more whenever a device is plugged in, and it can panic on a late buffer (as NES 0.4.2 did on the console). `cvpad_info()` and `cvpad_set_log()` give what `../padtest/plugin` (PADTEST.CVP) shows on the TV, and `cvpad_task_max_us()` gives the task's longest run so far. The drivers came from `../padtest`, which tests them (`padtest/test/run.sh`). |
 | `cvpadtab.c/.h`, `padtable.txt`, `mkpadtable.py` | The pad table: USB pads described as data, so a new pad needs a firmware update rather than a new build of every plugin. The firmware (1.17 and later) has `padtable.txt` built in, as `mkpadtable.py` turns it into a binary, and the launch block tells each plugin where it is in flash (`cvlaunch.h`, `cvt_t`, api 2). `cvpad.c` reads a pad the table has before its own drivers, with the interpreter in `cvpadtab.c` (built at -Os: about 2.6 KB of code; with its part of `cvpad.c`, about 4.7 KB of code and 320 bytes of RAM in a plugin), and falls back to them when the firmware is older, has no table, or the table doesn't check out. An entry matches a VID:PID (and a bcdDevice range and interface if it gives them), starts the pad with sends, waits, delays and calibration reads, and says how its report holds the buttons, the d-pad and the sticks. `padtable.txt` describes its lines. `cvpad_kind()` gives a table pad's entry name, and Pad Test shows it as `T:` and the name. TinyUSB 0.21 only. |
-| `cvusb.c/.h` | The USB port, with each feature as a switch. `cvcart_features(target PADS KEYBOARD MOUSE MIDI_IN MIDI_OUT)` links only the features you turn on, configures TinyUSB with only those classes (`cvusb_tusb/tusb_config.h`) and sets the `.CVP`'s USES. It covers pads (`cvpad.c`, built with `CVUSB`), keyboards and mice in boot protocol (`cvusb_keys.c`, from the SCUMM plugin's `usbinput.c`), a USB MIDI device with the cart as host (`cvusb_midih.c`, PSG Synth's `midi_host.c` on TinyUSB 0.21), the cart as a MIDI device on a computer (`cvusb_midid.c`, the SCUMM plugin's `usbmidi_dev.c`), and MIDI packets in both directions (`cvusb_midi.c`, from PSG Synth's `usbmidi.c`). With host features and MIDI_OUT together, the port tries the computer first and becomes a host if no computer connects, as the SCUMM plugin does. The calls are `cvusb_start()`, `cvusb_task()` and the getters. See "USB features" below. |
+| `cvusb.c/.h` | The USB port, with each feature as a switch. `cvcart_features(target PADS KEYBOARD MOUSE MIDI_IN MIDI_OUT MIDI_TIMED)` links only the features you turn on, configures TinyUSB with only those classes (`cvusb_tusb/tusb_config.h`) and sets the `.CVP`'s USES. It covers pads (`cvpad.c`, built with `CVUSB`), keyboards and mice in boot protocol (`cvusb_keys.c`, from the SCUMM plugin's `usbinput.c`), a USB MIDI device with the cart as host (`cvusb_midih.c`, PSG Synth's `midi_host.c` on TinyUSB 0.21), the cart as a MIDI device on a computer (`cvusb_midid.c`, the SCUMM plugin's `usbmidi_dev.c`), and MIDI packets in both directions (`cvusb_midi.c`, from PSG Synth's `usbmidi.c`). With host features and MIDI_OUT together, the port tries the computer first and becomes a host if no computer connects, as the SCUMM plugin does. The calls are `cvusb_start()`, `cvusb_task()` and the getters. See "USB features" below. |
+| `cvmidiq.c/.h` | MIDI on time. A queue of MIDI messages, each stamped with the time it was meant for and sent a fixed lead after that time from a timer, and a clock that gives each step of a tune the time it was due. Notes made while the loop was busy keep their timing as long as the lead covers the busy stretch. From the SCUMM plugin's `midiq.c` (0.2.21), where it fixed MT-32 music that stumbled when the engine was busy. `cvcart_features(... MIDI_TIMED)` uses it for `cvusb_midi_send_at()`. It's portable, and `test/cvmidiq_test.c` checks it with the sanitizers on. |
 | `cvfont.c/.h` | A 6x8 font with lower case, for a canvas: 40 columns in the 240 pixels a TV shows. `cvfont_use()` links it. It's portable. |
 | `cvedit.c/.h` | A plain text editor to embed: word wrap, keys from `cvusb.h`, and files on the card (open, and a save that survives a power cut). The host gives it a buffer and a region of the canvas, feeds it keys, and gets an event for the keys it doesn't use (keypad 4, Ctrl+R). The Text Editor plugin (`../textedit`) is a thin wrapper around it. `cvedit_use()` links it. It's portable. |
 | `cvinput.h` | Player 1 as a single input. It combines the console's controller (from either kernel's reports) with USB pad 1 when PADS is on, mapped the way the menu maps a pad. It's header-only. |
@@ -131,6 +132,7 @@ cvcart_plugin(myplugin ID you.myplugin NAME "My Plugin" VERSION 0.1.0)   # USES 
 | `MOUSE` | USB mice | host | usb-host | `cvusb_keys.c` |
 | `MIDI_IN` | a USB MIDI keyboard, or any class-compliant MIDI device | host | usb-host | `cvusb_midih.c`, `cvusb_midi.c` |
 | `MIDI_OUT` | a computer, with the cart as a MIDI device on it, named after the plugin | device | usb-device | `cvusb_midid.c`, `cvusb_midi.c` |
+| `MIDI_TIMED` | with `MIDI_IN` or `MIDI_OUT`: MIDI sent on time, from a 1 ms timer (below) | | | `cvmidiq.c` |
 | `PSRAM` | | | psram | `cvpsram_use()` |
 | `CARD` | | | | `cvsd_use()` |
 
@@ -185,6 +187,23 @@ for (;;) {
   `PSRAM` and `CARD` cost only what the plugin calls. Of `PADS`, the pad
   table's reader (firmware 1.17) is about 5 KB of that. The Switch 2 Pro's
   driver isn't in a plugin (below).
+- `MIDI_TIMED` sends MIDI on time. `cvusb_midi_send_at(stamp, msg, n)`
+  queues a message for the time `stamp` (`time_us_32()`), and a 1 ms
+  timer sends it at `stamp` plus the lead set by `cvusb_midi_lead(us)`.
+  A plugin whose loop is busy now and then (an emulator's long frame, a
+  card read) stamps its notes with the time they were meant for, often
+  from a `cvmidi_clock_t` (`cvmidiq.h`), and they go out evenly spaced
+  as long as the busy stretch is shorter than the lead. `cvusb_midi_send()`
+  stamps with now. When the port is a device, TinyUSB's device work
+  moves into that timer too, so `cvusb_task()` doesn't have to run on
+  time. When it's a host, the host task sends the queue, and a message
+  must fit in 192 bytes.
+  `cvusb_midi_late_max()` gives the most any message went out late. The
+  queue is `CVUSB_MIDI_OUT_QUEUE` bytes (4096 by default, a power of 2),
+  and the switch adds about 0.9K of code. With `MIDI_OUT`, its queue
+  takes the place of the untimed one, so the RAM stays about the same.
+  With `MIDI_IN` alone, it adds the queue's 4K. Without the switch, none
+  of this is built.
 - `cvinput.h` combines player 1's inputs for either kernel. USB pad 1
   counts as the console's controller, with the d-pad or stick as the
   stick, B as the left fire button, A as the right, and X and Y as the
@@ -205,7 +224,8 @@ for (;;) {
 
 `test/run.sh` tests the readers on the Mac, including keyboard and mouse
 reports, pad reports, MIDI in both directions, a MIDI device's
-descriptors, `cvinput.h`, and `cvplayers.h`.
+descriptors, `cvinput.h`, `cvplayers.h`, and the timed MIDI queue
+(`test/cvmidiq_test.c`).
 
 ## Pictures made on the cart: `cvframes`
 
