@@ -220,6 +220,29 @@ fsck_card() (
     [ $fsck_ok = 1 ]
 )
 
+# a file from a card image, to check its bytes: card_get NAME /PATH FILE
+# copies /PATH on card-NAME.cdr to FILE (a save, a <set>.dip, a <set>.nv),
+# and fails if the card hasn't one:
+#   card_get game /ARCADE/digdug.dip "$out/digdug.dip" &&
+#       python3 -I -c 'import sys; d = open(sys.argv[1], "rb").read(); sys.exit(d[:4] != b"DIPS")' "$out/digdug.dip" ||
+#       { echo "  FAIL: no digdug.dip"; status=1; }
+card_get() (
+    img=$out/card-$1.cdr
+    rm -f "$3"
+    if [ $have_hdiutil = 1 ]; then
+        mnt=$out/mnt-$1
+        mkdir -p "$mnt"
+        hdiutil attach -quiet -readonly -nobrowse -mountpoint "$mnt" "$img"
+        got=0
+        [ -f "$mnt$2" ] && cp "$mnt$2" "$3" && got=1
+        detach "$mnt"
+        [ $got = 1 ]
+    else
+        # (Linux: mtools copies it out, the partition at its byte offset)
+        MTOOLS_SKIP_CHECK=1 mcopy -n -i "$img@@$(part_offset "$img")" "::$2" "$3" 2>/dev/null
+    fi
+)
+
 # card_fsck, then the save file's bytes: 512 of them, starting with MAGIC,
 # a run count at byte 8 (card_check NAME FS RUNS [/PATH/OF.SAV MAGIC]:
 # /SDCARD.SAV and PCSAVE1)
@@ -228,20 +251,9 @@ check_card() (
     cname=$1; fs=$2; runs=$3; save=${4:-/SDCARD.SAV}; magic=${5:-PCSAVE1}
     ok=1
     fsck_card "$cname" "$fs" quiet || ok=0
-    img=$out/card-$cname.cdr
-    mnt=$out/mnt-$cname
-    mkdir -p "$mnt"
-    if [ $have_hdiutil = 1 ]; then
-        hdiutil attach -quiet -readonly -nobrowse -mountpoint "$mnt" "$img"
-        file=$mnt$save
-    else
-        # (Linux: mtools copies the save out, the partition at its byte offset)
-        file=$out/save-$cname.bin
-        rm -f "$file"
-        MTOOLS_SKIP_CHECK=1 mcopy -n -i "$img@@$(part_offset "$img")" "::$save" "$file" 2>/dev/null || true
-    fi
+    file=$out/save-$cname.bin
+    card_get "$cname" "$save" "$file" || true
     got=$(python3 -I -c 'import struct,sys; d=open(sys.argv[1],"rb").read(); print(len(d), d[:len(sys.argv[2])].decode(), struct.unpack_from("<I", d, 8)[0])' "$file" "$magic" 2>&1) || true
-    [ $have_hdiutil = 0 ] || detach "$mnt"
     if [ "$got" = "512 $magic $runs" ]; then echo "  $([ $have_hdiutil = 1 ] && echo macOS || echo fsck.fat): fsck clean, $save is 512 bytes, run $runs"
     else echo "  FAIL: $save on the card: $got (wanted run $runs)"; ok=0; fi
     [ $ok = 1 ]
