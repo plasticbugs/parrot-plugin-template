@@ -88,14 +88,15 @@ To start:
 
 You can also write a plugin in Lua instead of C. The Lua plugin in `lua/`
 runs scripts from the card and has an editor for writing them on the
-console, and a script can be built into a plugin of its own
-(docs/lua.md).
+console. `tools/new-plugin.py --lua game.lua` turns a script into an app
+with a name and icon in the cart's menu (docs/lua.md).
 
-If you use Claude Code, open this folder in it. The kit comes with a
-skill that knows the SDK, the simulator and the release steps
-(`.claude/skills/parrot-cart-plugin`), and Claude uses it when you ask
-for help with your plugin. To use it in a project that isn't a copy of
-this kit, copy that folder into `~/.claude/skills/`.
+If you use Claude Code, open this folder in it. The kit comes with two
+skills. `.claude/skills/parrot-cart-plugin` knows the SDK, the simulator
+and the release steps, and `.claude/skills/parrot-cart-lua` knows Lua on
+the cart, from the first script to an app. Claude uses them when you ask
+for help with your plugin. To use them in a project that isn't a copy of
+this kit, copy those folders into `~/.claude/skills/`.
 
 More help is in these docs:
 

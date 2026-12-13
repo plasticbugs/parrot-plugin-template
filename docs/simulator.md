@@ -91,6 +91,20 @@ folder (`test/run.sh` does too), so keep spare copies of a source file
 somewhere else. A copy left beside the original breaks the link with
 symbols defined twice. That goes for `lua/` with `sim/lua.sh` as well.
 
+A Lua script runs with `sim/lua.sh`, which builds the Lua plugin
+for your computer and opens the script as the cart's menu would:
+
+```sh
+sim/lua.sh game.lua --run          # the script, at once (without --run, in the editor)
+sim/lua.sh .                       # a Lua app (tools/new-plugin.py --lua): built as the cart builds it
+sim/lua.sh . --no-home             # the app, on a card without its HOME folder yet
+```
+
+A script's folder is the SD card. An app gets a separate card
+folder, `build-sim/NAME-card`, with its HOME made in it (or removed, with
+`--no-home`), unless `--card` gives one. The other options are the
+simulator's (`docs/lua.md`).
+
 If your plugin needs more files to build, give them with the
 simulator's options:
 

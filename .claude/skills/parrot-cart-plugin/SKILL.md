@@ -121,7 +121,10 @@ tools/new-plugin.py --name "Star Sweeper" --by "Ann Lee" --id annlee.starsweeper
   them as you go.
 - `--git` runs `git init` (unless the folder is a repository already)
   and commits the new plugin, so the user's first change has something
-  to diff against. It uses their git name and email.
+  to diff against. It uses their git name and email (`git config
+  user.name` and `user.email`), so check those before running it. For a
+  public repository the email should be GitHub's no-reply address. The
+  summary says who the commit is by.
 
 **The ID is permanent.** It's `developer.pluginname`: lower case, digits,
 `.`, `-` and `_`, up to 32 characters. The menu and the plugins site tell
@@ -134,15 +137,12 @@ ID. If you don't know the user's developer name, ask. If nobody is
 there to answer, use `yourname.` as a placeholder and say so, because
 `scripts/check-release.py` will stop a release that still has it.
 
-For a Lua plugin, the script goes in `src/main.lua` and the CMake uses
-`parrotcart_lua()` (`docs/lua.md`, "A script as a plugin"). Lua on the
-cart allows 200 locals in a function, and the file's top level and
-`init()` get 5 seconds each. `file.delete(name)` removes a file the
-script made. When a script runs on a computer, a colour clash is named
-with its place and its three colours. For a vector look,
-`lines(points, x, y, colour, angle, scale)` draws a shape turned and
-sized, and `volume(voice, level)` fades a sound without starting it
-again. Lua reads controller 1 only, so a second player uses a USB pad.
+**For anything in Lua, use the `parrot-cart-lua` skill** beside this one
+(`.claude/skills/parrot-cart-lua`). It covers designing for the screen,
+budgets, saves, testing, and turning a script into an app with
+`tools/new-plugin.py --lua`, which writes `src/main.lua`, the
+`parrotcart_lua()` lines and the tests. This skill still has the rules
+every plugin shares and the release steps.
 
 ## The loop: build, look, fix
 
@@ -356,7 +356,7 @@ them, so don't go looking for them when the kit already shows the way.
 | USB pads, keyboard, mouse, MIDI (and MIDI on time, `MIDI_TIMED`), PSRAM, saves | `docs/features.md` |
 | the simulator, its keys and options | `docs/simulator.md` |
 | tests, how loud, and what only a console shows | `docs/testing.md` |
-| Lua: the API, speed, memory, scripts as plugins | `docs/lua.md` |
+| Lua: the API, speed, memory, scripts as apps | `docs/lua.md`, and the `parrot-cart-lua` skill |
 | the README the cart shows (30 columns) | `docs/readme-spec.md` |
 | icons, screenshots | `docs/icons.md`, `docs/screenshots.md` |
 | releasing and the plugins site | `docs/release-checklist.md` |

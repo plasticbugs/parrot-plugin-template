@@ -152,4 +152,26 @@ docs say how to do it today, the item says where.
   console took about 24 ms for each list, by a copy of
   `tools/mame/replay.lua` that notes MAME's time at each ACK. The
   kernel's loop counts (195 T a command, 30 T a byte copied, 33 T a byte
-  filled) came out about 14% under what MAME took.
+  filled) came out about 14% under what MAME took. The `parrot-cart-lua`
+  skill (`references/budgets.md`) turns them into a rule of thumb for now.
+- A Lua app's scripts compiled ahead of time. `tools/lua-embed.py` packs
+  them with deflate, and the app compiles them at each start: Vector
+  Storm's 44.6 KB in about 112 ms, with the parser's memory on top.
+  `string.dump()` in `tools/lua32.sh`'s Lua could make bytecode for the
+  cart, since both use 32-bit numbers (untried), but a bad chunk can
+  crash the runtime where source only fails to load.
+- A Lua app's built-in scripts out of the chip's RAM once they're
+  compiled. They're needed only at the start, but they stay in the
+  plugin's image for the whole run: deflated, Real Video Poker's 88 KB
+  script still takes 25 KB of fast memory. Giving that back to the heap
+  needs the scripts placed last in the image and the allocator told
+  about the space, which is SDK work (the linker script is the SDK's).
+- A `file.save` of any size that a power cut can't leave half written.
+  A save of up to 504 bytes is one sector, written once. A longer one
+  could go to a new file that then takes the old one's name (`fsro.h`
+  has `fs_rename`), at the cost of a file made and a name changed on
+  every save. The `parrot-cart-lua` skill's two-copy save does it in the
+  script for now.
+- `lua/test/onarm.py --cache` on unicorn 2.1.4. A memory hook on the
+  PSRAM makes the emulator misread it, so most scripts stop early and
+  the cache figures can't be trusted (the option's note).

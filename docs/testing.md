@@ -30,6 +30,12 @@ the first 5 screen updates that drew one, and a line at the end counts
 the rest, so a game drawn in lines that clashes every frame doesn't bury
 its other notes.
 
+A game drawn in lines that cross can't always avoid a clash. For it,
+`PC_CLASH_OK=1` (in `test/run.sh`, or `CLASH_OK=1` in `sim/test.sh`) lets a
+run pass when clash is its only failure. Any other FAIL, a crash or a
+sanitizer report still fails it. `test/clash-only.sh` makes that call,
+and `tools/new-plugin.py --lua --clash-ok` writes an app's tests with it.
+
 The models keep their own clock. It moves on 100 microseconds with each
 `time_us_32()` call, and by the time a sleep or the card takes. A plugin
 that spends a list's time by the clock (a picture drawn a part at a time
@@ -192,6 +198,12 @@ reads it there, as `cvl_light_off(CVL_BLOCK)` does, works on the Mac
 and in the simulator. `PC_LIGHT_OFF=1` turns the menu's Light setting
 off in it. With `PC_NO_LAUNCH` there is no block, and the 1K reads as
 zeros.
+
+A Lua app's tests check its save with `card_lua_save NAME /PATH TEXT`
+after a card run, and that a run left none with `card_no_file NAME
+/PATH`. `sim/test.sh` has `lua_save_check` and `lua_no_file` for its
+card folders. Both read the save with `tools/lua-save.py FILE [TEXT]`,
+which also tells you what a save on a real card holds.
 
 `tools/cardcat.sh IMAGE /PATH [OUT]` reads a file back out of a card
 image through the cart's file system code, with nothing mounted, so a

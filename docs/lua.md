@@ -282,11 +282,18 @@ starts with `/` is a path from the top of the card.
 | `file.create(name, size)` | makes a file of that size, full of zeros, if it isn't there yet. It gives back true if it made it |
 | `file.write(name, offset, text)` | writes over part of a file |
 | `file.delete(name)` | deletes a file. It gives back true if it deleted it, and false if there was no such file. It won't delete a folder |
+| `file.mkdir(name)` | makes a folder, and the folders above it that aren't there yet. It gives back true if it made it, and false if it was there. `file.mkdir()` makes the script's folder |
 
 A file on the card can't grow after it's made. That's why `file.save`
 makes the file with room to spare, and why `file.write` only writes over
 what's there. To make a save bigger, delete it and save it again with more
 room. A script reads up to 4 MB at a time and makes files up to 1 MB.
+
+A save of up to 504 bytes is written to the card in one go, so switching
+off at the wrong moment leaves the old save or the new one. A longer save
+can be left half written. For a game where that would hurt, the
+`parrot-cart-lua` skill (`.claude/skills/parrot-cart-lua/references/saves.md`)
+has a save in two copies that survives it.
 
 Only delete files your script made, such as its saves. The rest of the
 card belongs to the person using the cart.
@@ -296,6 +303,13 @@ wraps it:
 
 ```lua
 pcall(file.save, "SCORE.SAV", tostring(best))
+```
+
+`file.mkdir` and `file.delete` are new, and the Lua plugin up to 0.1.10
+doesn't have them. A script that may run on an older one checks first:
+
+```lua
+if rawget(file, "mkdir") then pcall(file.mkdir) end
 ```
 
 ## More than one file
@@ -311,6 +325,12 @@ pcall(file.save, "SCORE.SAV", tostring(best))
 This is Lua 5.4 with these libraries: the basic functions, `string`,
 `table`, `math` and `coroutine`. There is no `io`, `os`, `debug`, `utf8` or
 `package`. The Lua manual is at <https://www.lua.org/manual/5.4/>.
+
+`math.random` starts from a new seed each time a script starts, 64 bits
+from the chip's random number generator, so a script doesn't need
+`math.randomseed`. `math.randomseed(n)` gives the same numbers every
+time, for a puzzle of the day or a replay. (The Lua plugin up to 0.1.10
+seeds with 31 bits.)
 
 Numbers are 32 bits. Whole numbers go up to 2,147,483,647, and other
 numbers keep about 7 digits. The cart's chip does 32-bit arithmetic in one
@@ -381,52 +401,85 @@ console.
 
 A script has two kinds of memory, and Lua uses both without your help.
 
-- About 60 KB of the chip's memory, which is fast. Small things go
-  here: numbers, short strings, small tables.
+- About 75 KB of the chip's memory in the Lua plugin, which is fast.
+  Small things go here: numbers, short strings, small tables. An app
+  built without some of the USB devices has more (below). An app's
+  scripts are kept in this memory too, packed to about a third of their
+  size, so a big script leaves less.
 - 8 MB of slower memory. Anything of 4 KB or more goes here, and so does
   everything else once the fast memory is full.
 
 `mem()` gives the totals.
 
-## A script as a plugin
+## Your script as an app
 
-A Lua app can be a `.CVP` with a name and icon. The script is built
-into the plugin, so there's nothing else to copy to the card. It starts at
-once, with no editor.
+A script can be an app: a `.CVP` with a name and icon in the cart's menu,
+under Apps. The script is built into the plugin, so there's nothing else
+to copy to the card, and it starts at once, with no editor.
+
+`tools/new-plugin.py` makes one from your script, in a copy of this kit:
+
+```sh
+tools/new-plugin.py --lua game.lua --name "My Game" --by "Your Name" \
+    --home "/My Game" --files enemy.lua level1.txt
+tools/new-plugin.py --lua --name "My Game" --by "Your Name"     # from a starter script
+```
+
+It copies the script as `src/main.lua`, turns on the USB devices it
+calls (`pad`, `key`, `mouse`, `midi`), and writes the build, the icon,
+READMEs to fill in, and tests that play the app with and without a card
+(`--play`, `--ms` and `--save` set them up, and `tools/new-plugin.py
+--help` lists the rest). The build lines it writes look like this:
 
 ```cmake
-cmake_minimum_required(VERSION 3.13)
-include(cmake/parrotcart.cmake)
-project(mygame C CXX ASM)
-parrotcart_init()
-
 add_executable(mygame)
 cvcart_features(mygame PSRAM CARD PADS)
-parrotcart_lua(mygame MAIN src/main.lua FILES src/enemy.lua src/level1.txt HOME /MYGAME)
+parrotcart_lua(mygame MAIN src/main.lua FILES src/enemy.lua src/level1.txt HOME "/My Game")
 cvcart_plugin(mygame ID yourname.mygame NAME "My Game" VERSION 0.1.0 BY "Your Name"
-              HOME /MYGAME ICON src/icon.txt README README.md)
+              HOME "/My Game" ICON src/icon.txt README CART-README.md)
 ```
 
 - `MAIN` is the script the plugin starts.
 - `FILES` are the rest. `require` and `file.read` find them by their path
   from `MAIN`'s folder, so `src/enemy.lua` is `require("enemy")`.
-- `HOME` is the folder on the card for the app's saves. Give
-  `cvcart_plugin` the same one. The folder has to be on the card already.
-- `cvcart_features` always needs `PSRAM` and `CARD`. Add `PADS`,
-  `KEYBOARD`, `MOUSE` or `MIDI_IN` for the USB devices your script uses
-  (`docs/features.md`). A function whose feature is off stops the script
-  with a message that says so. Each feature you leave out gives Lua more
-  fast memory.
+- `HOME` is the app's folder on the card, for its saves. Give
+  `cvcart_plugin` the same one. Nothing makes it for you, so call
+  `file.mkdir()` before the first save (the starter script does).
+- `cvcart_features` always needs `PSRAM` and `CARD`. Each USB device you
+  leave out gives Lua more fast memory: an app with none has about
+  130 KB. A function whose device is off stops the script with a message
+  that says so.
+- The scripts are stored packed when that saves room, and unpacked when
+  they're loaded, which takes a few hundredths of a second.
 
-Build it the usual way (`docs/getting-started.md`) and copy the `.CVP`
-into `/PLUGINS`. Say in your README's credits that the plugin contains Lua
+Try it on your computer with `sim/lua.sh .` in the app's folder (`--no-home`
+starts it on a card without its folder), and run its tests with
+`test/run.sh` and `sim/test.sh` (`docs/testing.md`). Then build it the
+usual way (`docs/getting-started.md`) and copy the `.CVP` into
+`/PLUGINS`. Say in your README's credits that the plugin contains Lua
 (MIT, <https://www.lua.org>).
 
-To try the app on your computer before you build it:
+## Testing a game
 
-```sh
-sim/lua.sh src --run
+`tools/lua32.sh` runs a script on your computer in the same Lua as the
+cart: 32-bit numbers, the same libraries and the same limits. With
+`lua/test/cartstub.lua` in place of the screen, the sound, the controls
+and the card, a test can play a whole game in a moment and check its
+rules, its saves and its colours:
+
+```lua
+-- test/game_test.lua, run with tools/lua32.sh test/game_test.lua
+local cart = require("cartstub")
+cart.start{home = "/My Game"}                 -- {card = false}: no card
+cart.load("src/main.lua")
+cart.run(600, function(f) return {fire = f % 60 == 0, right = true} end)
+assert(cart.clash.runs == 0, cart.clash.first)
+assert(cart.save_text("GAME.SAV") ~= nil)
 ```
+
+The top of `cartstub.lua` lists what it can do, and
+`lua/test/cartstub_test.lua` is a worked example. It doesn't measure
+speed: the simulator doesn't either, so try a busy game on a console.
 
 ## Examples
 
@@ -448,7 +501,7 @@ it works.
 ```sh
 cmake -S lua -B build-lua -G Ninja -DPICO_SDK_PATH=$HOME/pico-sdk
 ninja -C build-lua                  # build-lua/LUA.CVP
-lua/test/run.sh                     # the runtime on the console's model
+lua/test/run.sh                     # the runtime on the console's model, and tools/lua32.sh
 lua/test/onarm.sh                   # the cart's build on an emulated chip
 sim/test.sh lua                     # the editor and scripts in the simulator
 ```

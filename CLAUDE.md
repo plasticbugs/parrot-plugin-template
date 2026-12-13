@@ -8,6 +8,8 @@ It started as a copy of the starter kit,
 Use the `parrot-cart-plugin` skill in `.claude/skills/` for writing,
 testing and releasing the plugin. It explains how a plugin works, the
 rules the cart depends on, and how to check your work in the simulator.
+For a plugin written in Lua (`src/main.lua` and `parrotcart_lua()`), use
+the `parrot-cart-lua` skill too.
 
 ## Commands
 
@@ -15,7 +17,8 @@ rules the cart depends on, and how to check your work in the simulator.
 cmake -B build -G Ninja -DPICO_SDK_PATH=$HOME/pico-sdk && ninja -C build   # build/NAME.CVP
 sim/run.sh src --headless --strict --ms 3000 --shot /tmp/shot.png          # then look at the PNG
 sim/run.sh src                       # play it in a window (for the user)
-sim/lua.sh src --run                 # a Lua plugin
+sim/lua.sh .                         # a Lua app (sim/lua.sh game.lua --run for a script)
+tools/lua32.sh test/game_test.lua    # a Lua game's tests, in the cart's Lua on this computer
 test/run.sh                          # models + MAME (NO_MAME=1 without MAME)
 tools/loudness.sh src 30 "300:key=1 400:key="   # how loud: OK or FAIL next to cartridges (docs/testing.md)
 python3 tools/wavlevel.py cart.wav plugin.wav   # how loud, next to a cartridge you recorded
