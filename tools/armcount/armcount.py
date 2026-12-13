@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """armcount.py BENCH.elf [--lists N] [--from N] [--load SYMBOL=FILE ...]
                 [--load ADDRESS=FILE ...] [--psram-miss CYCLES] [--mhz 150,200]
-                [--each] [--profile] [--hot FUNCTION]
+                [--each] [--profile] [--hot FUNCTION] [--print GLOBAL ...]
 
 How long the cart's Cortex-M33 takes over each list of a plugin's work.
 The simulator and the models run on the computer, far faster than the
@@ -58,6 +58,10 @@ so far took more than their time plus one list's. "late" counts those.
   --each           print every list's count
   --profile        the cycles by function
   --hot FUNCTION   that function's costliest blocks, disassembled
+  --print GLOBAL   a global's value at the end, as a number (a variable of
+                   1, 2, 4 or 8 bytes): the pictures the bench drew, say.
+                   GLOBAL+OFFSET:SIZE reads a member of a struct
+                   (zxpic_stats+0:4). More than one is fine
 
 Needs unicorn, capstone and pyelftools (tools/armcount/requirements.txt,
 in a venv; docs/testing.md). Two things Unicorn gets wrong unless told:
@@ -106,7 +110,7 @@ DWT, DWT_CYCCNT = 0xE0001000, 0xE0001004
 
 def options(argv):
     o = {"lists": 600, "from": 1, "load": [], "each": False, "profile": False, "hot": None, "psram_miss": 70,
-         "mhz": [MHZ]}
+         "mhz": [MHZ], "print": []}
     args = argv[1:]
     if not args or args[0] in ("-h", "--help"):
         sys.exit(__doc__)
@@ -128,6 +132,11 @@ def options(argv):
             o[a[2:]] = True
         elif a == "--hot":
             o["hot"] = args.pop(0)
+        elif a == "--print":
+            m = re.match(r"^(\w+)(?:\+(0x[0-9a-fA-F]+|\d+))?(?::(1|2|4|8))?$", args.pop(0))
+            if not m:
+                sys.exit("armcount.py: --print GLOBAL, or GLOBAL+OFFSET:SIZE (SIZE 1, 2, 4 or 8)")
+            o["print"].append((m.group(1), int(m.group(2) or "0", 0), int(m.group(3)) if m.group(3) else None))
         else:
             sys.exit(f"armcount.py: {a}? (--help)")
     return o
@@ -233,7 +242,7 @@ def main():
     psram_buf = ctypes.create_string_buffer(PSRAM_SIZE)
     uc.mem_map_ptr(PSRAM, PSRAM_SIZE, UC_PROT_ALL, ctypes.addressof(psram_buf))
     uc.mem_map_ptr(PSRAM_UNCACHED, PSRAM_SIZE, UC_PROT_ALL, ctypes.addressof(psram_buf))
-    sym, funcs = {}, []
+    sym, size_of, funcs = {}, {}, []
     with open(o["elf"], "rb") as f:
         elf = ELFFile(f)
         for seg in elf.iter_segments():
@@ -241,6 +250,7 @@ def main():
                 uc.mem_write(seg["p_paddr"], seg.data())
         for s in elf.get_section_by_name(".symtab").iter_symbols():
             sym[s.name] = s["st_value"]
+            size_of[s.name] = s["st_size"]
             if s["st_info"]["type"] == "STT_FUNC":
                 funcs.append((s["st_value"] & ~1, s["st_size"], s.name))
         sec = elf.get_section_by_name(".text")
@@ -248,6 +258,11 @@ def main():
     for need in ("_start", "bench_mark", "__bss_start", "__bss_end"):
         if need not in sym:
             sys.exit(f"armcount.py: {o['elf']} has no {need}: build it with tools/armcount/build.sh from a bench like bench.c")
+    for name, off, size in o["print"]:
+        if name not in sym:
+            sys.exit(f"armcount.py: --print: no global {name} in {o['elf']}")
+        if size is None and size_of[name] not in (1, 2, 4, 8):
+            sys.exit(f"armcount.py: --print {name}: {size_of[name]} bytes; give a member as {name}+OFFSET:SIZE")
     uc.mem_write(sym["__bss_start"], bytes(sym["__bss_end"] - sym["__bss_start"]))
     for name, path in o["load"]:
         data = open(path, "rb").read()
@@ -365,6 +380,10 @@ def main():
               f"{len(at)} lists: average {ms(sum(cyc) / len(cyc)):.2f} ms ({100 * sum(cyc) / len(cyc) / per_list:.0f}%), "
               f"99th percentile {ms(cyc[min(len(cyc) - 1, len(cyc) * 99 // 100)]):.2f} ms, worst {ms(worst):.2f} ms "
               f"(list {worst_n}), {late} late; a list has 16.77 ms")
+    for name, off, size in o["print"]:
+        n = size or size_of[name]
+        v = int.from_bytes(bytes(uc.mem_read(sym[name] + off, n)), "little")
+        print(f"{name}{f'+{off}' if off else ''}{f':{size}' if size else ''} = {v}")
     ms = lambda c: c / o["mhz"][0] / 1000
     if psram.report(o["mhz"]):
         print(psram.report(o["mhz"]))

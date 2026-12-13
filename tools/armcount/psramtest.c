@@ -11,6 +11,7 @@
 #include "cvpsram.h"
 
 volatile uint32_t psram_sum;
+volatile uint32_t psram_lists;          // (selftest.sh reads it with --print)
 
 #ifdef BENCH_HOST
 #include <stdio.h>
@@ -33,6 +34,7 @@ int main(void) {
         uint32_t sum = 0;
         for (uint32_t i = 0; i < 0x10000u; i += 32) sum += p[i];
         psram_sum = sum;
+        psram_lists = list + 1;
         bench_mark();
     }
 }

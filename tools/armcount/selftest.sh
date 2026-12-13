@@ -39,11 +39,16 @@ fi
 
 # ---- 3. cvpsram.h in a bench
 "$here/build.sh" "$work/psram.elf" "$here/psramtest.c" -- -Wall -Wextra -Werror
-"$py" "$here/armcount.py" "$work/psram.elf" --lists 6 --from 2 > "$work/psram.txt"
+"$py" "$here/armcount.py" "$work/psram.elf" --lists 6 --from 2 --print psram_lists --print psram_lists+1:1 > "$work/psram.txt"
 if grep -q "PSRAM: .* 10240 lines read" "$work/psram.txt"; then
     echo "ok: cvpsram.h in an M33 bench: CVPSRAM_CACHED at 0x11000000, 2,048 lines a list through the cache model"
 else
     echo "FAIL: cvpsram.h in an M33 bench"; cat "$work/psram.txt"; fails=$((fails + 1))
+fi
+if grep -qx "psram_lists = 6" "$work/psram.txt" && grep -qx "psram_lists+1:1 = 0" "$work/psram.txt"; then
+    echo "ok: --print: a global's value at the end (6 lists), and a byte of it"
+else
+    echo "FAIL: --print"; cat "$work/psram.txt"; fails=$((fails + 1))
 fi
 "$here/host.sh" "$work/psram" "$here/psramtest.c" -- -Wall -Wextra -Werror
 if BENCH_LISTS=6 "$work/psram" | grep -q "^6 lists, the PSRAM at this computer's memory"; then

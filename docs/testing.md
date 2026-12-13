@@ -394,6 +394,56 @@ Leave a few milliseconds to spare: it can't count what the bus costs
 when the other core or the DMA uses the same RAM, so the plugin's own
 count of late lists on the cart is the last word.
 
+`--print GLOBAL` gives a global's value at the end of the run, so a
+bench can count what the time bought: `--print pictures` with 1,800
+lists gives the pictures drawn in 30 seconds. `GLOBAL+OFFSET:SIZE`
+reads a struct's member (`--print zxpic_stats+0:4`, its first
+`uint32_t`).
+
+A plugin also does work before its first list: reading the ROMs,
+decoding the graphics, making tables. The cart's watchdog and the
+console wait for none of it, and a step that runs long without calling
+`cvf_task()` leaves the console with no list. The models don't count
+time, so they can't see that. Put each start-up step in a list of its
+own in the bench, with a `bench_mark()` after it, and count them from
+list 1: a step over a few lists' time needs to be cut into pieces, with
+`cvf_task()` between them. Zaxxon makes its scaled world in pieces of
+8 ms at most, with a bar on the screen.
+
+To bench a played game rather than the attract mode, play a recorded
+game's inputs. Record them in MAME as mame-compare's input script
+(`tools/mame-compare/README.md`, "The input script"), load the script
+into a global with `--load bench_script=game.inp`, and before each
+list apply the events of the frames the board is about to run. Count
+the board's own frames (its VBLANKs), not the lists, since a list runs a
+little more than a frame:
+
+```c
+static char bench_script[32768];                    // --load bench_script=FILE (a 0 after it: the array's rest)
+static const char *ev = bench_script;
+static void inputs_to(unsigned frame) {             // "FRAME NAME HEX" lines, in frame order
+    while (*ev) {
+        char *e;
+        const unsigned f = (unsigned)strtoul(ev, &e, 10);
+        if (e == ev || f > frame) break;
+        while (*e == ' ') e++;
+        const char *name = e;
+        while (*e && *e != ' ') e++;
+        const size_t len = (size_t)(e - name);
+        const unsigned v = (unsigned)strtoul(e, &e, 16);
+        board_input(name, len, v);                  // the plugin's own: the name and its length
+        ev = strchr(e, '\n') ? strchr(e, '\n') + 1 : e + strlen(e);
+    }
+}
+```
+
+A ROM set's zip can be too big for a bench, which has the SRAM only:
+a merged set carries its clones, and a split set needs the parent's
+zip and the clone's. Give the bench the decoded arrays instead. Have
+the plugin's Mac model write the board's ROM arrays to a file once
+they're decoded, `--load` that into the same arrays in the bench, and
+leave the ROM code out of the bench.
+
 ### A plugin that times itself
 
 Some plugins spend a list's time by the clock: the board runs to the
