@@ -87,6 +87,11 @@ go by it, so games for a NES emulator go in `/NES`. Keep saves and
 settings there too, or next to the file they belong to, and out of the
 card's top folder. A home folder is optional.
 
+From menu firmware 1.4, the home folder also decides which plugins open a
+file. A file in your home folder, or in any folder inside it, is offered
+only to plugins with that home, so the ROMs in an arcade plugin's home
+folder aren't listed as games for another system.
+
 The name can be a friendly one with spaces, the way people name folders,
 such as `/Game Boy` or `/PC Engine`. Put it in quotes in `CMakeLists.txt`:
 `HOME "/Game Boy"` (`tools/new-plugin.py --home "/Game Boy"` does that).
