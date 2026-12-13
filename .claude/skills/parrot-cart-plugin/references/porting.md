@@ -780,6 +780,19 @@ with nothing to do, such as `(a >> 8) != last_i`: on Popeye that costs
 0.7% where calling it on every fetch costs 7%. Don't fake it with
 `Z80_OPCODE` (`lib/z80/README.md`, "The refresh callback").
 
+The kit has no 68000. MAME's source has two, both BSD-3-Clause in
+`src/devices/cpu/m68000/`: the one its drivers use (`m68000-*.cpp`, made
+by `m68000gen.py`, every bus cycle in steps, megabytes of source) and
+Musashi (`m68000musashi.cpp`, `m68kcpu.*`, with each opcode's body and
+cycles in `m68k_in.lst`). Port from Musashi, and check it against the
+MAME you run, whose timing is the first one's. A table with an entry for
+each of the 65,536 opcodes takes 128 KB even at 2 bytes an entry, so
+decode in two steps, or list the opcodes the board's ROM really runs (a
+MAME trace of it) and leave the rest out, with a note on the cart if one
+turns up. A 68000 that only makes sound spends much of its time waiting:
+measure how much of a list its work really is before you decide
+anything, and skip its wait loops as below.
+
 For a Z80 board, `lib/z80`'s `Z80_IDLE(cpu, pc)` skips a wait loop's
 turns without changing any frame, as `M6809_IDLE` does for the 6809.
 Define `Z80_IDLE_IF(cpu, pc)` to test the loops' first addresses, and
@@ -961,6 +974,19 @@ the same until the next input change, so hold it and skip the circuit.
 That check compares floats, so it can fall a sample differently on the
 Mac and on the cart (`docs/testing.md`, "The same bench on your
 computer").
+
+Some drivers play recordings instead (`SAMPLES(config, m_samples)`:
+Zaxxon's, whose sounds are all circuits nobody has modelled). The
+recordings aren't in the ROM set, and they aren't yours to ship. Make
+each sound yourself: the driver says which port bit starts, stops or
+loops which sound and how loud it is, and its comments often name the
+circuit. Keep each one a small generator (noise through an envelope, a
+swept square wave, a filter) whose state is a few words, and trigger it
+at the write's time, with the driver's rules for a sound that's already
+playing. Test the triggers against MAME's, by tracing the port writes:
+those can match exactly. The sounds themselves can't, so say in the
+README that they're made by the plugin, and in your report which ones
+you had nothing to compare with.
 
 An AY-3-8910 or YM2149 is `lib/ay8910`. Build each chip's config from
 the driver's machine config: the clock, AY or YM, `set_flags`,
