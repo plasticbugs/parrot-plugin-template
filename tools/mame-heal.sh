@@ -77,7 +77,7 @@ kernel = [0x02, 0xE0, 0x06, 0xFF, 0x03, 0x36, 0x07, 0x01]    # gbkernel.asm's, a
 bad = 0
 own = ["R%d = %02X" % (r, want[r]) for r in range(8) if want[r] != kernel[r]]
 if own:
-    print("heal: the plugin's own registers (the kernel's otherwise): " + ", ".join(own))
+    print("heal: registers the plugin sets (the kernel's otherwise): " + ", ".join(own))
 for r in range(8):
     if regs[r] != want[r]:
         print("heal: register %d is %02X, not %02X" % (r, regs[r], want[r])); bad += 1

@@ -18,7 +18,7 @@
 #               read, not the plugin's)
 #   --git       make it a git repository (git init, unless it is one) and
 #               commit the new plugin, with your git name and email
-#   --message TEXT  the commit's message in place of the tool's own line;
+#   --message TEXT  the commit's message in place of the tool's line;
 #               more than one is a paragraph each, as git commit -m takes
 #               them (trailer lines such as Co-Authored-By go in the last)
 #

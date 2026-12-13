@@ -100,7 +100,7 @@ of 0. Or run one board frame for each list, as Zaxxon does. The game is
 then 0.1% slower than the arcade (59.92 frames a second for 60) and no
 frame goes unshown.
 
-The sound is then the console's own chip, played as tones and noise.
+The sound then comes from the console's chip, played as tones and noise.
 The plugin turns the board's sound into the SN76489's bytes for each
 list. Zaxxon's `zxsnd.c` makes its twelve sounds that way, since MAME
 plays recordings for them. Give the whole chip's bytes every list, so a
