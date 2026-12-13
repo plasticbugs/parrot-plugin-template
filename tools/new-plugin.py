@@ -10,6 +10,25 @@
 #                       made from the name: "Donkey Kong Junior" is DKJUNIOR)
 #   --controller2       (with --screen frames) the console's controller 2 too
 #
+# A Lua app, a separate plugin that the menu lists under Apps:
+#
+#   tools/new-plugin.py --lua game.lua --name "My Game" --by "Ann" \
+#       --home "/My Game" [--files levels.lua tiles.txt] [--clash-ok]
+#                       game.lua, byte for byte, as src/main.lua, built in
+#                       with parrotcart_lua() (docs/lua.md, "Your script as
+#                       an app"). The USB features are the ones the script
+#                       calls (pad, key, mouse, midi), unless --features says
+#   tools/new-plugin.py --lua --name "My Game" --by "Ann"
+#                       the same, from a starter script
+#   --play SCRIPT --ms N --save NAME
+#                       the tests' input (docs/testing.md), how long each
+#                       run is, and the file the app saves in HOME by then
+#   --clash-ok          the tests allow three colours in an 8-pixel run (a
+#                       game of lines that cross)
+#   --readme FILE --cart-readme FILE
+#                       README.md and CART-README.md from these files, in
+#                       place of the ones it writes to fill in
+#
 # Where it writes:
 #   --out DIR   a new folder: a copy of this kit, made into the plugin
 #               (the default: a folder beside this kit, named after the plugin)
@@ -17,7 +36,10 @@
 #   --examples  keep examples/ (left out by default: they are the kit's, to
 #               read, not the plugin's)
 #   --git       make it a git repository (git init, unless it is one) and
-#               commit the new plugin, with your git name and email
+#               commit the new plugin, with your git name and email (git
+#               config user.name and user.email: for a public repository,
+#               set the email GitHub gives you for that first). The summary
+#               says who the commit is by
 #   --message TEXT  the commit's message in place of the tool's line;
 #               more than one is a paragraph each, as git commit -m takes
 #               them (trailer lines such as Co-Authored-By go in the last)
@@ -256,6 +278,135 @@ def check_license(s):
     return s
 
 
+# ---- a Lua app (--lua) ---------------------------------------------------------------------
+# the USB features a Lua script asks for, by the globals it uses (lua/api.c:
+# pad() needs PADS, key() and the key events KEYBOARD, mouse() MOUSE, and
+# midi.send() and the MIDI event MIDI_IN)
+LUA_USB = [("pads", r"pad"), ("keyboard", r"key|keypressed|keyreleased"), ("mouse", r"mouse"),
+           ("midi-in", r"midi\s*\.\s*send|midimessage")]
+LUA_PLAY = "500:joy=up+fire 900:joy= 1200:key=5 1500:key= 2000:joy=fire2 2300:joy="
+# a Lua error, or Lua out of memory, ends up in the menu's note
+LUA_OK = '!note "[^"]*(\\.lua:[0-9]+:|not enough memory)'
+
+
+def lua_code(text, strings=False):
+    """a Lua script without its comments, and without its strings (each one
+    left as "") unless strings is true: what lua_scan() looks at"""
+    out, i, n = [], 0, len(text)
+    while i < n:
+        c = text[i]
+        if text.startswith("--", i):
+            m = re.match(r"--\[(=*)\[", text[i:i + 64])
+            if m:
+                end = text.find("]" + m.group(1) + "]", i + len(m.group(0)))
+                i = n if end < 0 else end + len(m.group(1)) + 2
+            else:
+                j = text.find("\n", i)
+                i = n if j < 0 else j
+            continue
+        m = re.match(r"\[(=*)\[", text[i:i + 64]) if c == "[" else None
+        if m or c in "\"'":
+            if m:
+                end = text.find("]" + m.group(1) + "]", i + len(m.group(0)))
+                j = n if end < 0 else end + len(m.group(1)) + 2
+            else:
+                j = i + 1
+                while j < n and text[j] != c and text[j] != "\n":
+                    j += 2 if text[j] == "\\" else 1
+                j += 1
+            out.append(text[i:j] if strings else '""')
+            i = j
+            continue
+        out.append(c)
+        i += 1
+    return "".join(out)
+
+
+def lua_scan(paths):
+    """what Lua scripts use: (the USB features they call, whether they make
+    their folder with file.mkdir, the names they save to with file.save)"""
+    feats, mkdir, saves = [], False, []
+    for path in paths:
+        if not path.endswith(".lua"):
+            continue
+        text = open(path, encoding="latin-1").read()
+        code, lits = lua_code(text), lua_code(text, strings=True)
+        for key, names in LUA_USB:
+            if re.search(r"(?<![\w.:])(" + names + r")\b", code) and key not in feats:
+                feats.append(key)
+        mkdir = mkdir or bool(re.search(r"(?<![\w.:])file\s*\.\s*mkdir\b|\"mkdir\"|'mkdir'", lits))
+        # file.save("X.SAV", ...), pcall(file.save, NAME, ...), and NAME = "X.SAV" for a NAME
+        for m in re.finditer(r"file\s*\.\s*save\s*(?:\(|,)\s*(\"[^\"\n]*\"|'[^'\n]*'|[A-Za-z_]\w*)", lits):
+            arg = m.group(1)
+            if arg[0] not in "\"'":
+                v = re.search(r"(?<![\w.])" + arg + r"\s*=\s*(\"[^\"\n]*\"|'[^'\n]*')", lits)
+                arg = v.group(1) if v else None
+            if arg and arg[1:-1] and arg[1:-1] not in saves:
+                saves.append(arg[1:-1])
+    return [k for k in FEATURE_KEYS if k in feats], mkdir, saves
+
+
+def check_play(s):
+    s = " ".join(s.split())
+    for ev in s.split():
+        if not re.fullmatch(r"\d+:[a-z0-9]+=[^ ]*", ev):
+            raise Bad(f"{ev}? The input is events like 1000:joy=fire 1100:joy= (docs/testing.md)")
+    return s
+
+
+def title_from(path):
+    """a name from a script's file name: vector_storm.lua is Vector Storm"""
+    words = re.split(r"[^A-Za-z0-9]+", os.path.splitext(os.path.basename(path))[0])
+    return " ".join(w[:1].upper() + w[1:] for w in words if w)[:32] or "Lua App"
+
+
+STARTER_LUA = """-- @NAME@: @ABOUT@
+--
+-- A Lua app for Parrot Cart, built into a separate plugin (docs/lua.md
+-- has the API). The cart calls init() once, update() 60 times a second and
+-- draw() for each picture. The stick moves the square, the fire buttons
+-- beep, and each start is counted in a save in the app's folder on the
+-- card, @HOME@.
+
+local SAVE = "@SAVE@"   -- a name without a folder is in @HOME@
+local runs, saved = 0, false
+local x, y = 124, 100
+
+function init()
+  -- The app's folder, made if it isn't there. Without a card this fails,
+  -- and so does the save, and the app runs the same. (A script run from
+  -- /Lua by an older Lua plugin may not have file.mkdir: hence the check.)
+  if rawget(file, "mkdir") then pcall(file.mkdir) end
+  local ok, text = pcall(file.load, SAVE)
+  runs = (ok and tonumber(text) or 0) + 1
+  saved = pcall(file.save, SAVE, tostring(runs))
+  menu_note("@NOTE@: run " .. runs)
+end
+
+function update()
+  if btn("left") then x = math.max(0, x - 2) end
+  if btn("right") then x = math.min(248, x + 2) end
+  if btn("up") then y = math.max(40, y - 2) end
+  if btn("down") then y = math.min(184, y + 2) end
+  if btnp("fire") then note(1, "C5", 12, 6) end
+  if btnp("fire2") then note(1, "G4", 12, 6) end
+end
+
+function draw()
+  cls()
+  print("@NAME@", 8, 8, WHITE)
+  print("Run " .. runs .. (saved and "" or ", not saved"), 8, 20, GRAY)
+  -- one colour on black: an 8-pixel run never holds more than two
+  rectfill(x, y, 8, 8, YELLOW)
+end
+"""
+
+
+def starter_lua(p):
+    return (STARTER_LUA.replace("@NAME@", p.name).replace("@ABOUT@", p.about).replace("@HOME@", p.home)
+            .replace("@SAVE@", p.save_file).replace("@NOTE@", p.note_name))
+
+
 # ---- the plugin's parts ------------------------------------------------------------------
 class Plugin:
     def __init__(self, a):
@@ -288,6 +439,22 @@ class Plugin:
         # --save-beside: each opened file's save next to it ("Level 1.swp" -> "Level 1.sav")
         self.save_beside = bool(getattr(a, "save_beside", False))
         self.note_name = self.name[:12].rstrip()              # "Name: 4294967295 presses" fits the menu's 32
+        # --lua: None for a C plugin, "" for the starter script, else the script
+        self.lua = getattr(a, "lua", None)
+        self.lua_files = list(getattr(a, "files", None) or [])
+        self.play = getattr(a, "play", None) or LUA_PLAY
+        self.ms = getattr(a, "ms", None) or max(3000, 1000 + max(int(e.split(":")[0]) for e in self.play.split()))
+        self.clash_ok = bool(getattr(a, "clash_ok", False))
+        self.readme_src = getattr(a, "readme", None)
+        self.cart_readme_src = getattr(a, "cart_readme", None)
+        self.lua_mkdir, self.lua_saves = False, []
+        if self.lua is not None:
+            if self.lua:
+                _, self.lua_mkdir, self.lua_saves = lua_scan([self.lua] + self.lua_files)
+            else:
+                self.lua_mkdir, self.lua_saves = True, [self.save_file]
+        # the save the tests check, and what it holds after the card's runs (the starter's: its run count)
+        self.lua_save = getattr(a, "save", None) or (self.save_file if self.lua == "" else None)
 
     def has(self, *keys):
         return any(k in self.features for k in keys)
@@ -300,6 +467,9 @@ class Plugin:
         return words
 
     def tests(self):
+        if self.lua is not None:
+            names = [self.test] + ([self.test + "-usb"] if self.has(*HOST_FEATURES) else [])
+            return names + [self.test + "-card", self.test + "-nohome"]
         names = [self.test]
         if self.has(*HOST_FEATURES):
             names.append(self.test + "-usb")
@@ -1304,6 +1474,131 @@ cvcart_plugin({p.target} ID {p.id} NAME "{p.name}" VERSION {p.version} BY "{p.by
 """
 
 
+def lua_src_files(p):
+    """--files, each as (where it is, its path in src/): under the script's
+    folder they keep their place, others go in src/ by name"""
+    base = os.path.dirname(os.path.abspath(p.lua)) if p.lua else None
+    out = []
+    for f in p.lua_files:
+        full = os.path.abspath(f)
+        rel = os.path.relpath(full, base) if base else os.path.basename(full)
+        if rel.startswith(".."):
+            rel = os.path.basename(full)
+        out.append((full, rel.replace(os.sep, "/")))
+    return out
+
+
+def cmakelists_lua(p):
+    usb = [w for k, w, _ in FEATURES if k in p.features and k in HOST_FEATURES]
+    home = f'"{p.home}"' if " " in p.home else p.home
+    files = "".join(f" src/{rel}" for _, rel in lua_src_files(p))
+    files = f" FILES{files}" if files else ""
+    uses = ("The app uses " + english([dict(pads="USB pads", keyboard="a USB keyboard", mouse="a USB mouse",
+                                             **{"midi-in": "USB MIDI"})[k] for k in p.features if k in HOST_FEATURES])
+            + " (tools/new-plugin.py found them in the script).") if usb else "The app uses nothing on USB."
+    today = datetime.datetime.now(datetime.timezone.utc).date()
+    day, epoch = today.isoformat(), int(datetime.datetime(today.year, today.month, today.day,
+                                                          tzinfo=datetime.timezone.utc).timestamp())
+    return f"""# {p.name}: {p.about}
+#
+#   cmake -B build -G Ninja -DPICO_SDK_PATH=$HOME/pico-sdk
+#   ninja -C build                     -> build/{p.file}
+#
+# and copy the .CVP into the card's /PLUGINS folder (docs/getting-started.md).
+# The app is src/main.lua, a Lua script built into the plugin (docs/lua.md,
+# "Your script as an app"). It has no OPENS, so the menu lists it on Home
+# under Apps. Made by tools/new-plugin.py --lua.
+cmake_minimum_required(VERSION 3.13)
+include(cmake/parrotcart.cmake)
+project({p.target} C CXX ASM)
+parrotcart_init()
+
+# The same source makes the same file, whenever and wherever it's built (your
+# Mac today, GitHub's release build tomorrow): __DATE__ and __TIME__ come from
+# SOURCE_DATE_EPOCH, fixed here ({day}).
+set(BUILD_EPOCH {epoch})
+set(CMAKE_C_COMPILER_LAUNCHER ${{CMAKE_COMMAND}} -E env SOURCE_DATE_EPOCH=${{BUILD_EPOCH}})
+set(CMAKE_CXX_COMPILER_LAUNCHER ${{CMAKE_COMMAND}} -E env SOURCE_DATE_EPOCH=${{BUILD_EPOCH}})
+
+add_executable({p.target})
+
+# The features (docs/features.md). Lua always needs PSRAM and CARD.
+# {uses} Each USB feature left out gives Lua
+# more fast memory: add PADS, KEYBOARD, MOUSE or MIDI_IN here when the
+# script starts to use pad(), key(), mouse() or midi.
+cvcart_features({p.target} {' '.join(['PSRAM', 'CARD'] + usb)})
+
+# The app's scripts and files, built in, and its folder on the card: a file
+# name without a folder, as in file.save("{p.save_file}"), is in {p.home}
+parrotcart_lua({p.target} MAIN src/main.lua{files} HOME {home})
+
+# The plugin (docs/plugin-rules.md): the ID is yours for good; the version
+# is the release's tag without its v.
+cvcart_plugin({p.target} ID {p.id} NAME "{p.name}" VERSION {p.version} BY "{p.by}"
+              HOME {home} ICON src/icon.txt README CART-README.md FILE {p.file})
+set_property(TARGET {p.target} APPEND PROPERTY LINK_DEPENDS ${{CMAKE_CURRENT_SOURCE_DIR}}/src/icon.txt)
+"""
+
+
+def readme_lua(p, cart):
+    """README.md (cart false) or CART-README.md for a Lua app, to fill in"""
+    md = lambda s: s.replace("*", "\\*").replace("_", "\\_")
+    out = [f"# {md(p.name)}", "", p.about, ""]
+    out += [f"Copy `{p.file}` into the card's `/PLUGINS` folder and start it from Apps on the menu's Home page."
+            if not cart else "Start it from Apps on the menu's Home page.", ""]
+    out += ["## Controls", "",
+            "- Write each control here, one a line: the stick, the fire buttons, the keypad",
+            "- RESET, or both fire buttons and \\* held for 2 seconds (Select and Start on a USB pad): back to the cart's menu"]
+    needs = []
+    if p.lua_saves:
+        names = english([f"`{p.home}/{n}`" for n in p.lua_saves])
+        if p.lua_mkdir:
+            needs.append(f"It saves in {names}, and makes the folder `{p.home}` if it isn't there.")
+        else:
+            needs.append(f"It saves in {names}. Make the folder `{p.home}` on the card for that. Without it, "
+                         f"{md(p.name)} runs the same but saves nothing.")
+    if p.has(*HOST_FEATURES):
+        things = english([t for k, t in [("pads", "Game pads"), ("keyboard", "a keyboard"), ("mouse", "a mouse"),
+                                          ("midi-in", "a USB MIDI keyboard")] if p.has(k)])
+        things = things[:1].upper() + things[1:]
+        needs.append(f"{things} go in a powered USB hub, and the hub into the cart, because the cart can't power them.")
+    if needs:
+        out += ["", "## What it needs", ""] + [f"- {n}" for n in needs]
+    credits = ["Lua 5.4.8, by Roberto Ierusalimschy, Luiz Henrique de Figueiredo and Waldemar Celes at PUC-Rio, "
+               "MIT: <https://www.lua.org>",
+               f"Parrot Cart plugin template and SDK, by the Parrot Cart contributors, MIT: <{TEMPLATE_URL}>"]
+    if p.has(*USB_FEATURES):
+        credits.append("TinyUSB, by Ha Thach and contributors, MIT: <https://github.com/hathach/tinyusb>")
+    if p.has("pads"):
+        credits.append("OGX-Mini's Xbox pad drivers, by wiredOpposite, OpenStickCommunity, Jason Skuby and Ryan "
+                       "Wendland, MIT: <https://github.com/wiredopposite/OGX-Mini>")
+    credits.append("Raspberry Pi Pico SDK, BSD 3-Clause: <https://github.com/raspberrypi/pico-sdk>")
+    out += ["", "## Credits", ""] + [f"- {c}" for c in credits]
+    lua_license = "Lua keeps its MIT license, in `lua/vendor/lua-5.4.8/LICENSE`."
+    if cart:
+        out += ["", "## License", "", f"{p.license}. {lua_license}", ""]
+        return "\n".join(out)
+    out += ["", "Source: put your repository's address here.", "", "## License", "",
+            f"{p.license}. See LICENSE. {lua_license} THIRD-PARTY.md lists the parts that came from other projects.",
+            "", "## Building", "",
+            "The app is `src/main.lua`, a Lua script that the build puts inside the plugin (docs/lua.md, "
+            f"\"Your script as an app\"). To build `build/{p.file}`:", "",
+            "```sh", "cmake -B build -G Ninja \\", "  -DPICO_SDK_PATH=$HOME/pico-sdk", "ninja -C build", "```", "",
+            f"- `sim/lua.sh src` plays it in a window, with sound and controls, and a separate card folder "
+            f"(`build-sim/`, with `{p.home}` in it)",
+            f"- `test/run.sh {' '.join(p.ci_tests())}` plays it on a model of the console, with a card and without "
+            "one, and `sim/test.sh` does the same in the simulator (docs/testing.md)",
+            "- docs/getting-started.md: installing the tools, and using the card",
+            "- docs/release-checklist.md: what to check before you tag a release", ""]
+    return "\n".join(out)
+
+
+def release_notes_lua(p):
+    return (f"The first release. {p.name} is a Lua app, and you start it from Apps on the menu's Home page.\n\n"
+            "- Write what it does here, one thing a line.\n\n"
+            f"Source: put the release's address here (its tag is v{p.version}).\n")
+
+
 def readme(p):
     md = lambda s: s.replace("*", "\\*").replace("_", "\\_")
     controls = ["Stick, fire buttons and keypad: shown on the TV and counted as you press them"]
@@ -1547,6 +1842,126 @@ def sim_test_block(p):
     return "\n".join(out) + "\n"
 
 
+def lua_usb_play(p):
+    """the -usb run's input: the C template's USB events, for what the app uses"""
+    return next(script for name, _, script, _ in plugin_tests(p) if name.endswith("-usb"))
+
+
+def lua_intro(p, sim):
+    t, home = p.test, p.home
+    intro = [
+        "# The app is src/main.lua. test/lua-app.sh makes a folder that builds it",
+        "# here as parrotcart_lua() builds it for the cart, so each run is the app",
+        "# as the cart starts it from Apps. Each run fails on any rule the models",
+        "# see (test/host/host.c), and on a Lua error ($ok). " +
+        ("With expect, add" if sim else "After a run's folder,"),
+        ("# what" if sim else "# add what") + " your app's log must show, as grep -E patterns: its note",
+        "# ('note \"Score 10\"'), PSG bytes ('psg 9F'). A pattern that starts with",
+        "# ! must not show. play= is the runs' input (docs/testing.md), and save=",
+        f"# the file the app saves in {home} by the end of a run, if it saves one."]
+    if p.clash_ok:
+        intro += ["# Its pictures have three colours in some 8-pixel runs (the console shows",
+                  "# two of them there): " + ("CLASH_OK" if sim else "PC_CLASH_OK") +
+                  " allows that failure and no other."]
+    intro += ["export LUA_SEED=1               # math.random the same every run",
+              f"app=$out/{t}-app",
+              "if " + " || ".join(f"wanted {n}" for n in p.tests()) + '; then "$kit/test/lua-app.sh" "$app"; fi',
+              f"play={shq(p.play)}"]
+    if p.has(*HOST_FEATURES):
+        intro.append(f"usb_play={shq(lua_usb_play(p))}")
+    intro.append(f"save={shq(p.home + '/' + p.lua_save) if p.lua_save else chr(39) * 2}" +
+                 ("" if p.lua_save else "         # (" + english(p.lua_saves) + ", once a run gets that far?)"
+                  if p.lua_saves else ""))
+    intro.append("ok=" + shq(LUA_OK))
+    return intro
+
+
+def lua_wants(p):
+    """the save's text after the card's two runs, and after the run without HOME (the starter counts its runs)"""
+    if p.lua == "" and p.lua_save == p.save_file:
+        return ' "2"', ' "1"'
+    return "", ""
+
+
+def test_block_lua(p):
+    t, home = p.test, p.home
+    clash = "PC_CLASH_OK=1 " if p.clash_ok else ""
+    two, one = lua_wants(p)
+    out = ["# ---- the plugin in src/ (tools/new-plugin.py rewrites this part) ----"] + lua_intro(p, False)
+    out += [f"if wanted {t}; then",
+            "    # no card: the app runs the same, and its saves fail quietly",
+            f'    {clash}PC_END={p.ms} PC_SCRIPT="$play" run {t} "$app" \'back to the menu\' "$ok"',
+            "fi"]
+    if p.has(*HOST_FEATURES):
+        out += [f"if wanted {t}-usb; then",
+                f'    {clash}PC_END=4000 PC_SCRIPT="$usb_play" run {t}-usb "$app" \'usb: the port is a host\' '
+                "'back to the menu' \"$ok\"",
+                "fi"]
+    out += [f"if wanted {t}-card; then",
+            f"    # a card with {home}: the app's save lands there",
+            f'    card "MS-DOS FAT32:MBRSPUD:{t}" {shq(home)}',
+            "    for n in 1 2; do",
+            f'        PC_CARD=$out/card-{t}.cdr {clash}PC_END={p.ms} PC_SCRIPT="$play" run "{t}-card-$n" "$app" '
+            "'back to the menu' \"$ok\"",
+            "    done",
+            f'    if [ -n "$save" ]; then card_lua_save {t} "$save"{two}; else card_fsck {t} "MS-DOS FAT32"; fi',
+            "fi",
+            f"if wanted {t}-nohome; then"]
+    if p.lua_mkdir:
+        out += [f"    # a card without {home}: the app makes it, and saves there",
+                f'    card "MS-DOS FAT32:MBRSPUD:{t}-nohome"',
+                f'    PC_CARD=$out/card-{t}-nohome.cdr {clash}PC_END={p.ms} PC_SCRIPT="$play" run {t}-nohome "$app" '
+                "'back to the menu' \"$ok\"",
+                f'    if [ -n "$save" ]; then card_lua_save {t}-nohome "$save"{one}; else card_fsck {t}-nohome "MS-DOS FAT32"; fi']
+    else:
+        out += [f"    # a card without {home}: the app runs the same, and saves nothing",
+                f'    card "MS-DOS FAT32:MBRSPUD:{t}-nohome"',
+                f'    PC_CARD=$out/card-{t}-nohome.cdr {clash}PC_END={p.ms} PC_SCRIPT="$play" run {t}-nohome "$app" '
+                "'back to the menu' \"$ok\"",
+                f'    if [ -n "$save" ]; then card_no_file {t}-nohome "$save"; else card_fsck {t}-nohome "MS-DOS FAT32"; fi']
+    out += ["fi", "# ---- the examples ----"]
+    return "\n".join(out) + "\n"
+
+
+def sim_test_block_lua(p):
+    t, home = p.test, p.home
+    clash = "CLASH_OK=1 " if p.clash_ok else ""
+    two, one = lua_wants(p)
+    out = ["# ---- the plugin in src/ (tools/new-plugin.py rewrites this part) ----"] + lua_intro(p, True)
+    out += [f"if wanted {t}; then",
+            "    # no card: the app runs the same, and its saves fail quietly",
+            f'    {clash}run {t} "$app" --ms {p.ms} --script "$play"',
+            "    expect 'back to the menu' \"$ok\"",
+            "fi"]
+    if p.has(*HOST_FEATURES):
+        out += [f"if wanted {t}-usb; then",
+                f'    {clash}run {t}-usb "$app" --ms 4000 --script "$usb_play"',
+                "    expect 'usb: the port is a host' 'back to the menu' \"$ok\"",
+                "fi"]
+    out += [f"if wanted {t}-card; then",
+            f"    # a card folder with {home}: the app's save lands there",
+            '    tree "$out/card"',
+            f'    mkdir -p "$out/card"{shq(home)}',
+            "    for n in 1 2; do",
+            f'        {clash}run "{t}-card-folder-$n" "$app" --card "$out/card" --ms {p.ms} --script "$play"',
+            "        expect 'back to the menu' \"$ok\"",
+            "    done",
+            f'    [ -z "$save" ] || lua_save_check "$out/card$save"{two}',
+            "fi",
+            f"if wanted {t}-nohome; then",
+            f"    # a card folder without {home}: " + ("the app makes it, and saves there" if p.lua_mkdir else
+                                                       "the app runs the same, and saves nothing"),
+            '    tree "$out/card-nohome"',
+            f'    {clash}run {t}-nohome-folder "$app" --card "$out/card-nohome" --ms {p.ms} --script "$play"',
+            "    expect 'back to the menu' \"$ok\""]
+    if p.lua_mkdir:
+        out.append(f'    [ -z "$save" ] || lua_save_check "$out/card-nohome$save"{one}')
+    else:
+        out.append(f'    lua_no_file "$out/card-nohome"{shq(home)}')
+    out += ["fi", "# ---- the examples ----"]
+    return "\n".join(out) + "\n"
+
+
 # ---- writing it --------------------------------------------------------------------------
 SKIP = {".git", "build", "__pycache__", ".DS_Store", "settings.local.json", "CLAUDE.local.md"}   # and not your own Claude settings
 
@@ -1611,16 +2026,37 @@ def reshape(root, p, examples):
             break
     # src/: the plugin's main.c and icons, in place of what was there
     src = os.path.join(root, "src")
-    for f in ("main.c", "icon.txt", "file_icon.txt"):
+    for f in ("main.c", "main.lua", "icon.txt", "file_icon.txt"):
         if os.path.exists(os.path.join(src, f)):
             os.remove(os.path.join(src, f))
-    write(os.path.join(src, "main.c"), main_c(p))
+    if p.lua is None:
+        write(os.path.join(src, "main.c"), main_c(p))
+    else:
+        # the script byte for byte (or the starter), and its files where it looks for them
+        os.makedirs(src, exist_ok=True)
+        if p.lua:
+            shutil.copyfile(p.lua, os.path.join(src, "main.lua"))
+        else:
+            write(os.path.join(src, "main.lua"), starter_lua(p))
+        for full, rel in lua_src_files(p):
+            os.makedirs(os.path.dirname(os.path.join(src, rel)), exist_ok=True)
+            shutil.copyfile(full, os.path.join(src, rel))
     icon = open(p.icon).read() if os.path.isfile(p.icon) else "\n".join(ICONS[p.icon]) + "\n"
     write(os.path.join(src, "icon.txt"), icon)
     if p.opens:
         write(os.path.join(src, "file_icon.txt"), "\n".join(FILE_ICON) + "\n")
-    write(os.path.join(root, "CMakeLists.txt"), cmakelists(p))
-    write(os.path.join(root, "README.md"), readme(p))
+    if p.lua is None:
+        write(os.path.join(root, "CMakeLists.txt"), cmakelists(p))
+        write(os.path.join(root, "README.md"), readme(p))
+    else:
+        write(os.path.join(root, "CMakeLists.txt"), cmakelists_lua(p))
+        for name, given, cart in (("README.md", p.readme_src, False), ("CART-README.md", p.cart_readme_src, True)):
+            if given:
+                shutil.copyfile(given, os.path.join(root, name))
+            else:
+                write(os.path.join(root, name), readme_lua(p, cart))
+        if not os.path.exists(os.path.join(root, "RELEASE_NOTES.md")):
+            write(os.path.join(root, "RELEASE_NOTES.md"), release_notes_lua(p))
     if not examples:
         docs = [os.path.join(root, "CLAUDE.md")]
         for top in ("docs", os.path.join(".claude", "skills")):
@@ -1644,8 +2080,9 @@ def reshape(root, p, examples):
                 os.remove(os.path.join(shots, f))
     # its tests, in the models and in the simulator, and the workflow's list of them
     old_tests = []
-    for rel, block, last in ((("test", "run.sh"), test_block, r"\[ \$status = 0 \]"),
-                             (("sim", "test.sh"), sim_test_block, r"\[ \$compared = 0 \]")):
+    lua = p.lua is not None
+    for rel, block, last in ((("test", "run.sh"), test_block_lua if lua else test_block, r"\[ \$status = 0 \]"),
+                             (("sim", "test.sh"), sim_test_block_lua if lua else sim_test_block, r"\[ \$compared = 0 \]")):
         run = os.path.join(root, *rel)
         if not os.path.exists(run):
             continue
@@ -1757,7 +2194,9 @@ def interview(a):
         a.examples = ask("\nKeep examples/, the small plugins that each show one thing? y/n",
                          one_of("y", "n"), "n") == "y"
     if a.git is None:
-        a.git = ask("Make it a git repository and commit it? y/n", one_of("y", "n"), "y") == "y"
+        who = git_identity()
+        a.git = ask("Make it a git repository and commit it" + (f", as {who}" if who else "") + "? y/n",
+                    one_of("y", "n"), "y") == "y"
     p = Plugin(a)
     print(f"\n{p.name} {p.version} by {p.by} ({p.id}, {p.file}): {p.screen} screen" +
           (" with controller 2" if p.controller2 else "") + ", "
@@ -1766,6 +2205,15 @@ def interview(a):
     if ask("Write the plugin? y/n", one_of("y", "n"), "y") != "y":
         raise SystemExit(1)
     return p
+
+
+def git_identity():
+    """the name and email git would commit with here, or None"""
+    if shutil.which("git") is None:
+        return None
+    got = [subprocess.run(["git", "config", k], capture_output=True, text=True).stdout.strip()
+           for k in ("user.name", "user.email")]
+    return f"{got[0]} <{got[1]}>" if all(got) else None
 
 
 def commit(root, p):
@@ -1791,7 +2239,45 @@ def commit(root, p):
     msg = p.message or [f"Start {p.name} {p.version} from the plugin kit (tools/new-plugin.py)"]
     git("commit", "-q", *[x for m in msg for x in ("-m", m)])
     head = git("rev-parse", "--short", "HEAD")
-    return ("a new repository, " if made else "") + f"first commit {head}"
+    by = git("log", "-1", "--format=%an <%ae>")
+    return ("a new repository, " if made else "") + f"first commit {head}, by {by} (git config user.name and user.email)"
+
+
+def lua_args(a):
+    """--lua's checks and defaults, before Plugin(a)"""
+    if a.lua:
+        if not os.path.isfile(a.lua):
+            raise Bad(f"--lua {a.lua}: no such script")
+        if open(a.lua, "rb").read(4) == b"\x1bLua":
+            raise Bad(f"--lua {a.lua} is compiled Lua. The cart runs the source")
+        if a.name is None:
+            a.name = title_from(a.lua)
+    for f in a.files or []:
+        if not os.path.isfile(f):
+            raise Bad(f"--files {f}: no such file")
+    for o, f in (("--readme", a.readme), ("--cart-readme", a.cart_readme)):
+        if f and not os.path.isfile(f):
+            raise Bad(f"{o} {f}: no such file")
+    if a.screen not in ("text", "1", "screen"):
+        raise Bad("a Lua app draws with the screen kernel: leave out --screen")
+    if a.opens or a.controller2 or a.save_beside:
+        raise Bad("a Lua app is listed under Apps and opens no files: leave out --opens, --controller2 and --save-beside")
+    if a.features is None:
+        a.features = ",".join(lua_scan([a.lua] + (a.files or []) if a.lua else [])[0])
+    words = [w for w in re.split(r"[\s,]+", a.features.lower()) if w and w != "none"]
+    a.features = ",".join(sorted(set(words) | {"psram", "saves"}))        # Lua always needs these two
+    if a.play is not None:
+        a.play = check_play(a.play)
+    if a.ms is not None and not 500 <= a.ms <= 600000:
+        raise Bad("--ms is a run's length in ms, 500 to 600000")
+    if a.save is not None and not re.fullmatch(r"[A-Za-z0-9 _.\-]+(/[A-Za-z0-9 _.\-]+)*", a.save):
+        raise Bad("--save is the save's name in the app's home, like SCORES.SAV")
+    if not a.home and a.name:
+        name = check_name(a.name)
+        try:
+            a.home = check_home("/" + name)
+        except Bad:
+            a.home = "/" + (check_file(a.file) if a.file else default_file(name))
 
 
 def default_out(name):
@@ -1817,7 +2303,7 @@ def main():
                     help="with --screen frames: the console's controller 2 too (parrotcart_frames CONTROLLER2)")
     ap.add_argument("--file", help="the .CVP's name, up to 8 letters and digits (default: made from --name, "
                                    "like DKJUNIOR for Donkey Kong Junior)")
-    ap.add_argument("--features", default="", help="comma-separated (default: none)")
+    ap.add_argument("--features", help="comma-separated (default: none; with --lua, what the script calls)")
     ap.add_argument("--home", default="", help="the plugin's folder on the card, like /SWEEPER (default: none)")
     ap.add_argument("--opens", default="",
                     help="file types the menu opens with it, like '.swp .lvl'. It turns on CARD, and src/main.c "
@@ -1835,18 +2321,45 @@ def main():
     ap.add_argument("--examples", action="store_true", default=None,
                     help="keep examples/, the small plugins that each show one thing (default: left out)")
     ap.add_argument("--git", action="store_true", default=None,
-                    help="make the plugin's folder a git repository (git init, unless it is one) and commit it")
+                    help="make the plugin's folder a git repository (git init, unless it is one) and commit it, "
+                         "with your git user.name and user.email (set them first)")
     ap.add_argument("--message", action="append",
                     help="with --git: the commit's message (default: a line saying the kit started it); more than "
                          "one is a paragraph each, as git commit -m, so trailer lines go in the last")
     ap.add_argument("--force", action="store_true", help="write over src/main.c that isn't Hello, or into a folder that isn't empty")
+    lua = ap.add_argument_group("a Lua app (docs/lua.md, \"Your script as an app\")")
+    lua.add_argument("--lua", nargs="?", const="", metavar="SCRIPT",
+                     help="a Lua app: SCRIPT, byte for byte, as src/main.lua (without SCRIPT, a starter script), "
+                          "built into the plugin with parrotcart_lua(). The menu lists it under Apps. Its USB "
+                          "features are the ones the script calls, unless --features says. --home is its folder "
+                          "on the card (default: /NAME)")
+    lua.add_argument("--files", nargs="+", metavar="FILE",
+                     help="with --lua: more files for the app, scripts for require and files for file.read, "
+                          "copied into src/ where they are beside the script")
+    lua.add_argument("--play", help="with --lua: the tests' input, like '1000:joy=fire 1100:joy=' (docs/testing.md)")
+    lua.add_argument("--ms", type=int, help="with --lua: how long each test run is, in ms (default: a second after "
+                                            "--play's last event, 3000 at the least)")
+    lua.add_argument("--save", help="with --lua: the file the app saves in its home by the end of a test run, "
+                                    "for the card tests to check")
+    lua.add_argument("--clash-ok", action="store_true",
+                     help="with --lua: the tests allow three colours in an 8-pixel run (a game of lines that "
+                          "cross), and no other failure")
+    lua.add_argument("--readme", help="with --lua: README.md from this file, in place of one to fill in")
+    lua.add_argument("--cart-readme", help="with --lua: CART-README.md, the text the cart shows, from this file")
     a = ap.parse_args()
     if a.here and a.out:
         ap.error("--here or --out, not both")
+    lua_only = [o for o, v in (("--files", a.files), ("--play", a.play), ("--ms", a.ms), ("--save", a.save),
+                               ("--clash-ok", a.clash_ok), ("--readme", a.readme), ("--cart-readme", a.cart_readme))
+                if v]
+    if lua_only and a.lua is None:
+        ap.error(f"{' '.join(lua_only)}: for a Lua app, with --lua")
 
     try:
+        if a.lua is not None:
+            lua_args(a)
         a.screen = check_screen(a.screen)
-        a.features = check_features(a.features)
+        a.features = check_features(a.features or "")
         a.home = check_home(a.home)
         a.opens = check_opens(a.opens)
         a.license = check_license(a.license)
@@ -1860,6 +2373,8 @@ def main():
         if a.save_beside and not ("saves" in a.features and a.opens):
             raise Bad("--save-beside needs saves in --features and a file type in --opens: the save goes next to "
                       "the file it opens")
+        if a.name is None and a.lua is not None:
+            ap.error("--lua without a script needs --name")
         if a.name is None:
             if not sys.stdin.isatty():
                 ap.error("give --name and --by, or run it in a terminal to answer questions")
@@ -1897,6 +2412,29 @@ def main():
 
     where = os.path.relpath(root)
     print(f"{p.name}: {where}")
+    if p.lua is not None:
+        usb = [w for k, w, _ in FEATURES if k in p.features and k in HOST_FEATURES]
+        print(f"  CMakeLists.txt   {p.id} {p.version}, a Lua app in {p.home}, features: {' '.join(['PSRAM', 'CARD'] + usb)}")
+        print("  src/main.lua     " + (f"{p.lua}, byte for byte" if p.lua else
+                                       "a starter script: a square to move, beeps, and a save"))
+        for _, rel in lua_src_files(p):
+            print(f"  src/{rel:13s} built in too")
+        print("  README.md        " + (f"from {p.readme_src}" if p.readme_src else "to fill in") +
+              ", and CART-README.md " + (f"from {p.cart_readme_src}" if p.cart_readme_src else
+                                         "(the cart's text) to fill in") + f", license {p.license}")
+        print(f"  test/run.sh      tests for it: {' '.join(p.tests())} (and in sim/test.sh)" +
+              (", colour clash allowed" if p.clash_ok else ""))
+        if not p.lua_save:
+            print("                   (no --save: the card tests don't look for a save)")
+        if committed:
+            print(f"  git              {committed}")
+        print("Next steps:")
+        if root != KIT:
+            print(f"  cd {where}")
+        print("  cmake -B build -G Ninja -DPICO_SDK_PATH=$HOME/pico-sdk && ninja -C build")
+        print(f"  test/run.sh {' '.join(p.tests())}")
+        print("  sim/lua.sh src                     (in a window, see docs/simulator.md)")
+        return
     print(f"  CMakeLists.txt   {p.id} {p.version}, {p.screen} screen, features: {' '.join(p.words) or 'none'}" +
           (f", opens {' '.join(p.opens)}" if p.opens else ""))
     print("  src/main.c       each feature on the TV, with YOUR CODE where your code goes")
