@@ -25,8 +25,13 @@ are in mario.zip). Run in the plugin's folder, the tool checks it against
 CMakeLists.txt's NEEDS (or --need /ARCADE/digdug.zip). The table's set is
 the file's name (mario for mariof), so the file is the menu's either way.
 
-The game's own switches come first and the coins' after, in MAME's
-order. Names go to DIPS_NAME_MAX (11) characters and labels to DIPS_LABEL_MAX
+The game's own switches come first, the plugin's (--own) next, and the
+coins' last, in MAME's order. The plugin's settings share one more port,
+each at the next bits it needs, and the header names it (SET_dips_OWN)
+and each one's mask (SET_dips_GEAR_SHIFT), for dips_port(). Use it for
+a setting the board keeps in its NVRAM, which the plugin then writes
+there itself (Spy Hunter's coins), or for one the cabinet never had
+(its automatic gears). Names go to DIPS_NAME_MAX (11) characters and labels to DIPS_LABEL_MAX
 (17), upper case, in the font's characters. Long ones are shortened a
 step at a time ("Coins" COIN, "Credits" CRED, ", " ","), each step for all
 of a switch's labels so they read alike, the last "+70K" for "Every 70K";
@@ -37,6 +42,9 @@ run with a list, for --name and --label:
     --label "30K, 120K, Every 120K=30K,120K,+120K"
     --hide "Demo Sounds"   --show "Rack Test (Cheat)"
     --live                 the game reads its switches as it runs (no restart)
+    --own "GEAR SHIFT=RIGHT FIRE,AUTOMATIC"
+                           a setting of the plugin's, on a port of its own
+                           after MAME's (the first label is the default)
     --need PATH            the plugin's first NEEDS file (default: from ./CMakeLists.txt)
     --var NAME             the table's name (default SET_dips)
 
@@ -90,6 +98,7 @@ def main():
     ap.add_argument("--show", action="append", default=[])
     ap.add_argument("--live", action="store_true")
     ap.add_argument("--need")
+    ap.add_argument("--own", action="append", default=[])
     a = ap.parse_args()
 
     if a.xml:
@@ -155,6 +164,26 @@ def main():
     for f in kept:
         if f[0] not in tags:
             tags.append(f[0])
+    # the plugin's own settings: one more port, each at the next bits it needs, after the game's
+    own, bit = [], 0
+    for x in a.own:
+        if "=" not in x or not x.split("=", 1)[1]:
+            sys.exit('mkdips.py: --own "%s": give it as "NAME=LABEL,LABEL"' % x)
+        name, labs = x.split("=", 1)
+        labs = labs.split(",")
+        if len(labs) < 2:
+            sys.exit('mkdips.py: --own "%s": two settings at the least' % x)
+        bits = (len(labs) - 1).bit_length()
+        if bit + bits > 8:
+            sys.exit("mkdips.py: --own: the plugin's settings need more than the 8 bits of a port")
+        mask = ((1 << bits) - 1) << bit
+        own.append(("own", mask, name, [(i << bit, l, i == 0, None) for i, l in enumerate(labs)], "own"))
+        bit += bits
+    if own:
+        games = [f for f in kept if not coin.search(f[2])]
+        kept = games + own + kept[len(games):]
+        fields += own
+        tags.append("own")
     if len(tags) > 4:
         sys.exit("mkdips.py: %d ports (%s): lib/dips takes 4" % (len(tags), " ".join(tags)))
     if len(kept) > LINES_MAX:
@@ -179,6 +208,8 @@ def main():
             vals = [x for x in vals if not CHEAT.search(x[1]) or x[2]]
         nm = names.get(name) or NAMES.get(font(name)) or font(name)
         nm = font(nm)
+        if tag == "own":
+            nm = font(name)
         if len(nm) > NAME_MAX:
             problems.append("name %r (%s): %d characters, %d at most: --name \"%s=...\"" % (nm, name, len(nm), NAME_MAX, name))
         labs = [font(labels.get(l, l)) for _, l, _, _ in vals]
@@ -218,8 +249,13 @@ def main():
            *(["// The file: %s.dip (%s is a clone of %s, in its zip)." % (fileset, a.set, fileset)] if fileset != a.set else []),
            *(["// Cheats left out: " + "; ".join(cheats) + "."] if cheats else []),
            "// Command: tools/mkdips.py " + " ".join(sh(x) for x in sys.argv[1:]),
-           "#pragma once", '#include "dips/dips.h"', "",
-           "static const dips_switch_t %s_sw[] = {" % var]
+           "#pragma once", '#include "dips/dips.h"', ""]
+    if own:
+        out += ["// the plugin's own settings: their port, and each one's bits on it",
+                "#define %s_OWN %d" % (var, tags.index("own"))]
+        out += ["#define %s_%s %#04x" % (var, re.sub(r"\W+", "_", font(n)).strip("_"), m) for _, m, n, _, _ in own]
+        out += [""]
+    out += ["static const dips_switch_t %s_sw[] = {" % var]
     out += ["    " + s for s in sws]
     out += ["};", "", "static const dips_option_t %s_opt[] = {" % var]
     out += ["    " + o + "," for o in opts]

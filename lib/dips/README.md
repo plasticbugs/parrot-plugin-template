@@ -58,6 +58,17 @@ The values are MAME's port values, as the game reads its port. A plugin
 that holds its switches as MAME's defaults (`dd_dswa = 0x99`) takes the
 page's from `dips_port()`.
 
+A setting that isn't one of MAME's switches can go on the page too, with
+`--own "GEAR SHIFT=RIGHT FIRE,AUTOMATIC"` (the first label is the
+default). The plugin's settings share a port after MAME's, and the
+header names that port and each setting's bits (`mygame_dips_OWN`,
+`mygame_dips_GEAR_SHIFT`), so the plugin reads them with
+`dips_port()` like the rest. Spy Hunter keeps its coins a credit there,
+which the cabinet sets in its battery-backed RAM, and writes them into
+its NVRAM image before the board starts ("Settings kept in NVRAM",
+below). Its automatic gears are there as well, a setting the cabinet
+never had.
+
 ## The plugin's side
 
 ```cmake
