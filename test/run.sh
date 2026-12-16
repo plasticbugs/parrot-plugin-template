@@ -503,6 +503,16 @@ open(sys.argv[4], "wb").write(b"\x7fELF" + bytes(60) + bin2h_revc.build(bytes(im
        printf '%s\n' "$r" | grep -q "^ok    the workflows' tests are all in test/run.sh (game)"; then
         echo "  the standard trademark line, and the workflow's tests: they pass"
     else echo "  FAIL: check-release.py didn't pass the standard trademark line or the workflow:"; printf '%s\n' "$r" | sed 's/^/    /'; status=1; fi
+    # NEEDS after FILE_ICON (and ROOM after README): each key's words are its
+    # own, so the icon is checked, not "icon.txt /BIOS/game.rom"
+    cp "$kit/src/icon.txt" "$o/icon.txt"
+    printf 'cvcart_plugin(game ID dev.game NAME "Game" VERSION 1.0.0 BY "Dev" OPENS .gam\n    FILE_ICON icon.txt NEEDS /BIOS/game.rom /BIOS/two.rom README README.md ROOM 4096)\nparrotcart_frames(game)\n' > "$o/CMakeLists.txt"
+    r=$(python3 -I "$check" --no-github "$o") || true
+    if printf '%s\n' "$r" | grep -q '^ok    FILE_ICON icon.txt' &&
+       printf '%s\n' "$r" | grep -q '^ok    NEEDS /BIOS/game.rom /BIOS/two.rom'; then
+        echo "  NEEDS after FILE_ICON: both read right"
+    else echo "  FAIL: check-release.py misread NEEDS after FILE_ICON:"; printf '%s\n' "$r" | sed 's/^/    /'; status=1; fi
+    printf 'parrotcart_frames(game)\n' > "$o/CMakeLists.txt"
 fi
 if wanted arcade; then
     # lib/arcade as an arcade plugin uses it (test/arcade/main.c): three

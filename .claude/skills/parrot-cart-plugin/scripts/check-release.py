@@ -68,14 +68,24 @@ def cmake_call(text):
     return re.findall(r'"[^"]*"|\S+', body)
 
 
-KEYS = {"ID", "NAME", "VERSION", "BY", "HOME", "OPENS", "USES", "ICON", "FILE_ICON", "README", "FILE",
-        "CLOCK", "HEAP", "XIP"}     # (cvplugin.cmake's cmake_parse_arguments: keep them the same)
+KEYS = {"ID", "NAME", "VERSION", "BY", "HOME", "OPENS", "USES", "NEEDS", "ICON", "FILE_ICON", "README", "FILE",
+        "CLOCK", "ROOM", "HEAP", "XIP"}     # (cvplugin.cmake's cmake_parse_arguments: keep them the same)
 
 
-def cmake_fields(words):
+def sdk_keys(root):
+    """the keys the plugin's own sdk/ copy of cvplugin.cmake takes, so a key a newer kit adds isn't
+    read as the words of the one before it"""
+    p = os.path.join(root, "sdk", "firmware", "revc", "sdk", "cvplugin.cmake")
+    if not os.path.exists(p):
+        return set()
+    m = re.search(r'cmake_parse_arguments\(P((?:\s+"[A-Z_;]*")+)', open(p, encoding="utf-8").read())
+    return set(re.findall(r"[A-Z_]+", m.group(1))) if m else set()
+
+
+def cmake_fields(words, keys=KEYS):
     f, key = {}, None
     for w in words[1:]:
-        if w in KEYS:
+        if w in keys:
             key = w
             f.setdefault(key, [])
         elif key:
@@ -97,7 +107,7 @@ def check_cmake(root, owner=False):
     if not words:
         fail("CMakeLists.txt has no cvcart_plugin() call")
         return None, None
-    f, target = cmake_fields(words)
+    f, target = cmake_fields(words, KEYS | sdk_keys(root))
     pid = f.get("ID", "")
     if not re.fullmatch(r"[a-z0-9_-]+(\.[a-z0-9_.-]+)+", pid) or len(pid) > 32:
         fail(f"ID {pid!r}: it's developer.pluginname, lower case, digits, . - _, up to 32 characters")
@@ -132,6 +142,8 @@ def check_cmake(root, owner=False):
     check_opens(f.get("OPENS", "").split())
     if "OPENS" in f and "FILE_ICON" not in f:
         warn("OPENS without FILE_ICON: its files get the plain file icon")
+    if "NEEDS" in f:
+        check_needs(f["NEEDS"].split())
     if "README" not in f:
         warn("no README in cvcart_plugin(): the cart's details page will have no text")
     return f, target
@@ -152,6 +164,20 @@ def check_opens(exts):
         warn(f"OPENS {' '.join(exts)} lists one twice (case doesn't count)")
     else:
         ok(f"OPENS {' '.join(exts)}")
+
+
+def check_needs(paths):
+    """NEEDS: up to 4 paths from the card's top folder, each once (mkcvp.py's rules; the build stops on
+    them too)"""
+    bad = [p for p in paths if not p.startswith("/") or len(p) > 47 or "//" in p
+           or p.rsplit("/", 1)[-1] in ("", ".", "..") or any(not 32 <= ord(c) < 127 for c in p)]
+    if not paths or bad:
+        fail(f"NEEDS {' '.join(bad) or 'with no path'}: each is a path from the card's top folder, "
+             "like /BIOS/game.rom, 47 characters at most (ASCII)")
+    elif len(paths) > 4 or len({p.lower() for p in paths}) < len(paths):
+        fail(f"NEEDS {' '.join(paths)}: up to 4 paths, each once")
+    else:
+        ok(f"NEEDS {' '.join(paths)}")
 
 
 def check_icon(path, what):
