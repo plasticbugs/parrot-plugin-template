@@ -202,6 +202,40 @@ mc_written_put(&bg, addr, data);          // with every write the tap logs
 mc_written_dump(dump, &bg);               // rebuilt: in the record
 ```
 
+Some machines give Lua no save items at all. MAME 0.288's `intv` has
+the Intellivision's RAM as `0/m_ram8` and `0/m_ram16`, but `intvoice`
+and `intvecs` (the same console with the Intellivoice, and with the ECS)
+list no items on `:`, so an `item` line for them stops. A `range` line
+can't read it either, because it reads bytes: on a bus that is 16 bits
+a word, as the CP1610's, MAME's `read_u8` and `read_range` give each
+word's high byte only. So read such RAM through the bus in a script of
+your own (`-lua`, "Scripts of your own" below), a word at a time at each
+frame's end, and write it to a file beside the dump:
+
+```lua
+-- ramtap.lua: the RAM at $0200-$035F each frame, 2 bytes a word, to RAM_OUT
+local out = assert(io.open(assert(os.getenv("RAM_OUT"), "ramtap.lua: RAM_OUT"), "wb"))
+local space = manager.machine.devices[":maincpu"].spaces["program"]
+local stop = emu.add_machine_stop_notifier(function() out:close() end)
+return { stop = stop, frame = function(n)
+    local t = {}
+    for a = 0x200, 0x35f do
+        local v = space:read_u16(a)
+        t[#t + 1] = string.char(v & 0xff, v >> 8)
+    end
+    out:write(table.concat(t))
+end }
+```
+
+`frame(n)` runs at each frame's end with the dump's records, so the
+file's frame n is the dump's. Returning `stop` keeps the notifier, which
+closes the file when MAME stops. The model writes the same bytes each
+frame, and a few lines of Python compare the two files a frame at a
+time. The Intellivision plugin does this with `test/intv/ramtap.lua`
+and `ramcmp.py`. Read only RAM this way, as with a `range` line: a read
+through the bus goes through the handlers, and one with a side effect
+sends MAME's run another way.
+
 ## The input script and when inputs land
 
 Script lines are `frame name hex`, held from that frame on. The name is
