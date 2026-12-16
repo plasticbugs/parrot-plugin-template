@@ -35,6 +35,12 @@ import wavlevel  # noqa: E402  (the same band, window and silence rule)
 Z80_HZ = 3579545
 FRAME_T = 262 * 228
 NOWAIT_T, NOWAIT2_T, NMI_T = 354, 533, 105
+# a sound byte, as gbkernel.asm's header counts it and a console runs it:
+# OTIR's 23 with the M1 waits, and about 29 more while the sound chip's
+# READY holds the Z80. MAME 0.288 holds it 28, 51 a byte, so its recording
+# of back-to-back lists is 0.5 to 0.8% shorter (porting.md, "Lists back to
+# back"). The levels come out the same either way
+PSG_BYTE_T = 52
 START_T, START2_T = 480, 660
 STEP_T = 64                       # an output sample every 64 cycles: 55,930 a second
 # MAME's recording of the cart's lists, in dBFS, against the levels' units
@@ -121,8 +127,8 @@ def events(recs):
             elif op == 2:
                 n = b[i + 1]
                 for k in range(n):
-                    ev.append((t0 + t + 75 + 51 * k, b[i + 2 + k]))
-                t += 75 + 51 * n
+                    ev.append((t0 + t + 75 + PSG_BYTE_T * k, b[i + 2 + k]))
+                t += 75 + PSG_BYTE_T * n
                 i += 2 + n
             elif op == 3:
                 t += 114
