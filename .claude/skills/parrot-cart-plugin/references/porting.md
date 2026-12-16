@@ -947,7 +947,8 @@ an `item` for a member), so a difference shows the frame it starts.
   compare the part before the first colon (`grep -v '^--'
   trace-maincpu.txt | cut -d: -f1`), from the frame the compare says
   first differs. The first different line is the bug. `-dasm TAG FIRST
-  LAST` adds MAME's disassembly of that CPU.
+  LAST` adds MAME's disassembly of that CPU. Give it the compare's
+  `-media`, `-lua` and `-cfg` too, or its run goes another way.
 - **Compare**: `tools/mame-compare` (its README). A description file
   names the CPUs' registers, the memory ranges and shares to dump at
   each VBLANK, the inputs a script can press, and the addresses whose

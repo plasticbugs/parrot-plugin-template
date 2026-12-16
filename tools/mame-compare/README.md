@@ -109,6 +109,16 @@ Difficulty and Ghost Names are: MAME passes over a line of the wrong
 type without saying so, and the run has MAME's default for it. Dig Dug's `test/dd/compare.sh` makes
 one from `DD_DSW`.
 
+`-cfg DIR` takes a folder instead, and puts each of its `.cfg` files in
+the run's cfg folder under its own name: the system's `SYSTEM.cfg`, and
+`default.cfg` if you have one. A folder with no `.cfg` file in it stops
+the script. A console's controller settings go in the same file: the
+Intellivision plugin's tests set the hand controllers' disc to digital
+this way (`type="CONFIG"` on `:iopt_left_ctrl:handctrl:OPTIONS`).
+`mame-trace.sh` takes `-cfg` too and passes it on, so a trace runs with
+the settings of the compare it follows. Without them its run goes
+another way from the first frame the game reads them.
+
 ## The description
 
 One line each, `#` to the end of a line is a comment, and a part's name
@@ -572,6 +582,11 @@ It checks that:
   `-media` with 14 options that would change how MAME runs (`fullscreen`,
   `window`, `video`, `seconds_to_run`, `rompath`, `debug`, ...).
   `mame-trace.sh -media` passes them on, headless
+- `mame-dump.sh -cfg` puts a file in MAME's cfg folder as the system's,
+  or a folder's `.cfg` files under their own names, and stops on a folder
+  with none. `mame-trace.sh -cfg` does the same in each of its runs, from
+  a relative path with a space in a name, and stops on a cfg that isn't
+  there
 
 ## How it was proven
 

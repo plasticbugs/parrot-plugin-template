@@ -22,6 +22,9 @@
 #                      game.col, -media exp sgm). Again for more
 #   -hash DIR          MAME's hash folder, as mame-dump.sh
 #   -lua FILE          a Lua script of yours, as mame-dump.sh. Again for more
+#   -cfg FILE|DIR      MAME's cfg file for the system, or a folder of them, as
+#                      mame-dump.sh (DIP switches, a controller's settings), so
+#                      the traces run with the compare's settings
 #
 # OUTDIR gets trace-TAG.txt for each CPU, dasm-TAG-FIRST-LAST.txt for each
 # dasm, and the run's mame.dump, mame.taps and mame.done.
@@ -34,14 +37,14 @@
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
 die() { echo "mame-trace.sh: $*" >&2; exit 2; }
-[ $# -ge 2 ] || die "usage: mame-trace.sh DESC OUTDIR [-roms ZIP]... [-from F] [-frames N] [-cpu TAG[=REG:SIZE,...]]... [-dasm TAG FIRST LAST]... [-script FILE] [-loops] [-seconds N] [-media OPT VALUE]... [-hash DIR] [-lua FILE]..."
+[ $# -ge 2 ] || die "usage: mame-trace.sh DESC OUTDIR [-roms ZIP]... [-from F] [-frames N] [-cpu TAG[=REG:SIZE,...]]... [-dasm TAG FIRST LAST]... [-script FILE] [-loops] [-seconds N] [-media OPT VALUE]... [-hash DIR] [-lua FILE]... [-cfg FILE|DIR]"
 desc=$1; out=$2; shift 2
 [ -f "$desc" ] || die "no description $desc"
 abs() { (cd "$(dirname "$1")" && echo "$(pwd)/$(basename "$1")"); }
 desc=$(abs "$desc")
 nl='
 '
-roms=; from=0; frames=; cpus=; nocpu=; dasm=; script=; loops=; secs=; media=
+roms=; from=0; frames=; cpus=; nocpu=; dasm=; script=; loops=; secs=; media=; cfg=
 while [ $# -gt 0 ]; do
     case $1 in
     -roms) [ $# -ge 2 ] && [ -f "$2" ] || die "-roms needs a zip"; roms="$roms -roms $(abs "$2")"; shift 2 ;;
@@ -62,6 +65,8 @@ while [ $# -gt 0 ]; do
     -lua) [ $# -ge 2 ] && [ -f "$2" ] || die "-lua needs a Lua file"
         case $2 in *"$nl"*) die "-lua: a new line" ;; esac
         media="${media:+$media$nl}-lua$nl$(abs "$2")"; shift 2 ;;
+    -cfg) [ $# -ge 2 ] && { [ -f "$2" ] || [ -d "$2" ]; } || die "-cfg needs a cfg file or a folder of them"
+        cfg=$(abs "$2"); shift 2 ;;
     *) die "what is $1?" ;;
     esac
 done
@@ -112,7 +117,7 @@ EOF
     MC_TRACE="$here/trace.lua" MC_TRACE_CPUS="$these" MC_TRACE_FROM="$from" \
         MC_TRACE_DASM="$([ -z "$first" ] && echo "$dasm")" MC_TRACE_LOOPS="$loops" \
         "$here/mame-dump.sh" "$desc" "$run/dump" $roms -frames "$frames" -pixevery 0 -debug \
-        ${script:+-script "$script"} ${secs:+-seconds "$secs"} "$@" > /dev/null) || { status=1; break; }
+        ${script:+-script "$script"} ${secs:+-seconds "$secs"} ${cfg:+-cfg "$cfg"} "$@" > /dev/null) || { status=1; break; }
     if [ -z "$first" ]; then
         first=$run
         for x in dump taps done; do [ ! -f "$run/dump/mame.$x" ] || cp "$run/dump/mame.$x" "$out/"; done

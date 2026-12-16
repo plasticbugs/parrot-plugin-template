@@ -18,10 +18,12 @@
 #    passes every headless flag and a time limit, and copies the zips in
 #    (the set as SYSTEM.zip, wherever it comes); -media passes a cartridge
 #    and a slot before them, and refuses options that would change how MAME
-#    runs; -hash and -lua reach MAME and dump.lua.
+#    runs; -hash and -lua reach MAME and dump.lua; -cfg puts a cfg file, or
+#    a folder's, in MAME's cfg folder.
 # 6. mame-trace.sh, with a stand-in `mame` that runs the fake MAME with a
 #    fake debugger (as MAME 0.288's: tracelog writes for the CPU it shows),
-#    writes each CPU's trace with its registers, a run each, and the dasm.
+#    writes each CPU's trace with its registers, a run each, and the dasm;
+#    -media and -cfg reach each run's MAME.
 #
 # Everything goes in a temporary folder. Exit status 1 on the first failure.
 set -e
@@ -144,7 +146,9 @@ off = sum(p['size'] for p in d['parts'][:-1])          # (background is the last
 img = compare.rebuild(compare.taps(sys.argv[4]), 'bg', 0xC000, 0xC03F, 0x55, max(dump))
 sys.exit(0 if all(dump[f][off:off + 64] == img[f] for f in dump) else 1)
 PY
-FAKE_MODE=notifier run_mame "$work/n" "$work/video.desc" || fail "dump.lua without register_frame_done"
+# (a FAKE_ setting for one function call goes in a subshell, here and below: sh
+# keeps an assignment made before a function's name after the function returns)
+(FAKE_MODE=notifier run_mame "$work/n" "$work/video.desc") || fail "dump.lua without register_frame_done"
 cmp -s "$work/v/mame.dump" "$work/n/mame.dump" && ok "without register_frame_done, dump.lua keeps a frame notifier: the same dump" ||
     fail "dump.lua with a frame notifier"
 gc=$(FAKE_MODE=gc "$work/lua_host" "$st/fake_mame.lua" "$st/gc_check.lua" 2>&1)
@@ -202,7 +206,7 @@ import sys; sys.path.insert(0, '$kit/tools'); import png256
 w, h, rows = png256.read('$1')
 sys.exit(0 if (w, h) == ($2, $3) and rows[$5][$4] == (9, 0, 4) else 1)"
 }
-FAKE_ROT=90 run_mame "$work/r" "$desc" || fail "dump.lua with a ROT90 screen"
+(FAKE_ROT=90 run_mame "$work/r" "$desc") || fail "dump.lua with a ROT90 screen"
 [ "$(cat "$work/r/mame.rot")" = "rot 90" ] || fail "mame.rot for ROT90: $(cat "$work/r/mame.rot")"
 python3 -I "$here/pix2png.py" "$work/r/mame.pix" "$work/pr" --prefix m > "$work/pr.txt"
 grep -q "(turned as mame.rot says)" "$work/pr.txt" && pngat "$work/pr/m00004.png" 4 6 3 5 &&
@@ -211,7 +215,7 @@ python3 -I "$here/pix2png.py" "$work/r/mame.pix" "$work/p0" --rot 0 --prefix m >
 pngat "$work/p0/m00004.png" 6 4 5 0 && ok "pix2png.py --rot 0: the bitmap as it is" || fail "pix2png.py --rot 0"
 python3 -I "$here/pix2png.py" "$work/a/model.pix" "$work/pn" --prefix m > /dev/null
 pngat "$work/pn/m00004.png" 6 4 5 0 && ok "pix2png.py: a .pix with no .rot isn't turned (as before)" || fail "pix2png.py without a .rot"
-FAKE_ROT="90 flipx" run_mame "$work/rf" "$desc" || fail "dump.lua with a mirrored screen"
+(FAKE_ROT="90 flipx" run_mame "$work/rf" "$desc") || fail "dump.lua with a mirrored screen"
 python3 -I "$here/pix2png.py" "$work/rf/mame.pix" "$work/pf" --prefix m > /dev/null
 [ "$(cat "$work/rf/mame.rot")" = "rot 90 flipx" ] && pngat "$work/pf/m00004.png" 4 6 0 5 &&
     ok "rot 90 flipx: the axes swapped, nothing else" || fail "pix2png.py with rot 90 flipx"
@@ -238,7 +242,11 @@ cat > "$work/bin/mame" <<'EOF'
 #!/bin/sh
 { echo "SDL_VIDEODRIVER=$SDL_VIDEODRIVER"; for a in "$@"; do echo "$a"; done; } > "$MC_OUT/args.txt"
 printf '%s\n' "$MC_LUA" > "$MC_OUT/lua.txt"
-while [ $# -gt 0 ]; do [ "$1" = -rompath ] && { ls "$2" > "$MC_OUT/rompath.txt"; cat "$2/fakeboard.zip" > "$MC_OUT/set.txt"; }; shift; done
+while [ $# -gt 0 ]; do
+    [ "$1" = -rompath ] && { ls "$2" > "$MC_OUT/rompath.txt"; cat "$2/fakeboard.zip" > "$MC_OUT/set.txt"; }
+    if [ "$1" = -cfg_directory ]; then for f in "$2"/*; do [ ! -f "$f" ] || echo "$(basename "$f"): $(cat "$f")"; done > "$MC_OUT/cfg.txt"; fi
+    shift
+done
 [ -n "$FAKE_MAME_FAIL" ] || echo "frames $MC_FRAMES" > "$MC_OUT/mame.done"
 EOF
 chmod +x "$work/bin/mame"
@@ -303,6 +311,25 @@ for o in fullscreen window nomaximize video videodriver sound seconds_to_run not
 done
 [ -z "$refused" ] && ok "mame-dump.sh -media refuses options that would change how MAME runs (-fullscreen, -video, ...)" ||
     fail "mame-dump.sh -media let through:$refused"
+# -cfg: a file goes in as SYSTEM.cfg, a folder's .cfg files under their own names
+mkdir -p "$work/w/cfg dir" "$work/w/no cfg"
+echo '<dips one/>' > "$work/w/dips.cfg"
+echo '<dips two/>' > "$work/w/cfg dir/fakeboard.cfg"
+echo '<keys/>' > "$work/w/cfg dir/default.cfg"
+echo notes > "$work/w/cfg dir/notes.txt"
+(cd "$work/w" && PATH="$work/bin:$PATH" "$here/mame-dump.sh" "$desc" "$work/w/outc" -roms some-set.zip -cfg dips.cfg) > /dev/null &&
+    (cd "$work/w" && PATH="$work/bin:$PATH" "$here/mame-dump.sh" "$desc" "$work/w/outc2" -roms some-set.zip -cfg "cfg dir") > /dev/null &&
+    [ "$(cat "$work/w/outc/cfg.txt")" = "fakeboard.cfg: <dips one/>" ] &&
+    [ "$(cat "$work/w/outc2/cfg.txt")" = "default.cfg: <keys/>${nl}fakeboard.cfg: <dips two/>" ] &&
+    ok "mame-dump.sh -cfg: a file as the system's cfg, a folder's .cfg files under their names" ||
+    fail "mame-dump.sh -cfg: $(cat "$work/w/outc/cfg.txt" "$work/w/outc2/cfg.txt" 2>&1)"
+set +e
+PATH="$work/bin:$PATH" "$here/mame-dump.sh" "$desc" "$work/w/outc3" -roms "$work/w/some-set.zip" -cfg "$work/w/no cfg" \
+    > /dev/null 2> "$work/w/nocfg.txt"
+got=$?
+set -e
+[ $got = 2 ] && grep -q "no .cfg files in" "$work/w/nocfg.txt" && ok "mame-dump.sh -cfg: a folder with no .cfg files stops it" ||
+    fail "mame-dump.sh -cfg of an empty folder: exit $got"
 
 # ---- mame-trace.sh with a stand-in mame that runs the fake, with its debugger
 mkdir -p "$work/bin2"
@@ -310,6 +337,10 @@ cat > "$work/bin2/mame" <<'STANDIN'
 #!/bin/sh
 { echo "run"; echo "SDL_VIDEODRIVER=$SDL_VIDEODRIVER"; for a in "$@"; do echo "$a"; done; } >> "$FAKE_ARGS_LOG"
 debug=; for a in "$@"; do [ "$a" = -debug ] && debug=1; done
+prev=; for a in "$@"; do
+    if [ "$prev" = -cfg_directory ]; then for f in "$a"/*; do [ ! -f "$f" ] || echo "cfg $(basename "$f"): $(cat "$f")"; done >> "$FAKE_ARGS_LOG"; fi
+    prev=$a
+done
 FAKE_DEBUG=$debug exec "$FAKE_LUA_HOST" "$FAKE_MAME" "$FAKE_DUMP_LUA"
 STANDIN
 chmod +x "$work/bin2/mame"
@@ -346,7 +377,7 @@ trace "$work/tr0" -frames 2 -cpu :audiocpu=SP:2 -cpu :maincpu > /dev/null 2>&1 |
     ok "from power on, the registers are the sound CPU's from its first instruction (the debugger's first stop doesn't take them)" ||
     { fail "a trace from power on"; head -3 "$work/tr0"/trace-*.txt; }
 set +e
-FAKE_UNSTEADY=1 trace "$work/tru" -frames 2 > "$work/tru.txt" 2>&1; got=$?
+(FAKE_UNSTEADY=1 trace "$work/tru" -frames 2) > "$work/tru.txt" 2>&1; got=$?
 set -e
 [ $got = 1 ] && grep -q "dumped other bytes than the first" "$work/tru.txt" &&
     ok "mame-trace.sh fails when its runs don't dump the same (exit 1)" || { fail "unsteady runs: exit $got"; cat "$work/tru.txt"; }
@@ -355,6 +386,18 @@ set -e
     ! grep -qx -- -fullscreen "$work/args.log" && grep -qxF -- -nomaximize "$work/args.log" &&
     ok "mame-trace.sh -media: passed on to MAME, a file as a full path, still headless" ||
     { fail "mame-trace.sh -media"; cat "$work/args.log"; }
+(cd "$work/w" && trace "$work/trc" -frames 2 -cfg dips.cfg) > "$work/trc.txt" 2>&1 &&
+    [ "$(grep -c '^cfg ' "$work/args.log")" = 2 ] && [ "$(grep -cx 'cfg fakeboard.cfg: <dips one/>' "$work/args.log")" = 2 ] &&
+    (cd "$work/w" && trace "$work/trc2" -frames 2 -cfg "cfg dir") > "$work/trc.txt" 2>&1 &&
+    [ "$(grep -c '^cfg ' "$work/args.log")" = 4 ] && [ "$(grep -cx 'cfg default.cfg: <keys/>' "$work/args.log")" = 2 ] &&
+    [ "$(grep -cx 'cfg fakeboard.cfg: <dips two/>' "$work/args.log")" = 2 ] && ! grep -qx -- -fullscreen "$work/args.log" &&
+    ok "mame-trace.sh -cfg: the cfg file, or a folder's, in both runs' cfg folders (a relative path, a space in a name)" ||
+    { fail "mame-trace.sh -cfg"; cat "$work/trc.txt" "$work/args.log"; }
+set +e
+trace "$work/trx" -frames 2 -cfg "$work/w/nope.cfg" > "$work/trx.txt" 2>&1; got=$?
+set -e
+[ $got = 2 ] && grep -q -- "-cfg needs a cfg file" "$work/trx.txt" && ok "mame-trace.sh -cfg: a cfg that isn't there stops it" ||
+    { fail "mame-trace.sh -cfg of nothing: exit $got"; cat "$work/trx.txt"; }
 trace "$work/trd" -cpu none -dasm :maincpu 0x8000 0x800f > /dev/null 2>&1 && [ ! -e "$work/trd/trace-maincpu.txt" ] &&
     [ -s "$work/trd/dasm-maincpu-8000-800F.txt" ] && ok "mame-trace.sh -cpu none: the dasm only" || fail "mame-trace.sh -cpu none"
 mkdir -p "$work/te"

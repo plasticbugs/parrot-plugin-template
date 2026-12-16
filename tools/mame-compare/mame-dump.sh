@@ -24,13 +24,15 @@
 #   -lua FILE      a Lua script of yours, run once in MAME after dump.lua
 #                  has set up (a bank switch MAME lacks, a button held at
 #                  power on): README.md, "Scripts of your own". Again for more
-#   -cfg FILE      MAME's cfg file for the system (its DIP switches, as
+#   -cfg FILE|DIR  MAME's cfg file for the system (its DIP switches, as
 #                  MAME keeps a change made in its menu), into the run's cfg
-#                  folder: <port tag=":DSWA" type="DIPSWITCH" mask="192"
-#                  defvalue="128" value="192" />. type is DIPSWITCH for a
-#                  <dipswitch> of mame -listxml and CONFIG for a
-#                  <configuration> (Pac-Man's Difficulty and Ghost Names):
-#                  MAME ignores a line of the wrong type without a word
+#                  folder as SYSTEM.cfg: <port tag=":DSWA" type="DIPSWITCH"
+#                  mask="192" defvalue="128" value="192" />. type is
+#                  DIPSWITCH for a <dipswitch> of mame -listxml and CONFIG
+#                  for a <configuration> (Pac-Man's Difficulty and Ghost
+#                  Names): MAME ignores a line of the wrong type without a
+#                  word. A folder: each of its .cfg files goes in under its
+#                  own name (SYSTEM.cfg, default.cfg)
 #   -media OPT VALUE
 #                  MAME's -OPT VALUE: a media or slot option of the system, as
 #                  -media cart game.col or -media exp sgm (a ColecoVision with
@@ -47,7 +49,7 @@
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
 die() { echo "mame-dump.sh: $*" >&2; exit 2; }
-[ $# -ge 2 ] || die "usage: mame-dump.sh DESC OUTDIR [-roms ZIP]... [-frames N] [-script FILE] [-pixevery N] [-wav FILE] [-debug] [-seconds N] [-media OPT VALUE]... [-cfg FILE] [-hash DIR] [-lua FILE]..."
+[ $# -ge 2 ] || die "usage: mame-dump.sh DESC OUTDIR [-roms ZIP]... [-frames N] [-script FILE] [-pixevery N] [-wav FILE] [-debug] [-seconds N] [-media OPT VALUE]... [-cfg FILE|DIR] [-hash DIR] [-lua FILE]..."
 desc=$1; out=$2; shift 2
 [ -f "$desc" ] || die "no description $desc"
 abs() { (cd "$(dirname "$1")" && echo "$(pwd)/$(basename "$1")"); }
@@ -82,7 +84,7 @@ $2"; shift 2 ;;
     -wav) wav=$2; shift 2 ;;
     -debug) debug=1; shift ;;
     -seconds) secs=$2; shift 2 ;;
-    -cfg) cfg=$2; shift 2 ;;
+    -cfg) [ $# -ge 2 ] || die "-cfg needs a cfg file or a folder of them"; cfg=$2; shift 2 ;;
     -hash) [ $# -ge 2 ] && [ -d "$2" ] || die "-hash needs MAME's hash folder"; hash=$(cd "$2" && pwd); shift 2 ;;
     -lua) [ $# -ge 2 ] && [ -f "$2" ] || die "-lua needs a Lua file"
         case $2 in *"$nl"*) die "-lua: a new line in its path" ;; esac
@@ -105,7 +107,11 @@ fps=$(field fps)
 [ -n "$fps" ] || fps=60
 [ -n "$secs" ] || secs=$(awk -v f="$frames" -v r="$fps" 'BEGIN { printf "%d", f / r + 30.999 }')
 [ -z "$script" ] || [ -f "$script" ] || die "no script $script"
-[ -z "$cfg" ] || [ -f "$cfg" ] || die "no cfg $cfg"
+[ -z "$cfg" ] || [ -f "$cfg" ] || [ -d "$cfg" ] || die "no cfg $cfg"
+if [ -d "$cfg" ]; then
+    n=0; for f in "$cfg"/*.cfg; do [ ! -f "$f" ] || n=$((n + 1)); done
+    [ $n -gt 0 ] || die "no .cfg files in $cfg"
+fi
 
 mkdir -p "$out"
 out=$(cd "$out" && pwd)
@@ -123,7 +129,11 @@ done
 # (none named SYSTEM.zip: the first is the set's)
 [ -f "$rp/$system.zip" ] || cp "$(printf '%s\n' "$roms" | sed -n '/./{p;q;}')" "$rp/$system.zip"
 mkdir "$rp/cfg" "$rp/nvram" "$rp/snap"
-[ -z "$cfg" ] || cp "$cfg" "$rp/cfg/$system.cfg"
+if [ -d "$cfg" ]; then
+    for f in "$cfg"/*.cfg; do [ ! -f "$f" ] || cp "$f" "$rp/cfg/"; done
+elif [ -n "$cfg" ]; then
+    cp "$cfg" "$rp/cfg/$system.cfg"
+fi
 
 # the -media options, as arguments (before the headless flags, so those win)
 set --
