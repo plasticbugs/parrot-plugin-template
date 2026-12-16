@@ -18,6 +18,8 @@ their own terms:
 | `lib/mb88/` | the Fujitsu MB88xx MCUs, from MAME 0.288's `src/devices/cpu/mb88xx/mb88xx.cpp` (Ernesto Corvi), in C | BSD 3-Clause (`lib/mb88/LICENSE`) |
 | `lib/namco/` | Namco's 06XX, 51XX, 53XX and 54XX, from MAME 0.288's `src/mame/namco/namco06.cpp`, `namco51.cpp` (Mike Harris, Aaron Giles), `namco53.cpp` and `namco54.cpp` (Aaron Giles), in C; `proof/board.c` from `galaga.cpp` (Nicola Salmoria) | BSD 3-Clause (`lib/namco/LICENSE`) |
 | `lib/er2055/` | the GI ER-2055 EAROM, from MAME 0.288's `src/devices/machine/er2055.cpp` (Aaron Giles), in C | BSD 3-Clause (`lib/er2055/LICENSE`) |
+| `lib/sp0256/` | the GI SP0256 speech chip and the Intellivoice's SPB640 FIFO, from MAME 0.288's `src/devices/sound/sp0256.cpp` (Joseph Zbiciak, Tim Lindner), in C | BSD 3-Clause (`lib/sp0256/LICENSE`) |
+| `lib/cp1610/` | the GI CP1610, the Intellivision's CPU, from MAME 0.288's `src/devices/cpu/cp1610/cp1610.cpp` (Frank Palazzolo), in C | BSD 3-Clause (`lib/cp1610/LICENSE`) |
 | `lib/sp0250/` | the SP0250 speech chip, from MAME 0.288's `src/devices/sound/sp0250.cpp` (Olivier Galibert), in C | BSD 3-Clause (`lib/sp0250/LICENSE`) |
 | `lib/ay8910/` | the AY-3-8910 and YM2149, from MAME 0.288's `src/devices/sound/ay8910.cpp` (Couriersud), in C | BSD 3-Clause (`lib/ay8910/LICENSE`) |
 | `lib/wsg/` | Namco's wavetable sound chips (the 3-voice WSG, the 15XX and the CUS30), from MAME 0.288's `src/devices/sound/namco.cpp` (Nicola Salmoria, Aaron Giles), in C | BSD 3-Clause (`lib/wsg/LICENSE`) |
