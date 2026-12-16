@@ -23,6 +23,7 @@ to the plugin's sources, or include it where its README says.
 | `wsg/` | Namco's wavetable sound chips: the 3-voice WSG (Pac-Man, Galaga), the 15XX (Mappy) and the CUS30 (Rolling Thunder) | BSD 3-Clause (MAME) |
 | `resnet/` | a board's colours from its resistors: MAME's `compute_resistor_weights` and `combine_weights`, so a driver's palette code ports as it is | BSD 3-Clause (MAME) |
 | `m6809/` | the 6809 | BSD 3-Clause (MAME) |
+| `cp1610/` | the GI CP1610, the Intellivision's CPU | BSD 3-Clause (MAME) |
 | `m6800/` | the 6800, 6802 and 6808 | BSD 3-Clause (MAME) |
 | `m6502/` | the NMOS 6502, with MAME's cycles and interrupt timing, and a proof board: Asteroids Deluxe | BSD 3-Clause (MAME) |
 | `pokey/` | Atari's POKEY: sound, timers, pots, keyboard and RANDOM, with a fast way through quiet clocks | BSD 3-Clause (MAME) |
@@ -63,6 +64,10 @@ with the 53XX and the EAROM added for Dig Dug. `namco/proof/` runs
 Galaga's and Dig Dug's boards on them against MAME 0.288: every byte of
 every frame, and the MCUs' traces instruction by instruction. Their
 READMEs say how.
+
+`cp1610/` came from the Intellivision plugin. The plugin built on it
+makes the same `INTV.CVP`, and it matches MAME frame by frame. Its
+README says how.
 
 `sp0256/` came from the ADAM plugin's speech card, with the
 Intellivoice's FIFO port added from the same MAME file. It makes the

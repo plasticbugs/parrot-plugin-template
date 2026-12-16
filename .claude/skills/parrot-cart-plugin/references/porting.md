@@ -1455,7 +1455,7 @@ came to 139 KB of code, which left the plugin 99 KB over its RAM.
 Marked `__attribute__((noinline, noclone))`, each instruction's function
 is there once, and the switch calls it with its registers: the core
 came to 27 KB, and as the CPU is a small part of each frame's time the
-speed didn't show.
+speed didn't show (`lib/cp1610` has it as a macro, `CP1610_INLINE`).
 `arm-none-eabi-nm -S --size-sort` on the ELF shows a core grown this
 way: one huge function (the opcode switch) and few small ones. A hot
 instruction or two can keep `inline` when armcount says they matter.
