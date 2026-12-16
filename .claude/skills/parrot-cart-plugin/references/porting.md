@@ -1171,7 +1171,10 @@ mame.wav cart.s16`, where `mame.wav` is MAME's `-wavwrite` and
 gives both levels, the lag, the correlation and how far the difference
 is under MAME's. Popeye's are 0.977 and 13.4 dB. Two runs silent all
 through, such as an attract mode, count as a match. If only one is
-silent, it fails.
+silent, it fails. It averages a WAV's channels. MAME gives each speaker
+its own, so for a machine with a speaker for each sound (`intvoice`:
+the Intellivision on channel 0, the Intellivoice on 1) give
+`--channels sum` for the mix, or `--channels 1` for the voice alone.
 
 A Namco board's wavetable chip (the 3-voice WSG of Pac-Man and Galaga,
 Mappy's 15XX, Rolling Thunder's CUS30) is `lib/wsg`. Give it each

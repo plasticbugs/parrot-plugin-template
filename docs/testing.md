@@ -452,6 +452,15 @@ It lines the two up, then gives each one's level, the lag, the
 correlation and how far the difference is under MAME's sound
 (`lib/ay8910/README.md`, "Against MAME's sound").
 
+MAME's recording has a channel for each speaker, unmixed, in the order
+`mame -listxml SYSTEM` lists the speakers. `samplecmp.py` averages a
+WAV's channels, which is right for a stereo game's left and right. A
+machine with a second speaker for another sound plays the two added
+together: MAME's `intvoice` has the Intellivision's sound on channel 0
+and the Intellivoice's on channel 1. Give `--channels sum` for the mix
+the cart plays, or `--channels 1` for one channel alone. Averaged, the
+mix comes out at half its level, so the gain is half what it should be.
+
 ## Fast enough on the cart
 
 The models and the simulator run far faster than the cart's M33, so they
