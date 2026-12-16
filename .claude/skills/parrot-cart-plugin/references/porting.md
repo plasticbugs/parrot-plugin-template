@@ -136,6 +136,18 @@ with runs of the picture between them to fill the time. `lib/arcade`
 builds such lists for an arcade plugin, with the picture and the DAC
 (its README).
 
+A back-to-back list may write registers in its blank part: a register
+is safe wherever the beam is, and costs 114 cycles. Its first sample
+then waits for them (`arc_pcm_list_regs()`). A register write shows from
+the line the beam is on, so a change can tear one TV frame.
+
+Going back to plain lists: the first list after the samples starts
+straight after the last one, not in the vertical blank, and if it runs
+over the NMI the next starts straight after it too. So make the two
+lists after the samples sound only, with an empty blank part
+(`arc_list_after()`); the next one starts at an NMI as a plain list
+should. `lib/arcade`'s screen does this itself.
+
 How long to make a list: count its commands by the header's costs, from
 its first command. MAME 0.288 runs a sound byte a cycle faster than the
 header counts, and the kernel takes 459 cycles between back-to-back
@@ -462,10 +474,15 @@ their READMEs have the code a board needs.
 - **The sound.** `lib/ay2sn` turns the machine's chips into the frame's
   SN76489 bytes: an MSX's AY and SCC, or what a ColecoVision game writes
   to its SN76489 with the Super Game Module's AY on top, on the one chip
-  the console has. It works once a frame, so samples played through the
-  volume registers (speech, drums) are lost. For those, the sample path
-  above ("The sound") needs lists back to back, which `mirror_frame()`
-  doesn't make yet.
+  the console has, and an Intellivision's AY-3-8914 (`ay2sn_8914()`). It
+  works once a frame, so samples played through the volume registers
+  (speech, drums) are lost. `lib/volpcm` follows those volumes and makes
+  them samples, and `lib/sp0256` is a speech card's chip. Either plays in
+  lists back to back (above, "Lists back to back"), with the picture
+  between the samples: `mirror_pcm_list()` (`tms9918/mirrorpcm.h`) while
+  they play, then two `arc_list_after()` lists, then `mirror_frame()`
+  again. A list with samples carries about a third of a plain list's
+  video RAM. `lib/nescv` does the same with `-DNESCV_PCM`.
 - **MAME's drivers**, at 0.288 (`tools/mame-src.sh get PATH`):
   - `src/mame/coleco/coleco.cpp`: the BIOS at `0000`-`1FFF`, 1K of RAM
     at `6000` mirrored to `7FFF`, the cartridge from `8000`; ports `80`

@@ -29,9 +29,9 @@ to the plugin's sources, or include it where its README says.
 | `pokey/` | Atari's POKEY: sound, timers, pots, keyboard and RANDOM, with a fast way through quiet clocks | BSD 3-Clause (MAME) |
 | `avgdvg/` | Atari's vector generators (the DVG and the AVGs), and their lines on the console's bitmap | BSD 3-Clause (MAME) |
 | `discrete/` | some of MAME's discrete sound nodes: RC and active filters, LFSR noise, square waves, sample-and-hold | BSD 3-Clause (MAME) |
-| `nescv/` | a frame plugin's picture encoder: an emulator's picture as the frame kernel's lists, a band at a time | LGPL 2.1 (the NES plugin) |
+| `nescv/` | a frame plugin's picture encoder: an emulator's picture as the frame kernel's lists, a band at a time, with samples too (`NESCV_PCM`) | LGPL 2.1 (the NES plugin) |
 | `arcade/` | an arcade plugin's lists with samples, DAC, picture, loop, coin, and ROMs from the card, and the picture put right after a byte the console misread | MIT |
-| `tms9918/` | for a machine with the console's video chip (ColecoVision, MSX1, SG-1000): that machine's TMS9918A with its status byte, and its video RAM and registers copied to the console's a list at a time, healed after a misread | MIT |
+| `tms9918/` | for a machine with the console's video chip (ColecoVision, MSX1, SG-1000): that machine's TMS9918A with its status byte, and its video RAM and registers copied to the console's a list at a time, healed after a misread, with samples too (lists back to back) | MIT |
 | `ay2sn/` | a machine's AY-3-8910, AY-3-8914, SCC or SN76489 played on the console's SN76489, worked out once a frame | MIT |
 | `volpcm/` | samples a program makes by writing an SN76489's or an AY's volumes thousands of times a second, for lists back to back | MIT |
 | `dips/` | an arcade board's DIP switches on a settings page (keypad 3), by MAME's names, kept on the card as `<set>.dip` (`USES dips`); `tools/mkdips.py` makes the table from MAME; `dips_frame()` runs the page in the plugin's loop | MIT |
@@ -137,8 +137,6 @@ docs say how to do it today, the item says where.
 - A stack bigger than 4 KB (`references/sdk-api.md`, "PSRAM and the
   heap").
 - Characters past 126 in the 6x8 font, such as the Apple's MouseText.
-- A builder for lists of samples on `tms9918/`'s mirror, so a plugin
-  needn't reach into the mirror's fields.
 - A speech or sample DAC with a gain setting in `lib/`. The SCUMM plugin
   has one.
 - A menu over a frame plugin's picture, beyond `dips/`'s settings page.
