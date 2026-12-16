@@ -371,7 +371,8 @@ A model that runs a frame plugin's machine, and its mirror
 (`lib/tms9918`'s `mirror_frame()`), makes the lists the plugin would send
 the console. Written to `lists.bin`, as `test/host/host.c` writes a
 plugin's, `tools/mame-replay.sh` plays them to the SDK's real frame
-kernel in MAME, and `tools/listlevel.py` says how loud they are. So the
+kernel in MAME, `tools/listlevel.py` says how loud they are, and
+`tools/listflips.py` how many new pictures they show each second. So the
 console's side is checked over the same frames as the machine's.
 `mame_compare.h` writes the records:
 

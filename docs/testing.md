@@ -532,6 +532,24 @@ lists gives the pictures drawn in 30 seconds. `GLOBAL+OFFSET:SIZE`
 reads a struct's member (`--print zxpic_stats+0:4`, its first
 `uint32_t`).
 
+The models' runs can count pictures too. `test/run.sh` leaves the lists
+a plugin sent in `lists.bin`, and `tools/listflips.py` counts the new
+pictures in them, in all and in each second:
+
+```sh
+python3 tools/listflips.py "${TMPDIR:-/tmp}/parrotcart-test/myplugin/lists.bin"
+python3 tools/listflips.py --from 5 out/lists.bin      # from 5 seconds on
+```
+
+A new picture is a list that changes video register 2, the name table's
+address. That is how `lib/nescv` and the menu's Game Boy mode show a
+picture they wrote out of sight. A plugin that writes the names the TV
+shows in place (`lib/arcade`'s screen, `lib/tms9918`'s mirror) has no
+flips, and the tool says so. It counts the models' pictures. A plugin
+that spends a list's time by the clock draws fewer of them in the
+models than on the cart (above), so count its pictures with a bench and
+`--print`.
+
 A plugin also does work before its first list: reading the ROMs,
 decoding the graphics, making tables. The cart's watchdog and the
 console wait for none of it, and a step that runs long without calling

@@ -54,3 +54,5 @@ printf '#include "dips/dipsarc.h"\n' > "$out/dipsarc.c"
 $cc $flags -I"$kit/lib" -I"$sdk" -I"$sdk/../midihello" -c "$out/dipsarc.c" -o "$out/dipsarc.o"
 # tools/samplecmp.py, which lib/ay8910's README uses: on made-up sound
 python3 -I "$kit/tools/samplecmp.py" --self-test
+# tools/listflips.py, which counts lib/nescv's flips in a lists.bin: on made-up lists
+python3 -I "$kit/tools/listflips.py" --self-test
