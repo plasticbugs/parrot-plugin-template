@@ -18,6 +18,7 @@ to the plugin's sources, or include it where its README says.
 | `namco/` | Namco's custom I/O chips on the three-Z80 boards (Galaga, Dig Dug): the 06XX bus and NMI timer, the 51XX inputs and coins, the 53XX DIP switches, the 54XX sound controller | BSD 3-Clause (MAME) |
 | `er2055/` | the GI ER-2055 EAROM, 64 bytes of high scores and settings (Dig Dug, Atari boards) | BSD 3-Clause (MAME) |
 | `sp0250/` | the GI SP0250 speech chip | BSD 3-Clause (MAME) |
+| `sp0256/` | the GI SP0256 speech chip (the AL2's allophones, the Intellivoice's 012 and SPB640 FIFO) | BSD 3-Clause (MAME) |
 | `ay8910/` | the AY-3-8910 and YM2149, any number, as MAME 0.288 makes them, the cart's samples from them, and outputs through a board's resistors | BSD 3-Clause (MAME) |
 | `wsg/` | Namco's wavetable sound chips: the 3-voice WSG (Pac-Man, Galaga), the 15XX (Mappy) and the CUS30 (Rolling Thunder) | BSD 3-Clause (MAME) |
 | `resnet/` | a board's colours from its resistors: MAME's `compute_resistor_weights` and `combine_weights`, so a driver's palette code ports as it is | BSD 3-Clause (MAME) |
@@ -61,6 +62,11 @@ with the 53XX and the EAROM added for Dig Dug. `namco/proof/` runs
 Galaga's and Dig Dug's boards on them against MAME 0.288: every byte of
 every frame, and the MCUs' traces instruction by instruction. Their
 READMEs say how.
+
+`sp0256/` came from the ADAM plugin's speech card, with the
+Intellivoice's FIFO port added from the same MAME file. It makes the
+same samples as the plugin's copy with both real ROMs. Its README says
+how.
 
 `z80lite/` came from the Neo Geo Pocket Color plugin's sound CPU. It is
 a third the size of `z80/`, but it runs whole instructions, so it can't
