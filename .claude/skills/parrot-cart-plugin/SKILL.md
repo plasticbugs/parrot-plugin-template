@@ -118,7 +118,10 @@ tools/new-plugin.py --name "Star Sweeper" --by "Ann Lee" --id annlee.starsweeper
   any plugin (it runs, RESET gets back to the menu, the card stays
   clean). They're named after the `.CVP` (`SWEEPER.CVP`: `sweeper`,
   `sweeper-usb`, `sweeper-card`). Add your plugin's own expectations to
-  them as you go.
+  them as you go. The Build workflow runs `test/run.sh --plugin`, the
+  tests in the plugin's part of `test/run.sh` under any name, so tests
+  you replace them with need no change there; change `sim/test.sh`'s
+  part to match (`docs/testing.md`).
 - `--git` runs `git init` (unless the folder is a repository already)
   and commits the new plugin, so the user's first change has something
   to diff against. It uses their git name and email.
@@ -184,7 +187,8 @@ ninja -C build        # the last line names the .CVP, its version and its size
 `test/run.sh NAME` runs the plugin against models of the console, the
 card and USB, then plays what it sent to the real Z80 kernel in MAME and
 compares pictures pixel for pixel (`docs/testing.md`). A plugin made by
-`new-plugin.py` already has its block in `test/run.sh`. Without MAME,
+`new-plugin.py` already has its block in `test/run.sh`, and
+`test/run.sh --plugin` runs all of the plugin's. Without MAME,
 `NO_MAME=1 test/run.sh NAME` runs the rest. If you run MAME yourself,
 keep it headless the way `tools/mame-replay.sh` does. The MAME step
 needs the ColecoVision BIOS, `coleco.zip`, which the kit can't include.

@@ -309,9 +309,6 @@ class Plugin:
             names.append(self.test + "-open")
         return names
 
-    def ci_tests(self):
-        return self.tests()     # (the card's tests make FAT32 MBR images, which Linux makes too: dosfstools, mtools)
-
 
 def c_str(s):
     return s.replace("\\", "\\\\").replace('"', '\\"')
@@ -1361,7 +1358,7 @@ def readme(p):
             "```sh", "cmake -B build -G Ninja \\", "  -DPICO_SDK_PATH=$HOME/pico-sdk", "ninja -C build", "```", "",
             "- docs/getting-started.md: installing the tools, and using the card",
             "- docs/features.md: the features and how to use them",
-            f"- docs/testing.md: `test/run.sh {' '.join(p.ci_tests())}` tries it on a model of the console",
+            "- docs/testing.md: `test/run.sh --plugin` tries it on a model of the console",
             "- docs/simulator.md: `sim/run.sh src` plays it in a window, with sound and controls",
             "- docs/release-checklist.md: what to check before you tag a release", ""]
     return "\n".join(out)
@@ -1590,6 +1587,13 @@ def kit_links(text):
     return "\n".join(out)
 
 
+def test_names(text):
+    """the tests in a test/run.sh or sim/test.sh, as they find them: each name given to wanted as
+    a command, outside comments (`if wanted NAME; then`, `if wanted a || wanted b; then`)"""
+    text = re.sub(r"^[ \t]*#[^\n]*", "", text, flags=re.M)
+    return set(re.findall(r"""(?:^|[;&|{!]|then|do|if)[ \t]*wanted[ \t]+["']?([A-Za-z0-9_-]+)""", text, re.M))
+
+
 def kit_tests(root):
     """the tests test/run.sh and sim/test.sh have besides the plugin's own"""
     names = set()
@@ -1597,7 +1601,7 @@ def kit_tests(root):
         path = os.path.join(root, *rel)
         if os.path.exists(path):
             s = re.sub(r"# ---- the plugin in src/.*?# ---- the examples ----\n", "", open(path).read(), flags=re.S)
-            names |= set(re.findall(r"^\s*if wanted (\S+); then", s, re.M))
+            names |= test_names(s)
     return names
 
 
@@ -1652,7 +1656,7 @@ def reshape(root, p, examples):
         s = open(run).read()
         m = re.search(r"# ---- the plugin in src/.*?\n(.*?)# ---- the examples ----\n", s, re.S)
         if m:
-            old_tests += re.findall(r"^if wanted (\S+); then", m.group(1), re.M)
+            old_tests += sorted(test_names(m.group(1)))
             s = s[:m.start()] + block(p) + s[m.end():]
             if not examples:
                 e = re.search(r"(# ---- the examples ----\n)(.*?)(?=^" + last + ")", s, re.S | re.M)
@@ -1664,16 +1668,17 @@ def reshape(root, p, examples):
     if os.path.exists(wf):
         s = open(wf).read()
 
+        # (--plugin: the tests in test/run.sh's plugin part, whatever they come to be named)
         def tests_line(m):
-            words = [w for w in m.group(2).split() if w not in old_tests and (examples or w in p.ci_tests())]
-            return m.group(1) + " ".join(p.ci_tests() + words)
+            words = [w for w in m.group(2).split() if w not in old_tests and w != "--plugin" and examples]
+            return m.group(1) + " ".join(["--plugin"] + words)
         s = re.sub(r"(NO_MAME=1 test/run\.sh )([^\n]*)", tests_line, s)
         write(wf, s)
         run = os.path.join(root, "test", "run.sh")
         if os.path.exists(run):
-            defined = set(re.findall(r"^if wanted (\S+); then", open(run).read(), re.M))
+            defined = test_names(open(run).read())
             called = {w for m in re.finditer(r"NO_MAME=1 test/run\.sh ([^\n]*)", s) for w in m.group(1).split()}
-            missing = sorted(called - defined)
+            missing = sorted(called - defined - {"--plugin"})
             if missing:
                 raise SystemExit(f"new-plugin.py: the workflow runs tests test/run.sh doesn't have: {' '.join(missing)}")
 
@@ -1911,7 +1916,7 @@ def main():
     if root != KIT:
         print(f"  cd {where}")
     print("  cmake -B build -G Ninja -DPICO_SDK_PATH=$HOME/pico-sdk && ninja -C build")
-    print(f"  test/run.sh {' '.join(p.tests())}")
+    print("  test/run.sh --plugin               (its tests: " + " ".join(p.tests()) + ")")
     print("  sim/run.sh src                     (in a window, see docs/simulator.md)")
 
 

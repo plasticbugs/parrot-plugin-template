@@ -1,7 +1,8 @@
 #!/bin/sh
 # test/run.sh -- everything about the kit that a Mac can check.
 #
-#   test/run.sh [example ...]      default: the template's plugin and every example
+#   test/run.sh [test ...]         default: the template's plugin and every example
+#   test/run.sh --plugin [test ...]  the plugin's own tests (and those named)
 #
 # For each plugin:
 #   1. its own main.c is built for the Mac and run against models of the
@@ -31,13 +32,28 @@ set -e
 kit=$(cd "$(dirname "$0")/.." && pwd)
 out=${TMPDIR:-/tmp}/parrotcart-test
 mkdir -p "$out"
-# a name that isn't a test here would run nothing and pass: say so instead
-names=$(sed -n 's/^if wanted \([A-Za-z0-9_-]*\);.*/\1/p' "$0" | sort -u)
+# The tests: each name given to wanted as a command, outside comments (`if
+# wanted NAME; then`, `if wanted a || wanted b; then`, `wanted NAME &&`).
+# --plugin: the ones in the plugin's part, between "# ---- the plugin in
+# src/" and "# ---- the examples ----". A name that isn't a test here would
+# run nothing and pass: say so instead.
+test_names() {
+    grep -v '^[[:space:]]*#' | grep -oE '(^|[;&|{!]|then|do|if)[[:space:]]*wanted[[:space:]]+["'"'"']?[A-Za-z0-9_-]+' |
+        sed 's/.*wanted[[:space:]][[:space:]]*["'"'"']*//' | sort -u
+}
+names=$(test_names < "$0")
+plugin_names=$(sed -n '/^# ---- the plugin in src\//,/^# ---- the examples ----/p' "$0" | test_names)
+asked=
 for want in "$@"; do
+    if [ "$want" = --plugin ]; then
+        [ -n "$plugin_names" ] || { echo "test/run.sh: --plugin, but the plugin's part has no tests" >&2; exit 2; }
+        asked="$asked $plugin_names"; continue
+    fi
     printf '%s\n' "$names" | grep -qx -- "$want" || {
         echo "test/run.sh: no test called \"$want\". The tests:" $names >&2
         exit 2
     }
+    asked="$asked $want"
 done
 nl='
 '
@@ -137,7 +153,7 @@ log_check() (
 )
 
 wanted() { [ -z "$ONLY" ] && return 0; case " $ONLY " in *" $1 "*) return 0 ;; esac; return 1; }
-ONLY="$*"
+ONLY=$(echo $asked)
 
 # The card helpers leave the caller's variables alone: each runs in a
 # subshell, ( ... ), so the names it uses are its own, and a check that
@@ -488,7 +504,7 @@ open(sys.argv[4], "wb").write(b"\x7fELF" + bytes(60) + bin2h_revc.build(bytes(im
     # goes red), and a README that names a game's owner
     mkdir -p "$o/.github/workflows" "$o/test"
     printf '      - run: NO_MAME=1 test/run.sh game game-usb\n' > "$o/.github/workflows/build.yml"
-    printf 'if wanted game; then\n    :\nfi\n' > "$o/test/run.sh"
+    printf 'if %s game; then\n    :\nfi\n' wanted > "$o/test/run.sh"
     printf '# Game\n\nGalaga is a trademark of Namco. The game is Namco'"'"'s.\n' > "$o/README.md"
     r=$(python3 -I "$check" --no-github "$o") || true
     if printf '%s\n' "$r" | grep -q "^FAIL  the workflows run tests test/run.sh doesn't have: game-usb" &&
@@ -503,6 +519,21 @@ open(sys.argv[4], "wb").write(b"\x7fELF" + bytes(60) + bin2h_revc.build(bytes(im
        printf '%s\n' "$r" | grep -q "^ok    the workflows' tests are all in test/run.sh (game)"; then
         echo "  the standard trademark line, and the workflow's tests: they pass"
     else echo "  FAIL: check-release.py didn't pass the standard trademark line or the workflow:"; printf '%s\n' "$r" | sed 's/^/    /'; status=1; fi
+    # --plugin in a workflow: the tests in test/run.sh's plugin part, however
+    # they're written (`if wanted a || wanted b`, indented)
+    w=wanted
+    printf '# ---- the plugin in src/ ----\nif %s game || %s game-two; then\n    if %s game-two; then :; fi\nfi\n# ---- the examples ----\n' \
+        $w $w $w > "$o/test/run.sh"
+    printf '      - run: NO_MAME=1 test/run.sh --plugin\n' > "$o/.github/workflows/build.yml"
+    r=$(python3 -I "$check" --no-github "$o") || true
+    if printf '%s\n' "$r" | grep -q "^ok    the workflows' tests are all in test/run.sh (game game-two)"; then
+        echo "  --plugin, and tests not on a plain if-wanted line: found"
+    else echo "  FAIL: check-release.py didn't read --plugin or the tests:"; printf '%s\n' "$r" | sed 's/^/    /'; status=1; fi
+    printf '# ---- the plugin in src/ ----\n# ---- the examples ----\n' > "$o/test/run.sh"
+    r=$(python3 -I "$check" --no-github "$o") || true
+    if printf '%s\n' "$r" | grep -q "^FAIL  the workflows run test/run.sh --plugin, but test/run.sh's plugin part"; then
+        echo "  --plugin with no tests in the plugin's part: it fails, as it should"
+    else echo "  FAIL: check-release.py passed --plugin with no plugin tests:"; printf '%s\n' "$r" | sed 's/^/    /'; status=1; fi
     # NEEDS after FILE_ICON (and ROOM after README): each key's words are its
     # own, so the icon is checked, not "icon.txt /BIOS/game.rom"
     cp "$kit/src/icon.txt" "$o/icon.txt"

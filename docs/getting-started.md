@@ -165,7 +165,7 @@ same basic shape. `examples/README.md` lists what each example shows, and
 
 ```sh
 sim/run.sh src             # your plugin in a window, with sound and controls
-test/run.sh hello          # your plugin, on a model of the console
+test/run.sh --plugin       # your plugin, on a model of the console
 tools/screenshot.sh shot.png src 3000 "500:joy=up 1000:key=5"
 ```
 

@@ -13,6 +13,7 @@
 #
 #   sim/test.sh                 everything
 #   sim/test.sh sound sd-card   just those
+#   sim/test.sh --plugin        the plugin's own (its part below)
 #
 # The names: hello screen sound usb-gamepad usb-keyboard-mouse usb-midi-out
 # sd-card open-file frames samples two-controllers psram lua vdp usb
@@ -31,7 +32,27 @@ for p in python3 python; do "$p" -c 'import sys' >/dev/null 2>&1 && { py=$p; bre
 [ -n "$py" ] || { echo "sim/test.sh: needs Python 3"; exit 2; }
 case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) windows=1 ;; *) windows=0 ;; esac
 status=0
-ONLY="$*"
+# the tests, as test/run.sh finds them: each name given to wanted as a
+# command; --plugin, the ones in the plugin's part
+test_names() {
+    grep -v '^[[:space:]]*#' | grep -oE '(^|[;&|{!]|then|do|if)[[:space:]]*wanted[[:space:]]+["'"'"']?[A-Za-z0-9_-]+' |
+        sed 's/.*wanted[[:space:]][[:space:]]*["'"'"']*//' | sort -u
+}
+names=$(test_names < "$0")
+plugin_names=$(sed -n '/^# ---- the plugin in src\//,/^# ---- the examples ----/p' "$0" | test_names)
+asked=
+for want in "$@"; do
+    if [ "$want" = --plugin ]; then
+        [ -n "$plugin_names" ] || { echo "sim/test.sh: --plugin, but the plugin's part has no tests" >&2; exit 2; }
+        asked="$asked $plugin_names"; continue
+    fi
+    printf '%s\n' "$names" | grep -qx -- "$want" || {
+        echo "sim/test.sh: no test called \"$want\". The tests:" $names >&2
+        exit 2
+    }
+    asked="$asked $want"
+done
+ONLY=$(echo $asked)
 wanted() { [ -z "$ONLY" ] && return 0; case " $ONLY " in *" $1 "*) return 0 ;; esac; return 1; }
 fail() { echo "  FAIL: $*"; status=1; }
 compared=0

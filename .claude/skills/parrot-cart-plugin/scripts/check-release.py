@@ -330,18 +330,32 @@ def check_trademarks(root, f):
 
 
 # ---- the Build workflow -----------------------------------------------------------------
+def test_names(text):
+    """the tests in a test/run.sh or sim/test.sh: each name given to wanted as a command, outside
+    comments (`if wanted NAME; then`, `if wanted a || wanted b; then`), as the scripts find them"""
+    text = re.sub(r"^[ \t]*#[^\n]*", "", text, flags=re.M)
+    return set(re.findall(r"""(?:^|[;&|{!]|then|do|if)[ \t]*wanted[ \t]+["']?([A-Za-z0-9_-]+)""", text, re.M))
+
+
+def plugin_part(text):
+    """the plugin's part of a test/run.sh or sim/test.sh, which --plugin runs"""
+    m = re.search(r"^# ---- the plugin in src/.*?$(.*?)^# ---- the examples ----", text, re.M | re.S)
+    return m.group(1) if m else ""
+
+
 def wanted_names(path):
-    """the tests a test/run.sh or sim/test.sh has: its `if wanted NAME; then` lines"""
+    """the tests a test/run.sh or sim/test.sh has, and the plugin's own among them"""
     if not os.path.exists(path):
-        return None
-    return set(re.findall(r"^\s*if wanted (\S+); then", open(path, encoding="utf-8", errors="replace").read(), re.M))
+        return None, None
+    text = open(path, encoding="utf-8", errors="replace").read()
+    return test_names(text), test_names(plugin_part(text))
 
 
 def check_workflow(root):
     """the tests .github/workflows/ name must be test/run.sh's (it stops at an unknown one, and the
     Build check is red), and the plugin's tests in sim/test.sh must be test/run.sh's too (a test the
     template wrote that the plugin doesn't have fails there)"""
-    run = wanted_names(os.path.join(root, "test", "run.sh"))
+    run, own = wanted_names(os.path.join(root, "test", "run.sh"))
     if run is None:
         return
     wf = os.path.join(root, ".github", "workflows")
@@ -350,6 +364,12 @@ def check_workflow(root):
         if name.endswith((".yml", ".yaml")):
             for m in re.finditer(r"(?<![\w/])test/run\.sh((?:[ \t]+[A-Za-z0-9_.-]+)*)", open(os.path.join(wf, name)).read()):
                 called |= set(m.group(1).split())
+    if "--plugin" in called:
+        called.discard("--plugin")
+        if not own:
+            fail("the workflows run test/run.sh --plugin, but test/run.sh's plugin part (after \"# ---- the "
+                 "plugin in src/\") has no tests")
+        called |= own
     missing = sorted(called - run)
     if missing:
         fail(f"the workflows run tests test/run.sh doesn't have: {' '.join(missing)} (it has: {' '.join(sorted(run))})")
@@ -358,10 +378,9 @@ def check_workflow(root):
     sim = os.path.join(root, "sim", "test.sh")
     if os.path.exists(sim):
         text = open(sim, encoding="utf-8", errors="replace").read()
-        m = re.search(r"^# ---- the plugin in src/.*?$(.*?)^# ----", text, re.M | re.S)
-        if m:
-            theirs = set(re.findall(r"^\s*if wanted (\S+); then", m.group(1), re.M))
-            extra = sorted(theirs - run)
+        part = plugin_part(text)
+        if part:
+            extra = sorted(test_names(part) - run)
             if extra:
                 fail(f"sim/test.sh tests the plugin as {' '.join(extra)}, which test/run.sh doesn't have: the "
                      "template's tests, left over? Make sim/test.sh's plugin part match test/run.sh's")

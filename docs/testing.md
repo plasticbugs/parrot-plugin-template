@@ -5,6 +5,7 @@
 ```sh
 test/run.sh                    # the template's plugin and every example
 test/run.sh hello sound        # some of them
+test/run.sh --plugin           # your plugin's own tests
 NO_MAME=1 test/run.sh          # without the MAME step
 ```
 
@@ -78,15 +79,27 @@ folder of `MAME_ROMPATH`.
 
 To test your plugin this way, add a block for it to `test/run.sh` by
 copying the `hello` one. A plugin made by `tools/new-plugin.py` already
-has a block. A test is a block that starts at the beginning of a line
-with `if wanted NAME; then` and ends with its `fi`. `test/run.sh NAME`
-knows its tests by that line alone, and `tools/new-plugin.py` finds the
-plugin's by it too. So give each test a block of its own, written that
-way: a second `run` inside another test's block (as `arcade-late` is in
-`arcade`'s) runs with that test and isn't a name you can ask for. A
-block that starts any other way (`if wanted a || wanted b`, or indented)
-runs in a full run, but `test/run.sh a` stops with "no test called". You
-can also run it by hand. The script's events are listed
+has a block. A test is a name given to `wanted`: `if wanted NAME; then`
+and its `fi`, or `if wanted a || wanted b; then`, or `wanted NAME &&`,
+indented or not. `test/run.sh NAME` knows the tests by those names, as
+`sim/test.sh`, `tools/new-plugin.py` and `check-release.py` do. Write
+the name out, not in a variable, or none of them sees it. A second
+`run` inside another test's block (as `arcade-late` is in `arcade`'s)
+runs with that test and isn't a name you can ask for, unless its own
+`if wanted` names it too:
+
+```sh
+if wanted game || wanted game-level2; then
+    if wanted game; then run game "$kit/src" 'note "Level 1"'; fi
+    if wanted game-level2; then PC_SCRIPT="..." run game-level2 "$kit/src" 'note "Level 2"'; fi
+fi
+```
+
+`test/run.sh --plugin` runs the tests in the plugin's part of the
+script, between `# ---- the plugin in src/` and `# ---- the
+examples ----`, whatever they're called, and `sim/test.sh --plugin`
+does the same for its part. You can also run a test by hand. The
+script's events are listed
 at the top of `test/host/host.c`, and the USB ones are in
 docs/features.md:
 
@@ -283,12 +296,25 @@ pads, your computer's MIDI ports, and a folder as the SD card
 few extra words for the keyboard, mouse and pads, and `sim/test.sh` runs
 every example that way.
 
-A plugin's tests are in three places, and they go together. The
-template's tests (named after the `.CVP`, from `tools/new-plugin.py`)
-are in `test/run.sh`, in the plugin's part of `sim/test.sh`, and in the
-Build workflow's list of `test/run.sh` names. When you replace them with
-new tests, change all three. `check-release.py` stops a release when the
-workflow or `sim/test.sh` names a test `test/run.sh` doesn't have.
+A plugin's tests are in two places, and they go together: its part of
+`test/run.sh` and its part of `sim/test.sh`. The template's (named after
+the `.CVP`, from `tools/new-plugin.py`) are in both. The Build workflow
+runs `test/run.sh --plugin`, so it runs whatever is in the plugin's
+part, under any name. When you replace the template's tests with your
+own, change `sim/test.sh`'s part as well: a test the template wrote
+there runs the plugin with what the template's plugin did, and fails.
+`check-release.py` stops a release when the workflow or `sim/test.sh`
+names a test `test/run.sh` doesn't have. A plugin made before
+`--plugin` lists its tests by name in the workflow; that still works,
+and `--plugin` in their place keeps the list from going stale.
+
+Tests that need the user's files (a BIOS, ROMs, games) skip themselves
+on GitHub's runners, as in "Files you can't put in the repository"
+above, so `--plugin` runs them all there and each one that can't run
+says so in a line. A plugin whose every test needs such files still
+needs one that runs without them: the plugin's own message for a missing
+file, and RESET back to the menu. `sim/test.sh`'s part needs only that
+one, if the simulator has nothing more to show.
 
 `sim/test.sh` compares each run's picture and log with the `test/run.sh`
 run of the same name. A run on a card is the exception. The simulator's
