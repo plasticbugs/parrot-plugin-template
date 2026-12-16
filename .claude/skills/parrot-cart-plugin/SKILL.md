@@ -199,7 +199,10 @@ When it works in the simulator, give the user `sim/run.sh src` (or
 `sim/lua.sh src/main.lua --run`) to play it themselves with the keyboard
 or a pad, and the `.CVP` to copy into `/PLUGINS` on the card. An arcade
 game goes in `/PLUGINS/ARCADE`, where the cart's other arcade plugins
-are, so they share the ARCADE row on Home. To hand over a build, lay it
+are, so they share the ARCADE row on Home, and an emulator of another
+console or computer goes in `/PLUGINS/SYSTEMS`. Anything else (a tool,
+a game of its own) stays loose in `/PLUGINS`, in Apps. Say which in the
+README. To hand over a build, lay it
 out like the card in a folder of its own: `PLUGINS/ARCADE/GAME.CVP`, the
 files it reads in its `HOME` folder if the user gave you theirs, a
 `SHA256SUMS`, and a short text of what to copy and what to try.
@@ -302,9 +305,9 @@ won't forgive. Each one has a reason.
 
 ## Pictures and sound
 
-- The visible area is about 240 of the 256 pixels across on most TVs,
-  so keep text and controls at least 8 pixels from the left and right
-  edges.
+- A TV may hide up to about 15 of the 256 pixels at each side (none of
+  the 192 lines), so keep text and controls at least 16 pixels from the
+  left and right edges (`references/porting.md`, "The picture").
 - `cvs_line()` and `canvas_text()` use an 8x8 font (`font8.h`) that has
   upper case, digits and some punctuation, ASCII 32 to 95. These aren't
   in it and draw as `?`: `" $ % ; < = > @ [ \ ] ^`. Write `'` for a

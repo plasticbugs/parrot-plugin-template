@@ -279,6 +279,36 @@ plugin calls it (and leave it out when the plugin has its own copy in
 
 Match entries by `e.crc` against the CRCs in MAME's driver for the game.
 
+A game someone zipped (`Game (USA).zip` holding `Game (USA).int` and
+maybe a text file) has no CRC to look for, and `swzip_entry()` gives no
+names. Each entry's name is in its local header, just before the bytes
+`e.data` points at, so a plugin can read it there and take the entry
+with an extension it opens:
+
+```c
+// the name of an entry swzip_entry() gave, cut to fit name[max]: its length, or -1
+static int zip_name(const uint8_t *zip, const swzip_entry_t *e, char *name, int max) {
+    if (!e->data || e->data - zip < 30) return -1;
+    for (const uint8_t *p = e->data - 30; p >= zip; p--) {
+        const unsigned nl = p[26] | p[27] << 8, xl = p[28] | p[29] << 8;
+        if (p[0] == 'P' && p[1] == 'K' && p[2] == 3 && p[3] == 4 && p + 30 + nl + xl == e->data) {
+            const int k = (int)nl < max - 1 ? (int)nl : max - 1;
+            memcpy(name, p + 30, k);
+            name[k] = 0;
+            return k;
+        }
+    }
+    return -1;
+}
+```
+
+Without a name to go by, the game's own first bytes can say (a header,
+a magic number), and the biggest entry is a fair last guess: the
+Intellivision plugin takes the biggest. The whole zip has to be in RAM
+for `swzip_entry()`, and the entry inflated beside it, so check both
+sizes against your buffers before reading (a game of 64K in a zip of 40K
+needs 104K).
+
 `swzip_read()` doesn't return until the whole entry is out, and it has no
 progress call, so a big entry (a few hundred K) holds up the task
 function and RESET for that long. Take big entries at the start, where

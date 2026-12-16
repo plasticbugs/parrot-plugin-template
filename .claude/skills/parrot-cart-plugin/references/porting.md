@@ -209,6 +209,33 @@ picture.
   as the emulator draws, or only the columns that changed
   (`nescv_band_cols()`), and build it with `NESCV_FAST_KEYS`. It's LGPL
   2.1, so a plugin that uses it credits it and links to its source.
+- **Another chip's pixels at another width**: a machine whose video
+  chip's pixels are wider or narrower than the TMS9918's can still go
+  through `lib/nescv`, as a bitmap. Make each band of 8 lines 256 of the
+  console's pixels wide yourself, at whatever scale fits, in the
+  console's colours, and give it to `nescv_band(e, row, band, 256,
+  NULL)` (`NULL`: the bytes are already the console's colours, the
+  faster path); nescv picks two colours a run and keeps its cell cache
+  as for tiles. The Intellivision's STIC has 160 pixels at 3.58 MHz to
+  the TMS9918's 5.37, so each pair of its pixels is three of the
+  console's (the first twice): 240 wide at x 8-247, its lines one to
+  one, with the border's colour in the 8 columns at each side. Where
+  the two grids meet unevenly, a cell holds parts of two of the chip's
+  tiles, so it repeats less often than the chip's own tiles do and the
+  cache gets fewer hits: watch `e->stats.uploads` and `hits` on a busy
+  screen.
+- **The TV's edges**: nothing in the kit measures how much of the
+  picture a TV hides, so these are the broadcast numbers. The console's
+  256 pixels take 47.7 us of a line's 52.6 us of picture (its pixel is
+  5.37 MHz), with a border of about 13 pixels on each side. A set that
+  shows the "action safe" 90% hides 5% at each side: about 14 pixels,
+  all border, so nothing of the 256 is lost. A set that shows only the
+  "title safe" 80% hides 10%, which takes about 15 of the 256 at each
+  side. Top to bottom, the border (27 lines above, 24 below) covers
+  even that. So keep text, scores and anything to read at least 16
+  pixels from the left and right edges (x 16-239), and let a play field
+  run to the edges, where an old set may cut a few pixels. Check on a
+  real TV.
 - **Height**: games draw 224 to 288 lines and the TV shows 192. Scaling
   the whole picture by 3/4 often fits it with nothing cut off, and the
   SDK does it: `cvscale34()` in `cvscale.h`, built into every frame
@@ -1420,6 +1447,18 @@ Guard the attribute as `lib/` does, so the same file builds for the Mac
 #define GAME_HOT
 #endif
 ```
+
+A CPU core's size depends on what GCC inlines. MAME's cores have a
+function an instruction and an opcode switch that calls them; at `-O3`
+GCC inlines each into each of its cases, and a CP1610 with 1,024 cases
+came to 139 KB of code, which left the plugin 99 KB over its RAM.
+Marked `__attribute__((noinline, noclone))`, each instruction's function
+is there once, and the switch calls it with its registers: the core
+came to 27 KB, and as the CPU is a small part of each frame's time the
+speed didn't show.
+`arm-none-eabi-nm -S --size-sort` on the ELF shows a core grown this
+way: one huge function (the opcode switch) and few small ones. A hot
+instruction or two can keep `inline` when armcount says they matter.
 
 A CPU core written as a template, which the board's `.c` file includes
 with its own macros (as `lib/z80/z80.c` and `lib/mb88/mb88.c` are), is
