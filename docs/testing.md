@@ -254,7 +254,7 @@ stops there, says so, and exits with 3, and the card image has what was
 written until then. Run the plugin again on that image to see what it
 makes of it at the next start. A plugin that replaces files on the card
 can be checked this way after each write in turn, as the Updates app's
-`test/net/test.sh power` does.
+`test/e2e/test.sh power` does.
 
 `PC_NET=PATH` plugs in a Parrot Wi-Fi adapter for a plugin with `NET`:
 the console's model connects to the adapter's model listening on the
