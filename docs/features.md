@@ -32,6 +32,7 @@ The new plugin leaves out the kit's `examples/`, unless you add
 | `MIDI_TIMED` | nothing (MIDI sent on time, with `MIDI_IN` or `MIDI_OUT`) | | |
 | `PSRAM` | nothing (it's the cart's 8 MB PSRAM) | | psram |
 | `CARD` | nothing (it's the SD card, for files and saves) | | |
+| `NET` | a Parrot Wi-Fi adapter: a Raspberry Pi Pico 2 W running `PARROTWIFI.UF2` | host | usb-host |
 
 `tools/new-plugin.py --name "Feature Test" --by You --features all`
 makes a plugin with every feature turned on and every input shown on the
@@ -41,7 +42,7 @@ TV. It's a quick way to try a pad, a hub or a keyboard on the console.
 
 The cart's USB port works as either a host or a device.
 
-- As a host, it's for `PADS`, `KEYBOARD`, `MOUSE` and `MIDI_IN`. The
+- As a host, it's for `PADS`, `KEYBOARD`, `MOUSE`, `MIDI_IN` and `NET`. The
   cart can't power what's plugged in, so put a powered USB hub between
   the devices and the cart. A hub can take several devices at once, such
   as two pads, a keyboard, a mouse and a MIDI keyboard together. The SDK
@@ -371,6 +372,63 @@ whose exit function runs past its time. A plugin made by
 `tools/new-plugin.py` with saves writes its save at the start and in its
 `save_on_exit()`.
 
+### Wi-Fi: `NET`
+
+`NET` gets files from the internet through a Parrot Wi-Fi adapter: a
+Raspberry Pi Pico 2 W running `PARROTWIFI.UF2` (the parrot-wifi
+repository), plugged into the powered hub. The adapter joins the Wi-Fi,
+does the HTTPS and checks the certificates. It keeps the network's
+password in its own flash, never on the card. With `CARD` too,
+`cvnet_get_file()` downloads into a file on the card.
+
+```cmake
+cvcart_features(myplugin NET CARD)
+```
+
+```c
+#include "cvnet.h"
+
+cvusb_start();
+for (;;) {
+    cvusb_task();
+    cvnet_poll();                       // every pass: the adapter's answers
+    if (!cvnet_adapter()) ...           // "Plug in the Wi-Fi adapter."
+    cvnet_wifi_t w;
+    cvnet_wifi(&w);                     // w.state: CVNET_WIFI_ONLINE, ...; w.ssid, w.saved
+    cvnet_scan();                       // then cvnet_scan_list(nets, max)
+    cvnet_join(ssid, password, true);   // true: the adapter saves it
+    cvnet_get(url, fn, ctx, max);       // the body to fn, a piece at a time
+    cvnet_get_file(url, &fs, "/PLUGINS", "X.CVP.PART", size, sha256);
+    cvnet_job_t job;
+    int r = cvnet_job(&job);            // CVNET_BUSY, then 0 or a CVNET_E_ code
+    cvnet_words(r, &job);               // plain words for the screen
+}
+```
+
+- One request runs at a time. Each call returns at once, and
+  `cvnet_job()` says when the request has ended and how. `job.got` and
+  `job.length` give a download's progress.
+- `cvnet_get_file()` makes the file at its full size first, writes the
+  body into it, then reads it back from the card and checks its SHA-256
+  against the body's and the one you give it. If anything fails, it
+  deletes the file. So download to a name of its own, and put the file
+  in place only after it succeeded. On FAT16 and FAT32 the card's file
+  system makes a file of 256 clusters at most (1 MB with 4K clusters,
+  8 MB with the 32K clusters most cards have). A bigger file fails with
+  `CVNET_E_FULL`. exFAT has no such limit.
+- The adapter sends a body only as fast as the plugin takes it, so a slow
+  card loses nothing.
+- If the adapter is pulled out, the request ends with `CVNET_E_LOST`, and
+  `cvnet_adapter()` is true again when it's back.
+- The adapter follows redirects (never from https to http) and checks
+  certificates against the roots built into it. It has no clock, so a
+  certificate that expired before the adapter's firmware was built is
+  refused, and the start dates aren't checked.
+
+The Updates app (parrot-plugin-updates) uses all of it: the Wi-Fi setup
+screen, the registry, and downloads that survive a pulled cable or a
+power cut.
+
 ## What it costs
 
 A plugin runs from the cart's RAM, which is about 500 KB, so its code
@@ -387,6 +445,9 @@ uses RAM too. Here's what each feature adds to a plugin with no features
 | `MIDI_OUT` | 11.7K | 6.9K |
 | `PADS MIDI_OUT` | 42.0K | 14.0K |
 | all five USB features | 46.0K | 15.2K |
+| `NET` | 24.7K | 14.6K |
+| `NET`, added to `PADS` | 8.5K | 11.3K |
+| `NET CARD`, added to `CARD` | 25.8K | 15.3K |
 
 Most of that is the USB host code, which the host features share, so
 each one after the first adds only a few KB. The SDK builds its USB code
@@ -410,15 +471,26 @@ model of the console and the USB port. It reads `cvcart_features()` from
 | `mouse=40,20,1,1` | a mouse, with dx, dy, buttons and wheel |
 | `midiin=90,3C,64` | MIDI coming in |
 | `computer=0`, `computer=ask` | no computer on the port, or one that asks its user first |
+| `net=off`, `net=on` | the Wi-Fi adapter pulled out, and plugged in again |
+
+For `NET`, a model of the adapter stands in for it (`test/wifi`, its
+README says how): `PC_NET=net.sock` connects the console's model to it.
+Its Wi-Fi networks are pretend ones, and it fetches from your computer,
+only from 127.0.0.1 unless you allow a host. `--map` points a site's URLs
+at a local copy of it.
 
 The simulator (docs/simulator.md) reads `cvcart_features()` too, and
 gives the plugin your computer's game pads, keyboard, mouse and MIDI
-ports.
+ports, and the adapter's model with `PC_NET`.
 
 The model can't check real devices, a real hub or a real computer, so
 try those on a console.
 
 ## Not here yet
+
+- `tools/new-plugin.py` has no `net` feature yet. Add `NET` to
+  `cvcart_features()` by hand, and the calls above to the loop.
+- More than one Wi-Fi adapter, or uploads (`NET` only fetches).
 
 - Keyboards and mice in report protocol. They're read in the simpler
   boot protocol, so a keyboard's media keys and a mouse's extra buttons

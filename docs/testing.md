@@ -240,6 +240,31 @@ test of an exFAT or GPT card says it's skipped there. `NO_HDIUTIL=1`
 takes the Linux way on a Mac (`brew install dosfstools mtools`). The
 simulator takes a folder as the card on any system.
 
+A plugin that makes files (`fs_create()`, `cvnet_get_file()`) wants a
+card image with clusters like a real card's. On FAT16 and FAT32 the
+card's file system makes a file of 256 clusters at most, and without a
+cluster size the tools give a small FAT32 image 512-byte clusters, so
+files over 128K fail with `FS_EFULL`. A sixth argument sets the cluster
+size in KB: `tools/mkcard.sh card card.img fat16 mbr 64 8` makes 8K
+clusters. FAT32 needs 65,525 clusters or more, so for big clusters on a
+small image use FAT16 (32K clusters fit in 128 MB).
+
+`PC_CUT_WRITES=N` cuts the power after the card's first N writes: the run
+stops there, says so, and exits with 3, and the card image has what was
+written until then. Run the plugin again on that image to see what it
+makes of it at the next start. A plugin that replaces files on the card
+can be checked this way after each write in turn, as the Updates app's
+`test/net/test.sh power` does.
+
+`PC_NET=PATH` plugs in a Parrot Wi-Fi adapter for a plugin with `NET`:
+the console's model connects to the adapter's model listening on the
+Unix socket PATH (`test/wifi/README.md`). `net=off` and `net=on` in the
+script pull it out and plug it in again. The model's clock and the
+adapter's aren't the same: the console's model runs faster than real
+time, except while `cvnet.c` waits for the adapter, so give the adapter's
+model `--join-ms 30` or so for a join that takes a moment in the
+console's time.
+
 ### What Linux finds that a Mac doesn't
 
 The Build workflow runs the same tests on GitHub's Ubuntu runners, and
