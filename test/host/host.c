@@ -17,6 +17,9 @@
 //                  PC_LIGHT_OFF=1: the menu's Light setting is off. The block is
 //                  CVL_BLOCK too (include/host_cvl.h), for cvl_light_off(CVL_BLOCK)
 //   the inputs     PC_SCRIPT, below
+//   Wi-Fi (NET)    PC_NET=PATH: a Parrot Wi-Fi adapter, as test/wifi's model
+//                  of it listening on the Unix socket PATH ("NET" below)
+//   power cuts     PC_CUT_WRITES=N: the power goes off after N card writes
 //
 // The clock moves on 100 us with each time_us_32() call and by what a sleep
 // or the card takes; the pico-sdk's alarms and repeating timers run on it
@@ -63,6 +66,7 @@
 //                      port is a host, from the computer when it is a device
 //   computer=0|1|ask   the USB port as a device: a computer is listening (1 from the start);
 //                      ask: one is there and asking its user, and never takes the cart
+//   net=off|on         the Wi-Fi adapter unplugged, and plugged in again (NET, with PC_NET)
 //   snap=NAME          PC_OUT/NAME.png now
 //   simkey=... simpad=... and the other sim* words: the simulator's own (sim/input.c)
 // Each word is done at its millisecond, on the plugin's next SDK call after
@@ -110,6 +114,13 @@
 #include <signal.h>
 #include <unistd.h>
 #include <zlib.h>
+#include <errno.h>
+#ifndef _WIN32
+#include <poll.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <time.h>
+#endif
 
 #include "pico/stdlib.h"
 
@@ -124,6 +135,7 @@
 #include "cvsd.h"
 #include "cvusb.h"
 #include "cvusb_midi.h"
+#include "cvnet_pvt.h"
 #if CVUSB_MIDI_TIMED
 #include "cvmidiq.h"
 #endif
@@ -299,6 +311,118 @@ bool cancel_repeating_timer(repeating_timer_t *timer) {
     return was;
 }
 
+// ---- NET: the Parrot Wi-Fi adapter (cvnet.h) ----------------------------------------
+// The SDK's cvnet.c runs here as it does on the cart. The adapter's USB
+// serial port (cvnet_pvt.h; cvusb_net.c on the cart) is a connection to a
+// model of the adapter: PC_NET=PATH, the Unix socket that test/wifi's
+// parrotwifi-model --socket PATH listens on (test/wifi/README.md). Without
+// PC_NET, or for a plugin without NET, no adapter is plugged in. In the
+// script, net=off unplugs it and net=on plugs it in again (a new
+// connection, as a replug is a new USB device to the cart).
+// The adapter's model works on this computer's clock, the console's model
+// on its own: while cvnet.c waits for an answer, a read waits up to 50 ms
+// (5 in the simulator) for one, and the console's clock moves on by as long
+// as it waited, so the cart's time limits mean what they do on the cart.
+#ifdef SIM_HOOKS
+#define NET_WAIT_MS 5
+#else
+#define NET_WAIT_MS 50
+#endif
+#ifndef MSG_NOSIGNAL
+#define MSG_NOSIGNAL 0
+#endif
+static int net_fd = -1;
+static uint32_t net_id, net_mounts;
+static bool net_unplugged, net_said;
+
+static void net_close(const char *why) {
+    if (net_fd < 0) return;
+    close(net_fd);
+    net_fd = -1;
+    net_id = 0;
+    logline("net: %s", why);
+}
+
+#ifndef _WIN32
+static uint64_t real_us(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000u + (uint64_t)ts.tv_nsec / 1000u;
+}
+#endif
+
+static void net_plug(void) {
+#ifndef _WIN32
+    const char *path = getenv("PC_NET");
+    if (!CVUSB_NET || net_fd >= 0 || net_unplugged || !path || !*path) return;
+    struct sockaddr_un a;
+    memset(&a, 0, sizeof a);
+    a.sun_family = AF_UNIX;
+    if (strlen(path) >= sizeof a.sun_path) { fprintf(stderr, "PC_NET: %s is too long for a socket's path\n", path); exit(2); }
+    strcpy(a.sun_path, path);
+    const int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (fd < 0 || connect(fd, (struct sockaddr *)&a, sizeof a) < 0) {
+        if (fd >= 0) close(fd);
+        if (!net_said) logline("net: no adapter's model at PC_NET (%s)", path);
+        net_said = true;
+        return;
+    }
+#ifdef SO_NOSIGPIPE
+    const int one = 1;
+    setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one);
+#endif
+    fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
+    net_fd = fd;
+    net_id = ++net_mounts;
+    logline("net: the Wi-Fi adapter is plugged in");
+#endif
+}
+
+uint32_t cvnet_port_id(void) {
+    net_plug();
+    return net_id;
+}
+
+int cvnet_port_read(uint8_t *buf, int max, bool waiting) {
+#ifndef _WIN32
+    for (int pass = 0; net_fd >= 0 && max > 0; pass++) {
+        const ssize_t n = recv(net_fd, buf, (size_t)max, 0);
+        if (n > 0) return (int)n;
+        if (n == 0) { net_close("the adapter's model hung up: unplugged"); return 0; }
+        if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) { net_close("the adapter's connection failed: unplugged"); return 0; }
+        if (!waiting || pass) return 0;
+        struct pollfd p = {net_fd, POLLIN, 0};
+        const uint64_t t0 = real_us();
+        poll(&p, 1, NET_WAIT_MS);
+        clock_to(now_us + (real_us() - t0));
+    }
+#else
+    (void)buf, (void)max, (void)waiting;
+#endif
+    return 0;
+}
+
+uint32_t cvnet_port_room(void) { return net_fd >= 0 ? 4096 : 0; }
+
+bool cvnet_port_write(const uint8_t *buf, uint32_t n) {
+#ifndef _WIN32
+    while (net_fd >= 0 && n) {
+        const ssize_t k = send(net_fd, buf, n, MSG_NOSIGNAL);
+        if (k > 0) { buf += k; n -= (uint32_t)k; continue; }
+        if (k < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) {
+            struct pollfd p = {net_fd, POLLOUT, 0};
+            poll(&p, 1, 100);
+            continue;
+        }
+        net_close("the adapter's connection failed: unplugged");
+    }
+    return net_fd >= 0;
+#else
+    (void)buf, (void)n;
+    return false;
+#endif
+}
+
 // ---- the inputs ------------------------------------------------------------------
 static uint8_t joy_held;        // wired.h's WIRED_* order: up right down left fire fire2
 static int key_held = -1;
@@ -464,6 +588,11 @@ static void event(const char *what, const char *v) {
     } else if (!strcmp(what, "midiin")) usb_midi_in(v);
     else if (!strcmp(what, "computer")) { computer_asks = !strcmp(v, "ask"); computer = !computer_asks && atoi(v) != 0; }
     else if (!strcmp(what, "snap")) snapshot(v);
+    else if (!strcmp(what, "net") && (!strcmp(v, "off") || !strcmp(v, "on"))) {
+        if (!CVUSB_NET) { fprintf(stderr, "PC_SCRIPT: net=%s, but the plugin has no NET (cvcart_features)\n", v); exit(2); }
+        net_unplugged = !strcmp(v, "off");
+        if (net_unplugged) net_close("unplugged (the script)");
+    }
     else if (SIM_EVENT(what, v)) {}
     else { fprintf(stderr, "PC_SCRIPT: what is \"%s=%s\"?\n", what, v); exit(2); }
 }
@@ -1026,9 +1155,23 @@ bool cvsd_read(uint32_t lba, uint8_t *buf) {
     return card_fd >= 0 && pread(card_fd, buf, 512, (off_t)lba * 512) == 512;
 }
 
+// PC_CUT_WRITES=N: the power goes off after the card's first N writes: the
+// next one doesn't happen, and the run stops there (exit 3), as a cart
+// switched off at that moment. For trying a plugin's writes against power
+// cuts at every point (test/run.sh's net test does every N).
+static long cut_writes = -2;            // -2: not read yet, -1: none
+
 bool cvsd_write(uint32_t lba, const uint8_t *buf) {
     now_us += 3000;
     exit_watchdog();                    // (a write the watchdog cuts off doesn't happen)
+    if (cut_writes == -2) cut_writes = getenv("PC_CUT_WRITES") ? atol(getenv("PC_CUT_WRITES")) : -1;
+    if (cut_writes >= 0 && sd_info.wr_sectors >= (uint32_t)cut_writes) {
+        logline("power cut: the card's write %u (sector %u) didn't happen", (unsigned)sd_info.wr_sectors + 1, (unsigned)lba);
+        fflush(log_file);
+        printf("power cut after %ld card writes\n", cut_writes);
+        fflush(stdout);
+        _exit(3);
+    }
     sd_info.wr_sectors++;
     return card_fd >= 0 && pwrite(card_fd, buf, 512, (off_t)lba * 512) == 512;
 }

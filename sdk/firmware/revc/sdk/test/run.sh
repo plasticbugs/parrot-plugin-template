@@ -10,6 +10,10 @@
 #      (../padtest/test/run.sh checks the Switch 2 Pro entry against sw2pro.c)
 #   4. cvmidiq_test: MIDI on time (cvmidiq.h), the queue and its clock, and a
 #      minute of music from a loop with busy stretches
+#   5. cvnet_test: cvnet.c (NET) against a fake Parrot Wi-Fi adapter: finding
+#      it, scans, joins, fetches in pieces with the window kept, fetches cut,
+#      stopped or too big, a replug, garbage between frames (the card's side
+#      is tried in the kit's models, with the adapter's own model)
 # The parts that need the cart (TinyUSB, the timer, the port's choice) are
 # tried on the console with ../../featuretest. Output in $TMPDIR/sdk-test.
 set -e
@@ -31,4 +35,7 @@ cc -O1 -std=c11 -Wall -Wextra -Wno-missing-field-initializers -fsanitize=address
 cc -O1 -g -std=c11 -Wall -Wextra -Wno-missing-field-initializers -fsanitize=address,undefined -fno-sanitize-recover=all \
     -I. test/cvmidiq_test.c cvmidiq.c -o "$out/cvmidiq_test"
 "$out/cvmidiq_test"
+cc -O1 -std=c11 -Wall -Wextra -Wno-missing-field-initializers -fsanitize=address,undefined -fno-sanitize-recover=all \
+    -I. -Itest/stub test/cvnet_test.c cvnet.c -o "$out/cvnet_test"
+"$out/cvnet_test"
 echo "sdk: all checks passed"

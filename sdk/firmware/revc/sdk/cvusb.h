@@ -19,10 +19,11 @@
 //             message goes out from a 1 ms timer at the time it was meant
 //             for plus a lead, so the music keeps its timing when the loop
 //             is busy for a while (cvusb_midi_send_at, cvusb_midi_lead)
+//   NET       Wi-Fi through a Parrot Wi-Fi adapter on the hub (cvnet.h)
 //
 // The port is a host or a device, never both at once:
 //
-//   - PADS, KEYBOARD, MOUSE and MIDI_IN make it a host. Those devices go in
+//   - PADS, KEYBOARD, MOUSE, MIDI_IN and NET make it a host. Those devices go in
 //     a powered USB hub (the cart can't power them), and the hub in the cart.
 //   - MIDI_OUT makes it a device: the cart plugged into a computer.
 //   - With both, the port tries the computer first, as the SCUMM plugin
@@ -81,7 +82,10 @@ extern "C" {
 #ifndef CVUSB_MIDI_TIMED
 #define CVUSB_MIDI_TIMED 0
 #endif
-#define CVUSB_HOST_FEATURES (CVUSB_PADS || CVUSB_KEYBOARD || CVUSB_MOUSE || CVUSB_MIDI_IN)
+#ifndef CVUSB_NET
+#define CVUSB_NET 0
+#endif
+#define CVUSB_HOST_FEATURES (CVUSB_PADS || CVUSB_KEYBOARD || CVUSB_MOUSE || CVUSB_MIDI_IN || CVUSB_NET)
 #define CVUSB_MIDI          (CVUSB_MIDI_IN || CVUSB_MIDI_OUT)
 
 // a getter whose feature is off: a build error if it's called

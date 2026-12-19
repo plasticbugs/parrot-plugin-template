@@ -17,7 +17,7 @@ example to copy.
 | `cvpsram.c/.h` | The cart's 8 MB PSRAM, set up the same way as in the menu's Game Boy mode. It runs QPI at clk_sys / 2, mapped through the XIP cache (`CVPSRAM_CACHED`), with an uncached alias for filling it. |
 | `cvpad.c/.h` | USB game pads. The USB port becomes a host (TinyUSB, through a powered hub), and up to two pads are read as `gamepad_t` (`gamepad.h`, with buttons named by where they are and sticks from -2048 to 2047). It supports the Switch Pro Controller and pads that act like one (`swpro.c`, which starts them up), plain HID pads (`hidpad.c`, which reads their report descriptor), Xbox pads (`xinput.c`: the Xbox 360 wired and its wireless receiver, the Xbox One and Series, and the original Xbox's on an adapter, through the TinyUSB class driver in `cvpad.c` and `cvpad_xi.h`), and the Switch 2 Pro Controller with a cable (`sw2pro.c`, which sends its start on its vendor interface through a second class driver in `cvpad.c`; TinyUSB 0.21 only). The Switch 2 Pro's C, GL and GR buttons aren't in `gamepad_t`: `cvpad_info()` has them as `extra`. A plugin with TinyUSB class drivers of its own defines `CVPAD_OWN_APP_DRIVERS` and puts `CVPAD_DRIVERS` in its array. A pad reads as at rest from the moment it's mounted, since many send nothing until something on them moves. `cvpad_dirs()` gives the d-pad or the left stick as directions. The TinyUSB configuration is `cvpad_tusb/tusb_config.h`. If you include `cvpad_tinyusb.cmake` before `pico_sdk_import.cmake`, as the NES plugin does, the USB host is `tinyusb/` (TinyUSB 0.21 and later fixes, listed in `tinyusb/VENDORED.md`). The pads' task then runs every millisecond from a timer interrupt and never waits, and `cvpad_get()` latches a button tapped between two calls. Without it, the host is the pico-sdk's TinyUSB 0.18, run from the plugin's loop by `cvpad_task()`. That version sleeps for 450 ms or more whenever a device is plugged in, and it can panic on a late buffer (as NES 0.4.2 did on the console). `cvpad_info()` and `cvpad_set_log()` give what `../padtest/plugin` (PADTEST.CVP) shows on the TV, and `cvpad_task_max_us()` gives the task's longest run so far. The drivers came from `../padtest`, which tests them (`padtest/test/run.sh`). |
 | `cvpadtab.c/.h`, `padtable.txt`, `mkpadtable.py` | The pad table: USB pads described as data, so a new pad needs a firmware update rather than a new build of every plugin. The firmware (1.17 and later) has `padtable.txt` built in, as `mkpadtable.py` turns it into a binary, and the launch block tells each plugin where it is in flash (`cvlaunch.h`, `cvt_t`, api 2). `cvpad.c` reads a pad the table has before its own drivers, with the interpreter in `cvpadtab.c` (built at -Os: about 2.6 KB of code; with its part of `cvpad.c`, about 4.7 KB of code and 320 bytes of RAM in a plugin), and falls back to them when the firmware is older, has no table, or the table doesn't check out. An entry matches a VID:PID (and a bcdDevice range and interface if it gives them), starts the pad with sends, waits, delays and calibration reads, and says how its report holds the buttons, the d-pad and the sticks. `padtable.txt` describes its lines. `cvpad_kind()` gives a table pad's entry name, and Pad Test shows it as `T:` and the name. TinyUSB 0.21 only. |
-| `cvusb.c/.h` | The USB port, with each feature as a switch. `cvcart_features(target PADS KEYBOARD MOUSE MIDI_IN MIDI_OUT MIDI_TIMED)` links only the features you turn on, configures TinyUSB with only those classes (`cvusb_tusb/tusb_config.h`) and sets the `.CVP`'s USES. It covers pads (`cvpad.c`, built with `CVUSB`), keyboards and mice in boot protocol (`cvusb_keys.c`, from the SCUMM plugin's `usbinput.c`), a USB MIDI device with the cart as host (`cvusb_midih.c`, PSG Synth's `midi_host.c` on TinyUSB 0.21), the cart as a MIDI device on a computer (`cvusb_midid.c`, the SCUMM plugin's `usbmidi_dev.c`), and MIDI packets in both directions (`cvusb_midi.c`, from PSG Synth's `usbmidi.c`). With host features and MIDI_OUT together, the port tries the computer first and becomes a host if no computer connects, as the SCUMM plugin does. The calls are `cvusb_start()`, `cvusb_task()` and the getters. See "USB features" below. |
+| `cvusb.c/.h` | The USB port, with each feature as a switch. `cvcart_features(target PADS KEYBOARD MOUSE MIDI_IN MIDI_OUT MIDI_TIMED NET)` links only the features you turn on, configures TinyUSB with only those classes (`cvusb_tusb/tusb_config.h`) and sets the `.CVP`'s USES. It covers pads (`cvpad.c`, built with `CVUSB`), keyboards and mice in boot protocol (`cvusb_keys.c`, from the SCUMM plugin's `usbinput.c`), a USB MIDI device with the cart as host (`cvusb_midih.c`, PSG Synth's `midi_host.c` on TinyUSB 0.21), the cart as a MIDI device on a computer (`cvusb_midid.c`, the SCUMM plugin's `usbmidi_dev.c`), MIDI packets in both directions (`cvusb_midi.c`, from PSG Synth's `usbmidi.c`), and a Parrot Wi-Fi adapter's serial port (`cvusb_net.c`, for `cvnet.c/.h`). With host features and MIDI_OUT together, the port tries the computer first and becomes a host if no computer connects, as the SCUMM plugin does. The calls are `cvusb_start()`, `cvusb_task()` and the getters. See "USB features" below. |
 | `cvmidiq.c/.h` | MIDI on time. A queue of MIDI messages, each stamped with the time it was meant for and sent a fixed lead after that time from a timer, and a clock that gives each step of a tune the time it was due. Notes made while the loop was busy keep their timing as long as the lead covers the busy stretch. From the SCUMM plugin's `midiq.c` (0.2.21), where it fixed MT-32 music that stumbled when the engine was busy. `cvcart_features(... MIDI_TIMED)` uses it for `cvusb_midi_send_at()`. It's portable, and `test/cvmidiq_test.c` checks it with the sanitizers on. |
 | `cvfont.c/.h` | A 6x8 font with lower case, for a canvas: 40 columns in the 240 pixels a TV shows. `cvfont_use()` links it. It's portable. |
 | `cvedit.c/.h` | A plain text editor to embed: word wrap, keys from `cvusb.h`, and files on the card (open, and a save that survives a power cut). The host gives it a buffer and a region of the canvas, feeds it keys, and gets an event for the keys it doesn't use (keypad 4, Ctrl+R). The Text Editor plugin (`../textedit`) is a thin wrapper around it. `cvedit_use()` links it. It's portable. |
@@ -133,6 +133,7 @@ cvcart_plugin(myplugin ID you.myplugin NAME "My Plugin" VERSION 0.1.0)   # USES 
 | `MIDI_IN` | a USB MIDI keyboard, or any class-compliant MIDI device | host | usb-host | `cvusb_midih.c`, `cvusb_midi.c` |
 | `MIDI_OUT` | a computer, with the cart as a MIDI device on it, named after the plugin | device | usb-device | `cvusb_midid.c`, `cvusb_midi.c` |
 | `MIDI_TIMED` | with `MIDI_IN` or `MIDI_OUT`: MIDI sent on time, from a 1 ms timer (below) | | | `cvmidiq.c` |
+| `NET` | a Parrot Wi-Fi adapter (a Pico 2 W running PARROTWIFI.UF2): Wi-Fi status, scan, join, and HTTPS fetches, into a file on the card with `CARD` (`cvnet.h`) | host, through a powered hub | usb-host | `cvusb_net.c`, `cvnet.c` |
 | `PSRAM` | | | psram | `cvpsram_use()` |
 | `CARD` | | | | `cvsd_use()` |
 
@@ -183,7 +184,13 @@ for (;;) {
   | `MIDI_OUT` | 11.7K | 6.9K | 14.1K |
   | `PADS MIDI_OUT` | 42.0K | 14.0K | 64.2K |
   | all five | 46.0K | 15.2K | 72.4K |
+  | `NET` | 24.7K | 14.6K | 44.6K |
+  | `NET`, added to `PADS` | 8.5K | 11.3K | 13.3K |
+  | `NET CARD`, added to `CARD` | 25.8K | 15.3K | 46.1K |
 
+  The `NET` rows are for a plugin that calls every `cvnet` function
+  (`cvnet_get_file()` with `CARD`). About 10K of their Data is `cvnet`'s
+  own buffers.
   `PSRAM` and `CARD` cost only what the plugin calls. Of `PADS`, the pad
   table's reader (firmware 1.17) is about 5 KB of that. The Switch 2 Pro's
   driver isn't in a plugin (below).
@@ -225,7 +232,44 @@ for (;;) {
 `test/run.sh` tests the readers on the Mac, including keyboard and mouse
 reports, pad reports, MIDI in both directions, a MIDI device's
 descriptors, `cvinput.h`, `cvplayers.h`, and the timed MIDI queue
-(`test/cvmidiq_test.c`).
+(`test/cvmidiq_test.c`), and `cvnet.c` against a fake adapter.
+
+### Wi-Fi: `NET`
+
+The adapter is a Raspberry Pi Pico 2 W running PARROTWIFI.UF2 (the
+parrot-wifi repository), plugged into the powered hub. It does the Wi-Fi,
+the HTTPS and the certificate checks, and keeps the network's password in
+its own flash, never on the card. The cart sees a USB serial port and talks
+to it in frames (PROTOCOL.md there).
+
+```c
+#include "cvnet.h"
+
+cvusb_start();
+for (;;) {
+    cvusb_task();
+    cvnet_poll();                                   // every pass
+    if (cvnet_adapter()) ...                        // plugged in and answering
+    cvnet_wifi_t w;  cvnet_wifi(&w);                // state, network, signal
+    cvnet_scan();  cvnet_join(ssid, password, true);  cvnet_forget();
+    cvnet_get(url, fn, ctx, max);                   // the body to fn, in pieces
+    cvnet_get_file(url, &fs, "/PLUGINS", "X.CVP.PART", size, sha256);  // with CARD
+    int r = cvnet_job(&job);                        // CVNET_BUSY, then 0 or an error
+    cvnet_words(r, &job);                           // plain words for the screen
+}
+```
+
+- One request at a time. Each starts and returns at once; `cvnet_job()`
+  says when it has ended.
+- `cvnet_get_file()` makes the file at its full size first, writes the
+  body into it, then reads it back from the card and checks its SHA-256
+  (the RP2350's SHA-256 block) against the body's and the one it was
+  given. Any failure deletes the file. Give it a temporary name and
+  rename it over the old file only after it succeeds.
+- The adapter sends a fetch's body only as fast as the cart takes it (a
+  4K window), so a slow card loses nothing.
+- In the kit's console model and simulator, a model of the adapter
+  stands in for it.
 
 ## Pictures made on the cart: `cvframes`
 

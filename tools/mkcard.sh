@@ -1,10 +1,18 @@
 #!/bin/sh
-# tools/mkcard.sh FOLDER IMAGE [fat16|fat32|exfat] [mbr|gpt] [SIZE_MB]
+# tools/mkcard.sh FOLDER IMAGE [fat16|fat32|exfat] [mbr|gpt] [SIZE_MB] [CLUSTER_KB]
 #
 # A card image for the models (PC_CARD=IMAGE test/run.sh ...; docs/testing.md):
 # FOLDER's files on a FAT16, FAT32 (the default) or exFAT volume, in an MBR
 # (the default) or GPT partition table, SIZE_MB big (default 64). IMAGE is
 # written as given (no .cdr added).
+#
+# CLUSTER_KB (FAT16 and FAT32) sets the cluster size; without it the tools
+# pick, and a small FAT32 image gets 512-byte clusters. A plugin that makes
+# files (fs_create) wants clusters like a real card's: the file system makes
+# a FAT file in one go of 256 clusters at most (fsro.c's ALLOC_MAX), 128K in
+# 512-byte clusters, 8 MB in a 32 GB card's 32K ones. FAT32 needs 65,525
+# clusters or more, so 4K clusters need a 260 MB image, 32K ones 2 GB; FAT16
+# 32K clusters fit in 128 MB.
 #
 #   macOS   hdiutil, every file system. The volume is always named PARROTCART:
 #           without -volname, hdiutil names it after FOLDER, and a folder
@@ -15,14 +23,18 @@
 #           a folder as the card on any system (sim/run.sh --card FOLDER).
 #           NO_HDIUTIL=1 takes this way on a Mac too, to try it there.
 set -e
-src=${1:?usage: tools/mkcard.sh FOLDER IMAGE [fat16|fat32|exfat] [mbr|gpt] [SIZE_MB]}
-img=${2:?usage: tools/mkcard.sh FOLDER IMAGE [fat16|fat32|exfat] [mbr|gpt] [SIZE_MB]}
+usage="usage: tools/mkcard.sh FOLDER IMAGE [fat16|fat32|exfat] [mbr|gpt] [SIZE_MB] [CLUSTER_KB]"
+src=${1:?$usage}
+img=${2:?$usage}
 fs=${3:-fat32}
 layout=${4:-mbr}
 mb=${5:-64}
+ckb=${6:-}
 [ -d "$src" ] || { echo "mkcard.sh: $src isn't a folder" >&2; exit 2; }
 case $fs in fat16|fat32|exfat) ;; *) echo "mkcard.sh: fat16, fat32 or exfat, not $fs" >&2; exit 2 ;; esac
 case $layout in mbr|gpt) ;; *) echo "mkcard.sh: mbr or gpt, not $layout" >&2; exit 2 ;; esac
+case $ckb in ''|1|2|4|8|16|32|64) ;; *) echo "mkcard.sh: a cluster is 1, 2, 4, 8, 16, 32 or 64 KB, not $ckb" >&2; exit 2 ;; esac
+[ -z "$ckb" ] || [ "$fs" != exfat ] || { echo "mkcard.sh: CLUSTER_KB is for FAT16 and FAT32" >&2; exit 2; }
 rm -f "$img"
 
 if [ -z "${NO_HDIUTIL:-}" ] && command -v hdiutil >/dev/null 2>&1; then
@@ -30,8 +42,9 @@ if [ -z "${NO_HDIUTIL:-}" ] && command -v hdiutil >/dev/null 2>&1; then
     case $layout in mbr) hl=MBRSPUD ;; gpt) hl=GPTSPUD ;; esac
     tmp=$img.mkcard
     rm -f "$tmp.cdr"
+    # shellcheck disable=SC2046
     hdiutil create -quiet -srcfolder "$src" -volname PARROTCART -fs "$hfs" -layout "$hl" \
-        -size "${mb}m" -format UDTO -o "$tmp"
+        $([ -n "$ckb" ] && echo "-fsargs -c$((ckb * 2))") -size "${mb}m" -format UDTO -o "$tmp"
     mv "$tmp.cdr" "$img"
     exit 0
 fi
@@ -55,7 +68,8 @@ mbr[510:512] = b"\x55\xaa"
 with open(img, "r+b") as f:
     f.write(mbr)
 ' "$img" "$start" "$sectors" "$([ "$fs" = fat16 ] && echo 0E || echo 0C)"
-mkfs.fat -F "${fs#fat}" --offset="$start" -n PARROTCART "$img" $(((sectors - start) / 2)) >/dev/null
+# shellcheck disable=SC2046
+mkfs.fat -F "${fs#fat}" --offset="$start" -n PARROTCART $([ -n "$ckb" ] && echo "-s $((ckb * 2))") "$img" $(((sectors - start) / 2)) >/dev/null
 # (mtools: the partition at its byte offset; the folder's contents to the root)
 export MTOOLS_SKIP_CHECK=1
 if [ -n "$(ls -A "$src")" ]; then

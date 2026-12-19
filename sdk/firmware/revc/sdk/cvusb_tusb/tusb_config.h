@@ -9,7 +9,7 @@
 #endif
 
 // ---- a host: pads, keyboards, mice, MIDI devices, through hubs ---------------
-#if CVUSB_PADS || CVUSB_KEYBOARD || CVUSB_MOUSE || CVUSB_MIDI_IN
+#if CVUSB_PADS || CVUSB_KEYBOARD || CVUSB_MOUSE || CVUSB_MIDI_IN || CVUSB_NET
 #define CFG_TUH_ENABLED             1
 #define CFG_TUH_MAX_SPEED           OPT_MODE_FULL_SPEED
 #define CFG_TUH_ENUMERATION_BUFSIZE 1024    // configuration and HID report descriptors
@@ -36,6 +36,17 @@
 #endif
 // MIDI_IN is cvusb_midih.c, an application driver (PSG Synth's): TinyUSB's
 // own MIDI host stays off (CFG_TUH_MIDI 0)
+
+// NET: the Parrot Wi-Fi adapter, a CDC-ACM serial port (cvusb_net.c).
+// Reads of up to 512 bytes a transfer, so a millisecond's task moves up to
+// that much; DTR and RTS set when it mounts, as a terminal would.
+#if CVUSB_NET
+#define CFG_TUH_CDC                 1
+#define CFG_TUH_CDC_RX_BUFSIZE      1024
+#define CFG_TUH_CDC_RX_EPSIZE       512
+#define CFG_TUH_CDC_TX_BUFSIZE      512
+#define CFG_TUH_CDC_LINE_CONTROL_ON_ENUM 0x03
+#endif
 #endif
 
 // ---- a device: MIDI to a computer ------------------------------------------------

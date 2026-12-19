@@ -147,7 +147,9 @@ rm -f "$obj"/*.lib.o
 # shellcheck disable=SC2086
 cc $flags -c "$kit/test/host/host.c" -o "$obj/host.o.lib"
 # shellcheck disable=SC2086
-for f in "$kit/test/host/tms9918.c" "$sdk/midihello/vdp.c" "$sdk/sdplayer/fsro.c" "$sdk/sdk/cvusb_keys.c" "$sdk/sdk/cvusb_midi.c" "$sdk/sdk/cvmidiq.c" "$sdk/sdk/cvscale.c"; do
+# (NET: the SDK's cvnet.c as it is, with its own SHA-256 in place of the
+# RP2350's; the adapter's serial port is host.c's)
+for f in "$kit/test/host/tms9918.c" "$sdk/midihello/vdp.c" "$sdk/sdplayer/fsro.c" "$sdk/sdk/cvusb_keys.c" "$sdk/sdk/cvusb_midi.c" "$sdk/sdk/cvmidiq.c" "$sdk/sdk/cvscale.c" "$sdk/sdk/cvnet.c"; do
     cc $flags -c "$f" -o "$obj/$(basename "$f" .c).o.lib"
 done
 # shellcheck disable=SC2086

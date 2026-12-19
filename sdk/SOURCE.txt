@@ -1,7 +1,18 @@
-commit 016684f9fb914a97a23b235f143de0530151f32b
-date   2026-12-12T06:09:00-08:00
-about  SDK: plugins' pads without sw2pro.c, ONE_PAD, five Xbox interfaces
-copied 2026-12-12T14:10:05Z by tools/update-sdk.sh
+commit df29ab186b00f50550e752f8ad1578646995f3cc
+date   2026-12-19T07:19:49-08:00
+about  cvnet.h: cvnet_get_file's FULL on FAT past 256 clusters
+copied 2026-12-19T15:20:00Z by hand from the commit (the files below)
+
+df29ab1 is the cart's branch net: 50e3f90 (firmware 1.20, main) and two
+commits, NET (c4a2c68) and a note in cvnet.h (df29ab1). NET is
+cvcart_features(... NET [CARD]) for Wi-Fi through a Parrot Wi-Fi adapter
+on the hub (cvnet.c/.h, cvnet_pvt.h, cvusb_net.c, the CDC
+host in cvusb_tusb/tusb_config.h, cvusb.c/.h, cvplugin.cmake, README.md,
+test/cvnet_test.c and test/stub/pico/time.h, test/run.sh). Plugins without
+NET build the same to the byte. No other file under these paths changed
+between 016684f and 50e3f90. The kit's own parts below were put back by a
+three-way merge with 016684f as the base; the README's cost table has the
+kit's -Os figures, NET measured in the kit.
 
 016684f is the cart's branch padslim, dd1569b (firmware 1.18) and one
 commit: a plugin's pads without sw2pro.c (CVPAD_S2 0: the Switch 2 Pro

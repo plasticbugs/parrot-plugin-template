@@ -709,6 +709,42 @@ if wanted midi-timed; then
             { echo "  FAIL: $o: the 16 messages aren't 50 ms apart ($out/$o/log.txt)"; status=1; }
     done
 fi
+# Wi-Fi through a Parrot Wi-Fi adapter (cvnet.h; test/net/main.c says what
+# it does): the adapter's model (test/wifi) on a socket, the plugin joins its
+# network and fetches a file from a server on 127.0.0.1, and then one that
+# isn't there. No other network: the model only connects to 127.0.0.1
+if wanted net; then
+    model=$("$kit/test/wifi/build.sh" "$out/wifi-model/parrotwifi-model" 2>/dev/null) || model=
+    if [ -z "$model" ]; then
+        echo "net"; echo "  FAIL: test/wifi/build.sh didn't build the adapter's model"; status=1
+    else
+        www=$out/net-www; rm -rf "$www"; mkdir -p "$www/net"
+        python3 -I -c 'import sys; open(sys.argv[1], "wb").write(bytes(i % 256 for i in range(3000)))' "$www/net/test.bin"
+        rm -f "$out/net-port"
+        python3 -I -c '
+import functools, http.server, sys
+h = functools.partial(http.server.SimpleHTTPRequestHandler, directory=sys.argv[1])
+h.func.log_message = lambda *a: None
+s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), h)
+open(sys.argv[2], "w").write(str(s.server_port))
+s.serve_forever()' "$www" "$out/net-port" &
+        www_pid=$!
+        i=0; while [ ! -s "$out/net-port" ] && [ $i -lt 100 ]; do i=$((i + 1)); sleep 0.1; done
+        here=$(pwd)
+        cd "$out"                       # (a socket's path must be short: net.sock here)
+        rm -f net.sock
+        "$model" --socket net.sock --join-ms 30 --log net-model.log \
+            --map "https://test.invalid/=http://127.0.0.1:$(cat net-port)/" >/dev/null 2>&1 &
+        model_pid=$!
+        i=0; while [ ! -S net.sock ] && [ $i -lt 100 ]; do i=$((i + 1)); sleep 0.05; done
+        PC_NET=net.sock PC_END=6000 run net "$kit/test/net" 'note "net: 3000 bytes, sum 375876, 404"' \
+            'net: the Wi-Fi adapter is plugged in'
+        unset PC_NET
+        kill $model_pid $www_pid 2>/dev/null || true
+        wait $model_pid $www_pid 2>/dev/null || true
+        cd "$here"
+    fi
+fi
 # the SDK's font and text editor (cvfont.c, cvedit.c), which the models
 # link when a plugin calls them (test/font/main.c): every character, and an
 # editor that a USB keyboard types "Hi", Enter, "there" into

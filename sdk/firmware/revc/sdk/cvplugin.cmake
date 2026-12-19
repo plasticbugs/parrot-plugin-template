@@ -30,7 +30,7 @@
 #                                or with OWN_TUSB_CONFIG the plugin's own
 #                                (host, HID); USES usb-host
 #   cvcart_features(myplugin [PADS] [KEYBOARD] [MOUSE] [MIDI_IN] [MIDI_OUT]
-#                   [MIDI_TIMED] [PSRAM] [CARD])
+#                   [MIDI_TIMED] [NET] [PSRAM] [CARD])
 #                                what the plugin uses, each a switch, before
 #                                cvcart_plugin(): the USB ones are cvusb.h
 #                                (instead of cvpad_use), PSRAM cvpsram_use,
@@ -307,6 +307,9 @@ endfunction()
 #   MIDI_OUT                       the USB port a MIDI device on a computer (usb-device)
 #   MIDI_TIMED                     with MIDI_IN or MIDI_OUT: MIDI sent at its stamp
 #                                  plus a lead, from a 1 ms timer (cvusb.h, cvmidiq.h)
+#   NET                            Wi-Fi through a Parrot Wi-Fi adapter on the
+#                                  hub (cvnet.h): the USB port a host (usb-host);
+#                                  with CARD, cvnet_get_file()
 #   PSRAM                          the 8 MB PSRAM: cvpsram_use (psram)
 #   CARD                           the SD card: cvsd_use
 #
@@ -316,7 +319,7 @@ endfunction()
 # set here. Call it before cvcart_plugin(), which adds the USES it sets to
 # its own. It takes the place of cvpad_use() (the two can't be together).
 function(cvcart_features TARGET)
-    set(known PADS ONE_PAD KEYBOARD MOUSE MIDI_IN MIDI_OUT MIDI_TIMED PSRAM CARD)
+    set(known PADS ONE_PAD KEYBOARD MOUSE MIDI_IN MIDI_OUT MIDI_TIMED NET PSRAM CARD)
     cmake_parse_arguments(F "${known}" "" "" ${ARGN})
     if (F_UNPARSED_ARGUMENTS)
         string(REPLACE ";" " " known_s "${known}")
@@ -345,7 +348,7 @@ function(cvcart_features TARGET)
         endif()
     endforeach()
     set_property(TARGET ${TARGET} PROPERTY CVCART_FEATURES "${features};")
-    if (F_PADS OR F_KEYBOARD OR F_MOUSE OR F_MIDI_IN)
+    if (F_PADS OR F_KEYBOARD OR F_MOUSE OR F_MIDI_IN OR F_NET)
         list(APPEND uses usb-host)
     endif()
     if (F_MIDI_OUT)
@@ -358,7 +361,7 @@ function(cvcart_features TARGET)
     if (F_CARD)
         cvsd_use(${TARGET})
     endif()
-    if (F_PADS OR F_KEYBOARD OR F_MOUSE OR F_MIDI_IN OR F_MIDI_OUT)
+    if (F_PADS OR F_KEYBOARD OR F_MOUSE OR F_MIDI_IN OR F_MIDI_OUT OR F_NET)
         if (NOT CVPAD_TINYUSB_VENDORED)
             message(FATAL_ERROR "cvcart_features(${TARGET}): the USB features need the SDK's TinyUSB: "
                 "include(.../sdk/cvpad_tinyusb.cmake) before pico_sdk_import.cmake")
@@ -368,7 +371,7 @@ function(cvcart_features TARGET)
             message(FATAL_ERROR "cvcart_features(${TARGET}): with cvpad_use() too; PADS takes its place")
         endif()
         list(APPEND usb_src ${CVSDK_DIR}/cvusb.c)
-        foreach (f PADS KEYBOARD MOUSE MIDI_IN MIDI_OUT)
+        foreach (f PADS KEYBOARD MOUSE MIDI_IN MIDI_OUT NET)
             if (F_${f})
                 target_compile_definitions(${TARGET} PRIVATE CVUSB_${f}=1)
             endif()
@@ -395,12 +398,22 @@ function(cvcart_features TARGET)
             list(APPEND usb_src ${CVSDK_DIR}/cvmidiq.c)
             target_compile_definitions(${TARGET} PRIVATE CVUSB_MIDI_TIMED=1)
         endif()
+        if (F_NET)
+            # the adapter's serial port (cvusb_net.c) and its protocol
+            # (cvnet.c), with the RP2350's SHA-256 block for the downloads
+            list(APPEND usb_src ${CVSDK_DIR}/cvusb_net.c ${CVSDK_DIR}/cvnet.c)
+            target_compile_definitions(${TARGET} PRIVATE CVNET_HW_SHA=1)
+            if (F_CARD)
+                target_compile_definitions(${TARGET} PRIVATE CVNET_CARD=1)
+            endif()
+            target_link_libraries(${TARGET} pico_sha256)
+        endif()
         target_sources(${TARGET} PRIVATE ${usb_src})
         cvusb_small(${TARGET} ${usb_src})
         target_include_directories(${TARGET} BEFORE PRIVATE ${CVSDK_DIR}/cvusb_tusb)
         target_include_directories(${TARGET} PRIVATE ${CVSDK_DIR})
         target_link_libraries(${TARGET} pico_stdlib hardware_timer)
-        if (F_PADS OR F_KEYBOARD OR F_MOUSE OR F_MIDI_IN)
+        if (F_PADS OR F_KEYBOARD OR F_MOUSE OR F_MIDI_IN OR F_NET)
             target_link_libraries(${TARGET} tinyusb_host)
         endif()
         if (F_MIDI_OUT)
