@@ -4,7 +4,7 @@ A plugin with `NET` (docs/features.md) talks to a Parrot Wi-Fi adapter: a
 Raspberry Pi Pico 2 W running `PARROTWIFI.UF2`, plugged into the cart's
 powered hub. `model/` is that adapter's own code (its `core/`, the same C
 the Pico runs) with a stand-in for the Pico's Wi-Fi, from the parrot-wifi
-repository (branch v020, commit ec049b0: Parrot Wi-Fi 0.2.1, protocol 2,
+repository (branch v020, commit ea65737: Parrot Wi-Fi 0.2.1, protocol 2,
 setup and FujiNet in one firmware; MIT, `model/LICENSE`). The Wi-Fi networks are
 pretend ones. The fetches are real, from this computer.
 

@@ -446,10 +446,15 @@ cvnet_bootsel();                        // the adapter restarts in its USB bootl
 
 - Setup mode is how a person picks the network from a phone. The phone
   joins the adapter's network (the QR code `WIFI:T:WPA;S:<network>;P:<password>;;`
-  does it), its sign-in page opens by itself, and the person picks the
-  network and types its password there. That password goes to the
-  adapter and nowhere else. The plugin follows along with
-  `cvnet_setup()`. Setup stops 10 seconds after the adapter is online.
+  does it), its sign-in page opens, and the person picks the network and
+  types its password there. That password goes to the adapter and
+  nowhere else. The plugin follows along with `cvnet_setup()`. Setup
+  stops 10 seconds after the adapter is online.
+- Most phones open the page by themselves. An iPhone that joined from
+  its camera doesn't: iOS shows it once the Wi-Fi page in Settings is
+  opened. So in phase `PHONE` show the page's address,
+  `http://<su.page>/`, as a second QR code, and say to tap the network
+  in the phone's Wi-Fi settings.
 - `CVNET_FEAT_NO_RADIO`: the Pico is a Pico 2, not a Pico 2 W. Say that
   a Pico 2 W is needed.
 
