@@ -474,9 +474,14 @@ cvpico_words(cvpico_state());           // plain words for the screen
 ```
 
 - Nothing else is written to. The drive must be Raspberry Pi's RP2350
-  bootloader (2E8A:000F) and its INFO_UF2.TXT must say RP2350. A USB
-  stick on the hub isn't touched, and an RP2040 Pico is left alone
-  (`CVPICO_RP2040`).
+  bootloader (2E8A:000F) and its INFO_UF2.TXT must say RP2350. An RP2040
+  Pico is left alone (`CVPICO_RP2040`).
+- Only Raspberry Pi's bootloaders are set up as drives at all. A USB
+  stick or a hub's card reader isn't touched: a card reader can stay
+  "not ready" for ever, and the cart's USB sets up one device at a time,
+  so nothing after it on the hub would ever be found.
+- `cvpico_usb_list()` lists the devices on the hub (VID:PID, port, set up
+  or not), for a diagnostic page.
 - Each block is checked to be a UF2 block for an RP2350 before it goes.
   A reader can return false to stop (hold back the last block if the
   file's SHA-256 didn't match: the Pico only restarts when it has them all).
@@ -527,7 +532,7 @@ model of the console and the USB port. It reads `cvcart_features()` from
 | `computer=0`, `computer=ask` | no computer on the port, or one that asks its user first |
 | `net=off`, `net=on` | the Wi-Fi adapter pulled out, and plugged in again |
 | `pico=boot`, `pico=wrong`, `pico=rp2040`, `pico=off` | a Pico in its USB bootloader (`PICO_UF2`), a drive that isn't one, an RP2040, or none |
-| `stick=on`, `stick=off` | a USB stick, which nothing may write to |
+| `stick=on`, `stick=off` | a USB stick, which is left alone (never set up as a drive) |
 
 For `NET`, a model of the adapter stands in for it (`test/wifi`, its
 README says how): `PC_NET=net.sock` connects the console's model to it.

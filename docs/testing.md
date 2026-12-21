@@ -267,7 +267,9 @@ console's time.
 
 `PC_PICO=boot` plugs in a Pico 2 in its USB bootloader for a plugin with
 `PICO_UF2` (`wrong`: a 2E8A:000F drive that isn't one; `rp2040`: an older
-Pico's), and `PC_STICK=1` a USB stick: a write to it fails the run. When
+Pico's), and `PC_STICK=1` a USB stick, left alone as on the cart (only
+Raspberry Pi's bootloaders are set up as drives): a write to it fails the
+run. When
 the bootloader has the whole UF2 it restarts: `PC_OUT/pico.uf2` holds the
 blocks it was given, and the Wi-Fi adapter at `PC_NET_AFTER` (or
 `PC_NET`) comes in its place. A plugin's BOOTSEL makes the adapter's
