@@ -745,6 +745,57 @@ s.serve_forever()' "$www" "$out/net-port" &
         cd "$here"
     fi
 fi
+# FujiNet through the adapter (cvnet.h's FUJI and TNFS; test/fujinet/main.c
+# says what it does), on the adapter's model, with a TNFS server
+# (test/wifi/tnfsserv.py) and an HTTP server on 127.0.0.1 and a FAT32 card:
+# TNFS STAT and a game fetched to the card, unit N1 over HTTP, the lobby's
+# app key for the player's name, and cvk_menu_start() with the game. Then
+# the card: fsck, the game's bytes, the key's
+if wanted fujinet; then
+    model=$("$kit/test/wifi/build.sh" "$out/wifi-model/parrotwifi-model" 2>/dev/null) || model=
+    if [ -z "$model" ]; then
+        echo "fujinet"; echo "  FAIL: test/wifi/build.sh didn't build the adapter's model"; status=1
+    else
+        www=$out/fn-www; rm -rf "$www"; mkdir -p "$www/net"
+        python3 -I -c 'import sys; open(sys.argv[1], "wb").write(bytes(i % 256 for i in range(3000)))' "$www/net/test.bin"
+        tnfs=$out/fn-tnfs; rm -rf "$tnfs"; mkdir -p "$tnfs/fujinet"
+        python3 -I -c 'import sys; open(sys.argv[1], "wb").write(bytes((i * 7 + (i >> 9)) & 255 for i in range(20000)))' "$tnfs/fujinet/game.col"
+        rm -f "$out/fn-http-port" "$out/fn-tnfs-port"
+        python3 -I -c '
+import functools, http.server, sys
+h = functools.partial(http.server.SimpleHTTPRequestHandler, directory=sys.argv[1])
+h.func.log_message = lambda *a: None
+s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), h)
+open(sys.argv[2], "w").write(str(s.server_port))
+s.serve_forever()' "$www" "$out/fn-http-port" &
+        www_pid=$!
+        python3 -I "$kit/test/wifi/tnfsserv.py" "$tnfs" "$out/fn-tnfs-port" &
+        tnfs_pid=$!
+        i=0; while { [ ! -s "$out/fn-http-port" ] || [ ! -s "$out/fn-tnfs-port" ]; } && [ $i -lt 100 ]; do i=$((i + 1)); sleep 0.1; done
+        printf 'tnfs://127.0.0.1:%s/\nhttp://127.0.0.1:%s/\n' "$(cat "$out/fn-tnfs-port")" "$(cat "$out/fn-http-port")" > "$out/fn-servers.txt"
+        card "MS-DOS FAT32:MBRSPUD:fujinet" "$out/fn-servers.txt=/FujiNet/test-servers.txt" >/dev/null || status=1
+        here=$(pwd)
+        cd "$out"                       # (a socket's path must be short: fn.sock here)
+        rm -f fn.sock
+        "$model" --socket fn.sock --join-ms 30 --log fn-model.log >/dev/null 2>&1 &
+        model_pid=$!
+        i=0; while [ ! -S fn.sock ] && [ $i -lt 100 ]; do i=$((i + 1)); sleep 0.05; done
+        PC_NET=fn.sock PC_CARD=$out/card-fujinet.cdr PC_END=15000 run fujinet "$kit/test/fujinet" \
+            'cvk_menu_start\("/FujiNet/ColecoVision/game.col"\): the console goes back to the menu' \
+            'back to the menu, which starts "/FujiNet/ColecoVision/game.col" \(if it can.t, its bottom line "20000 2 3000 375876 PARROTTEST"\)'
+        unset PC_NET
+        kill $model_pid $www_pid $tnfs_pid 2>/dev/null || true
+        wait $model_pid $www_pid $tnfs_pid 2>/dev/null || true
+        cd "$here"
+        card_fsck fujinet "MS-DOS FAT32"
+        if card_get fujinet /FujiNet/ColecoVision/game.col "$out/fn-game.col" && cmp -s "$out/fn-game.col" "$tnfs/fujinet/game.col"; then
+            echo "  the card has the game from TNFS, byte for byte"
+        else echo "  FAIL: /FujiNet/ColecoVision/game.col on the card isn't the TNFS server's"; status=1; fi
+        if card_get fujinet /FujiNet/Settings/00010100.key "$out/fn-name.key" && [ "$(cat "$out/fn-name.key")" = PARROTTEST ]; then
+            echo "  /FujiNet/Settings/00010100.key: PARROTTEST"
+        else echo "  FAIL: the name's app key on the card isn't PARROTTEST"; status=1; fi
+    fi
+fi
 # a UF2 onto a Pico 2 in its USB bootloader (cvpico.h; test/pico/main.c says
 # what it does), on the models' drives: all of it with a USB stick on the hub
 # that nothing may touch, the Pico pulled out halfway and plugged in again,
