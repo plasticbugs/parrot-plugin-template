@@ -188,6 +188,13 @@ card "MS-DOS FAT32:MBRSPUD:game" "$out/game.rom=/GAMES/Game one.rom" /SAVES
 PC_CARD=$out/card-game.cdr PC_OPEN="/GAMES/Game one.rom" PC_END=3000 run game "$kit/src" 'note "Game one"'
 ```
 
+`card_fill NAME` then fills `card-NAME.cdr`'s free space, for a test of
+a full card: the plugin's next file finds no room (`FS_EFULL`,
+`cvnet_get_file()`'s `CVNET_E_FULL`). Make the folders it needs with
+`card` first, since a new folder needs room too. It works on a Mac
+(`hdiutil`) and on Linux (`mtools`, FAT16 and FAT32 in an MBR), and
+`test/run.sh`'s `fujinet` run uses it.
+
 `PC_NEED0=/PATH` (then `PC_NEED1` and so on) gives a plugin with `NEEDS`
 the files it needs, as the cart's menu would after finding them, for
 `cvsd_need()`. Without them `cvsd_need()` returns NULL, as under a menu
@@ -264,9 +271,25 @@ adapter's aren't the same: the console's model runs faster than real
 time, except while `cvnet.c` waits for the adapter, so give the adapter's
 model `--join-ms 30` or so for a join that takes a moment in the
 console's time. The model's FujiNet units and TNFS reach 127.0.0.1 only:
-`test/wifi/tnfsserv.py` serves a folder over TNFS there, and `test/run.sh`'s
-`fujinet` run shows a plugin using both, with a card image
-(`test/fujinet/main.c`). A plugin that calls `cvk_menu_start()` ends its
+`test/wifi/tnfsserv.py` serves a folder over TNFS there (`--log FILE`
+writes a line for each request, for a test to check, and `--plain` is a
+server without OPENDIRX), and `test/run.sh`'s `fujinet` run shows a
+plugin using both, with a card image (`test/fujinet/main.c`): a game's
+STAT and fetch, a folder listing, the Wi-Fi details and power save.
+
+In `test/run.sh`, `wifi_start NAME [OPTIONS]` starts the adapter's model
+for you, with the model's own options (`--online ParrotNet` starts
+online, `--latency-ms`, `--loss-pct` and `--power-save-ms` make the
+network slow and lossy for UDP), and `wifi_stop` ends it:
+
+```sh
+if wifi_start mygame-net --online ParrotNet --latency-ms 40; then
+    PC_NET=$wifi_sock PC_END=3000 run mygame-net "$kit/src" 'net: the Wi-Fi adapter is plugged in'
+    wifi_stop
+fi
+```
+
+`tools/new-plugin.py` with `net` writes a run like this one. A plugin that calls `cvk_menu_start()` ends its
 run a frame later, and the log names the game the menu would start.
 
 `PC_PICO=boot` plugs in a Pico 2 in its USB bootloader for a plugin with

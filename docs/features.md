@@ -481,6 +481,49 @@ cvnet_fuji(&t, data, sizeof data);      // one transaction for N1-N8 ($71-$78), 
   such file).
 - App keys are files, `/FujiNet/Settings/CCCCAAKK.key`. The cart's
   ColecoVision player reads and writes the same ones for the games.
+- The player's name, the lobby's key (`CVAK_KEY_NAME`), is 2 to 8
+  letters A-Z and digits 0-9, as FujiNet's game lobby READMEs say
+  (fujinet-lobby: "2-8 letters or digits"). `lib/textline` types one in.
+
+From Parrot Wi-Fi 0.2.2 a plugin can list a TNFS server's folder, read
+the Wi-Fi's details and turn the radio's power save off:
+
+```c
+if (cvnet_adapter_features() & CVNET_FEAT_TNFS_DIR) ...
+cvnet_dir_open("tnfs://apps.irata.online/fujiblast/");   // then cvnet_job() == 0
+cvnet_dir_t d;
+cvnet_dir_opened(&d);                   // d.extended (sorted, folders first), d.count (0xFFFF: not known)
+cvnet_dir_read(buf, sizeof buf, 16);    // up to 16 entries into buf (CVNET_DIR_BUF_MIN or more), then cvnet_job()
+cvnet_dirent_t e;
+while (cvnet_dir_next(&e)) ...          // e.name, e.size, e.modified, e.flags & CVNET_DIR_FOLDER
+cvnet_dir_end();                        // that batch was the last: else cvnet_dir_read() again
+cvnet_dir_close();
+static cvnet_wifi_info_t i;
+cvnet_wifi_info(&i);                    // a request: once cvnet_job() == 0, i.known, then i.ip, i.gateway, i.dns, i.bssid
+cvnet_power_save(false);                // CVNET_FEAT_POWER: the radio awake, for a game's quick answers
+```
+
+- One folder is open at a time, and a new `cvnet_dir_open()` closes the
+  old. Close it when you're done.
+- Until the adapter is online, `cvnet_wifi_info()` says `known` false:
+  show "not known yet", not zeros. `i.mac` is the Pico's own, always.
+- Power save off draws more current from the hub, and lasts until the
+  plugin ends (the next one starts with it on). Leave it on for
+  downloads. It matters for a game sending a packet every frame: with it
+  on, a round trip takes 20 to 150 ms.
+
+#### Where a plugin may write
+
+A plugin with `NET` writes in its own folder (its `HOME`) and in
+FujiNet's folders, and nowhere else on the card:
+
+- `/FujiNet/Settings`: app keys (`cvappkey.h`)
+- `/FujiNet/ColecoVision`: ColecoVision games it fetches
+- `/FujiNet/<system>`, the system's name as the menu shows its folder,
+  such as `/FujiNet/Atari 800`: another system's games, for its emulator
+
+Fetch to a name of its own and rename it into place once it's whole, so
+a pulled cable leaves no half a game under the game's name.
 - `cvk_menu_start()` (`cvf_menu_start()` for a frame plugin) returns false
   with a menu older than 1.26: `cvl_menu_starts(CVL_BLOCK)` tells you
   first, so you can say the firmware needs an update.
@@ -586,9 +629,11 @@ try those on a console.
 
 ## Not here yet
 
-- `tools/new-plugin.py` has no `net` feature yet. Add `NET` to
-  `cvcart_features()` by hand, and the calls above to the loop.
-- More than one Wi-Fi adapter, or uploads (`NET` only fetches).
+- More than one Wi-Fi adapter, or uploads over HTTP (`NET` fetches;
+  FujiNet's units send and receive).
+- A clock: the adapter doesn't know the time yet.
+- UDP to and from the plugin itself, for a network game. FujiNet's
+  units carry UDP for the machine an emulator runs.
 
 - Keyboards and mice in report protocol. They're read in the simpler
   boot protocol, so a keyboard's media keys and a mouse's extra buttons

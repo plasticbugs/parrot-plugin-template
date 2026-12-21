@@ -71,10 +71,11 @@ FEATURES = [
     ("midi-in", "MIDI_IN", "MIDI in, from a USB MIDI keyboard"),
     ("midi-out", "MIDI_OUT", "MIDI out to a computer, with the cart as its MIDI device"),
     ("psram", "PSRAM", "the 8 MB PSRAM"),
-    ("saves", "CARD", "a save file on the card"),
+    ("saves", "CARD", "a save file on the card (CARD: the card's files and folders)"),
+    ("net", "NET", "Wi-Fi and FujiNet, through a Parrot Wi-Fi adapter on the hub"),
 ]
 FEATURE_KEYS = [f[0] for f in FEATURES]
-HOST_FEATURES = {"pads", "keyboard", "mouse", "midi-in"}
+HOST_FEATURES = {"pads", "keyboard", "mouse", "midi-in", "net"}
 USB_FEATURES = HOST_FEATURES | {"midi-out"}
 
 SCREENS = [
@@ -233,7 +234,8 @@ def check_features(s):
     for w in words:
         if w.isdigit() and 1 <= int(w) <= len(FEATURES):
             w = FEATURE_KEYS[int(w) - 1]
-        w = {"midi_in": "midi-in", "midi_out": "midi-out", "card": "saves", "save": "saves", "pad": "pads"}.get(w, w)
+        w = {"midi_in": "midi-in", "midi_out": "midi-out", "card": "saves", "save": "saves", "pad": "pads",
+             "wifi": "net", "wi-fi": "net", "fujinet": "net"}.get(w, w)
         if w not in FEATURE_KEYS:
             raise Bad(f"{w}? The features are {', '.join(FEATURE_KEYS)} (or all, none)")
         if w not in out:
@@ -477,6 +479,8 @@ class Plugin:
             names.append(self.test + "-card")
         if self.opens:
             names.append(self.test + "-open")
+        if self.has("net"):
+            names.append(self.test + "-net")
         return names
 
     def ci_tests(self):
@@ -558,6 +562,9 @@ MAIN_C = r"""@HEADER@
 #include "cvinput.h"            // player 1: @PLAYER_TEXT@
 //@if usb
 #include "cvusb.h"              // the USB port: @USB_TEXT@
+//@end
+//@if net
+#include "cvnet.h"              // Wi-Fi, the web and FujiNet: a Parrot Wi-Fi adapter on the hub
 //@end
 //@if psram
 #include "cvpsram.h"            // the 8 MB PSRAM
@@ -808,6 +815,31 @@ static void midi_out_step(void) {
     if (sounding >= 0) midi_send(0x80, sounding, 0);
     if (note >= 0) midi_send(0x90, note, 100);
     sounding = note;
+}
+//@end
+//@if net
+
+// ---- Wi-Fi: a Parrot Wi-Fi adapter on the hub ------------------------------------------
+// The player sets up its Wi-Fi once, with Online Updater: a plugin
+// only uses it. cvnet.h has the rest: web requests (cvnet_get), files to
+// the card (cvnet_get_file, with CARD), FujiNet's N: units (cvnet_fuji),
+// TNFS servers' files and folders (cvnet_dir_open), the Wi-Fi details
+// (cvnet_wifi_info). Each request runs while the loop turns: cvnet_job()
+// says when it's done. cvnet_poll() runs in the loop, every pass.
+static void net_step(void) {
+    cvnet_wifi_t w;
+    if (!cvnet_adapter() || !cvnet_wifi(&w)) {
+//@if !netshare
+        say(ROW_NET, C_GRAY, "WI-FI: NO ADAPTER");
+//@end
+        return;
+    }
+    // YOUR CODE: online, the adapter takes requests
+    static const char *const STATE[] = {"NOT SET UP", "JOINING", "ONLINE", "OFFLINE"};
+    if (w.state == CVNET_WIFI_ONLINE)
+        say(ROW_NET, C_WHITE, "WI-FI %u.%u.%u.%u", w.ip[0], w.ip[1], w.ip[2], w.ip[3]);
+    else
+        say(ROW_NET, C_LYELLOW, "WI-FI %s", STATE[w.state & 3]);
 }
 //@end
 //@if psram
@@ -1066,6 +1098,9 @@ static void step(void) {
 //@if midi-out
     midi_out_step();
 //@end
+//@if net
+    net_step();
+//@end
     // YOUR CODE: your plugin's step
 }
 //@if text
@@ -1256,6 +1291,9 @@ int main(void) {
 //@if usb
         cvusb_task();           // every pass: the USB port's work (it never waits)
 //@end
+//@if net
+        cvnet_poll();           // every pass: the adapter's answers (it never waits)
+//@end
 //@if keyboard
         cvkey_t k;
         while (cvusb_key(&k)) key_in(&k);
@@ -1315,7 +1353,7 @@ int main(void) {
 def rows(p):
     groups = [["TITLE", "BY"], ["STICK", "KEYPAD"] + (["STICK2"] if p.controller2 else [])]
     if p.has(*USB_FEATURES):
-        groups.append(["USB"])
+        groups.append(["USB"] + (["NET"] if p.has("net") else []))
     if p.has("pads"):
         groups.append(["PAD", "", "", "", "", ""])
     kb = (["KEY", "TYPED"] if p.has("keyboard") else []) + (["MOUSE"] if p.has("mouse") else [])
@@ -1330,6 +1368,11 @@ def rows(p):
     if p.opens:
         groups.append(["FILE", "FILE_SIZE"])
     used = sum(len(g) for g in groups)
+    if used > 21 and p.has("net"):
+        # everything at once: the Wi-Fi row is the USB row (net_step() shows
+        # there once an adapter answers)
+        groups[groups.index(["USB", "NET"])] = ["USB"]
+        used -= 1
     gaps = 21 - used                # rows 1-21 (a TV cuts the top and bottom ones), 22 RESET's
     out, row = [], 1
     for i, g in enumerate(groups):
@@ -1340,6 +1383,8 @@ def rows(p):
             if name:
                 out.append(f"ROW_{name} = {row},")
             row += 1
+    if p.has("net") and not any(i.startswith("ROW_NET ") for i in out):
+        out.append("ROW_NET = ROW_USB,")
     out.append("ROW_RESET = 22,")
     lines, line = [], "   "
     for item in out:
@@ -1367,13 +1412,17 @@ def main_c(p):
         flags.add("usb")
     if p.has(*HOST_FEATURES) and p.has("midi-out"):
         flags.add("ask")
+    if p.has("net") and "ROW_NET = ROW_USB," in rows(p):
+        flags.add("netshare")
     phrases = {"pads": "USB game pads", "keyboard": "a USB keyboard", "mouse": "a USB mouse", "midi-in": "MIDI in",
-               "midi-out": "MIDI out", "psram": "the PSRAM", "saves": "a save file on the card"}
+               "midi-out": "MIDI out", "psram": "the PSRAM", "saves": "a save file on the card",
+               "net": "Wi-Fi through a Parrot Wi-Fi adapter"}
     things = [phrases[k] for k in p.features]
     if p.opens:
         things.append("the file the menu opens it with (" + " ".join(p.opens) + ")")
     feats = english(things) if things else "no features: the console's controller and the screen"
-    usb = [{"PADS": "pads", "KEYBOARD": "keyboard", "MOUSE": "mouse", "MIDI_IN": "MIDI in", "MIDI_OUT": "MIDI out"}[w]
+    usb = [{"PADS": "pads", "KEYBOARD": "keyboard", "MOUSE": "mouse", "MIDI_IN": "MIDI in", "MIDI_OUT": "MIDI out",
+            "NET": "a Parrot Wi-Fi adapter"}[w]
            for w in p.words if w not in ("PSRAM", "CARD")]
     host, dev = p.has(*HOST_FEATURES), p.has("midi-out")
     if host and dev:
@@ -1464,6 +1513,8 @@ add_executable({p.target} src/main.c)
 #   PSRAM                         the 8 MB PSRAM
 #   CARD                          the card: files and saves (a plugin with
 #                                 OPENS needs it to read its file)
+#   NET                           Wi-Fi, the web and FujiNet, through a
+#                                 Parrot Wi-Fi adapter on the hub (cvnet.h)
 # To add one later, add its word here and its code to src/main.c.
 {feats}
 
@@ -1615,10 +1666,12 @@ def readme(p):
     controls.append("RESET, or both fire buttons and \\* held for 2 seconds (Select and Start on a USB pad): back to the cart's menu")
     needs = []
     if p.has(*HOST_FEATURES):
-        things = english([t for k, t in [("pads", "game pads"), ("keyboard", "a keyboard"), ("mouse", "a mouse"),
-                                          ("midi-in", "a USB MIDI keyboard")] if p.has(k)])
-        needs.append(f"For {things}, you need a powered USB hub between them and the cart, because the cart "
-                     "can't power them.")
+        items = [t for k, t in [("pads", "game pads"), ("keyboard", "a keyboard"), ("mouse", "a mouse"),
+                                ("midi-in", "a USB MIDI keyboard"), ("net", "the Wi-Fi adapter")] if p.has(k)]
+        things = english(items)
+        them = "it" if items in (["a keyboard"], ["a mouse"], ["a USB MIDI keyboard"], ["the Wi-Fi adapter"]) else "them"
+        needs.append(f"For {things}, you need a powered USB hub between {them} and the cart, because the cart "
+                     f"can't power {them}.")
     if p.has("midi-out"):
         needs.append(f"For MIDI out, you need a computer. Plug the cart into it before you start {md(p.name)}, "
                      f"and it shows up as a MIDI port called {md(p.name)}. On a Mac, allow the accessory to "
@@ -1626,6 +1679,9 @@ def readme(p):
         if p.has(*HOST_FEATURES):
             needs.append("The USB port works with either a computer or a hub. If no computer connects within "
                          "a second and a half, the cart uses the hub instead.")
+    if p.has("net"):
+        needs.append("For Wi-Fi, you need a Parrot Wi-Fi adapter (a Raspberry Pi Pico 2 W with the Parrot Wi-Fi "
+                     "firmware) on the hub, its Wi-Fi set up once with Online Updater.")
     if p.has("saves") and p.save_beside:
         first = p.opens[0]
         needs.append(f"Each file it opens has its own save next to it, with the file's name and `{SAVE_EXT}` "
@@ -1795,6 +1851,17 @@ def test_block(p):
                 f"PC_END=2500 run \"{t}-card-$n\" \"$kit/src\" 'back to the menu' \"on_exit's function\"",
                 "    done",
                 '    card_check fat32 "MS-DOS FAT32" 2 "$save" "$magic"',
+                "fi"]
+    if p.has("net"):
+        out += [f"if wanted {t}-net; then",
+                "    # With a Parrot Wi-Fi adapter on the hub: the adapter's model, online at",
+                "    # once (wifi_start's options are the model's, test/wifi/README.md). Add",
+                "    # servers on 127.0.0.1 for your requests: test/wifi/tnfsserv.py serves a",
+                "    # folder over TNFS, and test/run.sh's net and fujinet runs show more",
+                f"    if wifi_start {t}-net --online ParrotNet; then",
+                f"        PC_NET=$wifi_sock PC_END=3000 run {t}-net \"$kit/src\" 'net: the Wi-Fi adapter is plugged in' 'back to the menu'",
+                "        wifi_stop",
+                "    fi",
                 "fi"]
     if p.opens:
         # (the models don't look at the extension: the card's text file will do)

@@ -82,10 +82,10 @@ tools/new-plugin.py --name "Star Sweeper" --by "Ann Lee" --id annlee.starsweeper
   them), so say so. `--out DIR` makes a new folder and leaves the kit as
   it is.
 - `--screen text` or `frames`. `--features` takes `pads, keyboard, mouse,
-  midi-in, midi-out, psram, saves` (or `all`, `none`). `--controller2`
-  (frames only) reads the console's second controller too. Wi-Fi (`NET`)
-  isn't one of them yet: add `NET` (and `CARD` for downloads to the card)
-  to `cvcart_features()` by hand and follow `docs/features.md`, "Wi-Fi".
+  midi-in, midi-out, psram, saves, net` (or `all`, `none`). `saves` is
+  `CARD` (`card` works too), and `net` is Wi-Fi (`NET`, `docs/features.md`,
+  "Wi-Fi"), with a `-net` test on the adapter's model. `--controller2`
+  (frames only) reads the console's second controller too.
 - `--file` is the `.CVP`'s name, up to 8 letters and digits. Without it
   the name is made from `--name` ("Donkey Kong Junior" is `DKJUNIOR`);
   pick a better one when that reads badly.
@@ -293,8 +293,14 @@ won't forgive. Each one has a reason.
   and `cvk_menu_start()` to have the menu start a ColecoVision game the
   plugin fetched. Check `cvnet_adapter_features()` for `CVNET_FEAT_FUJI`
   and `CVNET_FEAT_TNFS` first (an older adapter answers `CVNET_E_OLD`).
-  The SDK README's "FujiNet" section has the rules and the folders;
-  `test/fujinet` is a working run of all of it on the models.
+  Parrot Wi-Fi 0.2.2 adds TNFS folder listings (`cvnet_dir_open()`,
+  `CVNET_FEAT_TNFS_DIR`), the Wi-Fi details (`cvnet_wifi_info()`) and
+  power save off for games (`cvnet_power_save()`). A plugin writes only in
+  its home folder and in `/FujiNet/Settings`, `/FujiNet/ColecoVision` and
+  `/FujiNet/<system>`. The player's name is 2 to 8 of A-Z and 0-9
+  (`lib/textline` types one in). The SDK README's "FujiNet" section has
+  the rules and the folders, and `test/fujinet` is a working run of all of it
+  on the models.
 - **Leave the LED to the SDK.** The menu's Light setting can turn the
   cart's LED off, and `cvk_start()` / `cvf_start()` then keep it dark. A
   plugin that drives the LED (GP25) itself checks
