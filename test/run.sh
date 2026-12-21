@@ -77,7 +77,7 @@ fi
 # that need it.
 run() {
     run_one "$@"
-    unset PC_SCRIPT PC_END PC_CARD PC_OPEN PC_ID PC_NO_PSRAM PC_NO_LAUNCH PC_LIGHT_OFF PC_BACK_TO_BACK PC_B2B_T PC_B2B_PSG PC_NEED0 PC_NEED1 PC_NEED2 PC_NEED3 PC_MAME_SECONDS PC_CLASH_OK
+    unset PC_SCRIPT PC_END PC_CARD PC_OPEN PC_ID PC_NO_PSRAM PC_NO_LAUNCH PC_LIGHT_OFF PC_BACK_TO_BACK PC_B2B_T PC_B2B_PSG PC_NEED0 PC_NEED1 PC_NEED2 PC_NEED3 PC_MAME_SECONDS PC_CLASH_OK PC_PICO PC_STICK PC_NET_AFTER
 }
 
 run_one() {
@@ -744,6 +744,22 @@ s.serve_forever()' "$www" "$out/net-port" &
         wait $model_pid $www_pid 2>/dev/null || true
         cd "$here"
     fi
+fi
+# a UF2 onto a Pico 2 in its USB bootloader (cvpico.h; test/pico/main.c says
+# what it does), on the models' drives: all of it with a USB stick on the hub
+# that nothing may touch, the Pico pulled out halfway and plugged in again,
+# and an RP2040's bootloader and a drive that isn't a Pico 2, left alone
+if wanted pico; then
+    PC_PICO=boot PC_STICK=1 PC_END=3000 run pico "$kit/test/pico" 'note "pico: DONE 601"' \
+        'the bootloader has all 600 blocks of the image' 'the USB stick was read 0 times and written 0 times'
+    if [ -f "$out/pico/pico.uf2" ] && [ "$(wc -c < "$out/pico/pico.uf2")" -eq $((601 * 512)) ]; then
+        echo "  pico.uf2: the 601 blocks the bootloader was given"
+    else echo "  FAIL: $out/pico/pico.uf2 isn't 601 blocks"; status=1; fi
+    PC_PICO=boot PC_SCRIPT="300:pico=off 600:pico=boot" PC_END=4000 run pico-pulled "$kit/test/pico" \
+        'note "pico: LOST DONE 601"' 'the Pico was pulled out'
+    PC_PICO=wrong PC_STICK=1 PC_END=1500 run pico-wrong "$kit/test/pico" 'note "pico: NOT_RP2350"' \
+        '!the bootloader has' 'written 0 times'
+    PC_PICO=rp2040 PC_END=1500 run pico-rp2040 "$kit/test/pico" 'note "pico: RP2040"' '!the bootloader has'
 fi
 # the SDK's font and text editor (cvfont.c, cvedit.c), which the models
 # link when a plugin calls them (test/font/main.c): every character, and an
