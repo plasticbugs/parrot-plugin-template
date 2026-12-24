@@ -89,3 +89,11 @@ also, from elsewhere:
       midiq.c (0.2.21, branch midi-steady). Without MIDI_TIMED, plugins and
       the firmware build the same to the byte. Not in the cart's
       repository yet
+  firmware/revc/sdk/cvframes.c, cvkernel.c, cvfserve.S,
+  test/cvshort_sim.py, test/cvframes.sh, test/clock.sh and
+  sdplayer/test/cvserve_sim.py (functions in .text)
+      the kit's own: the way back to the menu with a Collectorvision
+      Phoenix's short reads (about 280 ns). The handoff takes a read by two
+      samples in one turn, and once the kernel is all RST 0 (home_task) a
+      header read counts without the long check (the cvf_serve2 loop). Not in the cart's
+      repository yet, whose sdplayer.c has the same three-turn check

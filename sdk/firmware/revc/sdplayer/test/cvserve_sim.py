@@ -188,7 +188,7 @@ class CPU:
         assert cands, f
         a, size = self.sym[cands[0]]
         a &= ~1
-        d = subprocess.run(['arm-none-eabi-objdump', '-D', '-j', '.scratch_x', '-j', '.data', '-M', 'force-thumb',
+        d = subprocess.run(['arm-none-eabi-objdump', '-D', '-j', '.scratch_x', '-j', '.data', '-j', '.text', '-M', 'force-thumb',
                             '--start-address=%d' % a, '--stop-address=%d' % (a + (size or 0x400)), self.elf],
                            capture_output=True, text=True, check=True).stdout
         for line in d.splitlines():
