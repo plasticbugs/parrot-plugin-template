@@ -95,5 +95,5 @@ also, from elsewhere:
       the kit's own: the way back to the menu with a Collectorvision
       Phoenix's short reads (about 280 ns). The handoff takes a read by two
       samples in one turn, and once the kernel is all RST 0 (home_task) a
-      header read counts without the long check (the cvf_serve2 loop). Not in the cart's
-      repository yet, whose sdplayer.c has the same three-turn check
+      header read counts without the long check (the cvf_serve2 loop). The
+      menu has the same fix from firmware 1.27
