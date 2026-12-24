@@ -114,13 +114,13 @@ def one(cpu, name):                        # a symbol, or the copy GCC made of i
     return cpu.sym[next(k for k in cpu.sym if k == name or k.startswith(name + '.'))][0]
 
 
-def park(elf, ns, n, seed, settle=0, hit=0.0):
+def park(elf, ns, n, seed, settle=0, hit=0.0, loop=None, arg=2):
     """the share of the park's reads the handoff's loop takes, and whether it saw the console parked"""
     rng = random.Random(seed)
-    loop = 'serve_handoff' if 'serve_handoff' in cs.CPU(elf, []).sym else 'serve_traced'
+    loop = loop or ('serve_handoff' if 'serve_handoff' in cs.CPU(elf, []).sym else 'serve_traced')
     pins = Pins([0x8024 + k % 4 for k in range(n)], ns, 1200, rng, settle, hit)
     m = Machine(elf, [loop])
-    cpu = m.start(one(m.cpu, loop), pins, {0: 0x20100000, 1: 2})        # (cvkernel.c's: the image, HT_Y_RESET)
+    cpu = m.start(one(m.cpu, loop), pins, {0: arg if "constprop" in loop else 0x20100000, 1: arg})      # (cvkernel.c's: the image, HT_Y_RESET)
     ut = one(cpu, 'ht_u')
     for v in range(256):                   # ht_unperm_init: lo[256], hi[128], halfwords
         cpu.wr(ut + 2 * v, sum(1 << cs.ADDR_GPIO[g] for g in range(8) if v >> g & 1), 2)
@@ -146,8 +146,9 @@ def header(elf, ns, n, seed, forced):
         cpu = m.start(entry, pins, regs)
         if new:
             sv = sym['sv'][0]
-            cpu.ram[sv + 4], cpu.ram[sv + 20] = sym['list_ram'][0], sym['fixed_ram'][0]
-            if forced: cpu.ram[sv + 36] = 0x80000000                    # UNHDR_ANY
+            old = 4 * (sym['sv'][1] == 36)  # (before cvframes_controller2(): four reports, not eight)
+            cpu.ram[sv + 4], cpu.ram[sv + 20 - old] = sym['list_ram'][0], sym['fixed_ram'][0]
+            if forced: cpu.ram[sv + 36 - old] = 0x80000000                    # UNHDR_ANY
             cpu.r[0] = sv
         elif 'win_mask' in sym:            # the kernel's mailbox window: matches nothing
             cpu.ram[sym['win_mask'][0]], cpu.ram[sym['win_val'][0]] = 0, 1 << 31
@@ -169,6 +170,9 @@ def header(elf, ns, n, seed, forced):
     return hits / n
 
 
+def none(): return 1.0
+
+
 def job(a):
     mhz, f, args = a
     cs.set_mhz(mhz)
@@ -183,20 +187,24 @@ if __name__ == '__main__':
     ap.add_argument('--need', type=float, default=270)
     ap.add_argument('--n', type=int, default=90)
     ap.add_argument('--report', action='store_true')
+    ap.add_argument('--loop', help='only the park, in this function (the menu\'s, the built-in players\')')
+    ap.add_argument('--arg', type=int, default=2, help='...and its phase, htrace.h\'s (2: HT_Y_RESET; the menu\'s HT_S_HANDOFF: 0)')
     a = ap.parse_args()
     if a.n < 80: ap.error('--n: 80 or more (HT_PARKED is 64 in a row)')
     reads = [float(x) for x in a.reads.split(',')]
     extra = [('settling 110 ns', 110, 0.0), ('settling 260 ns', 260, 0.0), ('disturbed pins', 0, 0.6), ('settling 110 ns, disturbed', 110, 0.3)]
     jobs = []
     for ns in reads:
+        if a.loop: jobs += [(a.mhz, park, (a.elf, ns, a.n, 1, 0, 0.0, a.loop, a.arg)), (a.mhz, none, ()), (a.mhz, none, ())]; continue
         jobs += [(a.mhz, park, (a.elf, ns, a.n, 1)), (a.mhz, header, (a.elf, ns, a.n, 2, False)), (a.mhz, header, (a.elf, ns, a.n, 3, True))]
-    jobs += [(a.mhz, park, (a.elf, 700.0, 3 * a.n, 4, s, h)) for _, s, h in extra]
+    jobs += [(a.mhz, park, (a.elf, 700.0, 3 * a.n, 4, s, h, a.loop, a.arg)) for _, s, h in extra]
     with multiprocessing.Pool(min(6, os.cpu_count() or 2)) as pool: out = pool.map(job, jobs, 1)
     bad = 0
     for i, ns in enumerate(reads):
         (p, done), play, forced = out[3 * i:3 * i + 3]
         short = ns >= a.need and (p < 1 or not done or forced < 0.1)
         bad += short
+        if a.loop: print('  %4.0f ns reads: park %5.1f%% %s' % (ns, 100 * p, 'seen' if done else 'NOT SEEN  <-')); continue
         print('  %4.0f ns reads: park %5.1f%% %-10s | header: forced %5.1f%%, play %5.1f%%%s'
               % (ns, 100 * p, 'seen' if done else 'NOT SEEN', 100 * forced, 100 * play, '  <- too few' if short else ''))
     for (name, _, _), (p, done) in zip(extra, out[3 * len(reads):]):
