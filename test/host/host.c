@@ -71,6 +71,8 @@
 // A TV frame here is 16,683 us (FRAME_US, 59.94 a second), so the model's
 // frame n starts at n * 16.683 ms. MAME's ColecoVision frame is 59,736 Z80
 // cycles, 16,688 us, which drifts from it by a frame every 3,300 or so.
+// PC_TV=pal makes the console a PAL one: a TV frame of 71,364 cycles, 19,937
+// us (50.16 a second), its blank 27,588, and all else the same (docs/pal.md).
 // tools/pcscript.py turns tools/mame-compare's input scripts into these
 // words and back.
 // The words go in time order: one with an earlier time than the word before
@@ -122,6 +124,7 @@
 #include "cvpsram.h"
 #include "cvscreen.h"
 #include "cvsd.h"
+#include "cvtv.h"
 #include "cvusb.h"
 #include "cvusb_midi.h"
 #if CVUSB_MIDI_TIMED
@@ -149,7 +152,9 @@ int plugin_main(void);
 #endif
 
 // ---- the test's clock, log and end -----------------------------------------------
-#define FRAME_US 16683
+static bool tv_pal;             // PC_TV=pal (tv_set())
+static int frame_us = 16683;    // the TV's frame
+#define FRAME_US ((uint64_t)frame_us)
 static uint64_t now_us = 1000;
 static uint64_t end_us = 3000000;
 static const char *out_dir = ".";
@@ -544,7 +549,12 @@ static uint8_t k_done;                  // the last list it ran, or took as done
 static struct { bool out, full; uint8_t seq; size_t n; uint8_t bytes[LIST_SIZE]; } k_list;
 static struct { int kind; uint8_t bits; } k_rep[16];
 static int k_rep_n;
-static uint64_t next_frame = FRAME_US;
+static uint64_t next_frame = 16683;
+static void tv_set(bool pal) {
+    tv_pal = pal;
+    frame_us = pal ? 19937 : 16683;
+    next_frame = FRAME_US;
+}
 static char note[33];
 static uint8_t mbox[MB_SIZE], mbox_live[MB_SIZE];
 static cvs_t *cvs_seen;
@@ -704,8 +714,9 @@ size_t cvs_update(cvs_t *s, cvs_draw_fn draw, void *ctx, uint8_t *list, size_t m
 }
 
 // ---- the frame kernel (cvframes.h; gbkernel.asm) ---------------------------------
-#define VBLANK_T (70 * 228)
-#define FRAME_T  (262 * 228)
+#define VBLANK_T ((tv_pal ? 121u : 70u) * 228u)
+#define FRAME_T  ((tv_pal ? 313u : 262u) * 228u)
+#define NTSC_T   (262u * 228u)
 #ifdef CVF_CTRL2
 #define START_T  660                    // the list starts ~660 T after the NMI: 179 more, for controller 2
 #define NOWAIT_T 533                    // MAME: a list's end to the next one's first command, not waiting (354 + 179)
@@ -738,6 +749,8 @@ static void (*f_exit)(void), (*k_exit)(void);
 // cart does; and when no new list is ready the last one runs again.
 static bool f_b2b;                      // the plugin's lists may run back to back
 static uint64_t f_ticks;                // TV frames (NMIs) so far, for the console's clock
+static uint64_t f_nmi;                  // ... T of this frame's
+static bool f_in_blank;                 // the next list starts in the blank
 static int64_t f_next = -1;             // T of the next list's first command, or -1: after the next NMI
 static uint32_t f_b2b_lists, f_b2b_min = UINT32_MAX, f_b2b_max, f_reruns;
 static uint32_t f_reruns_long;          // of them, lists longer than a frame: samples played twice
@@ -748,11 +761,11 @@ static struct { size_t n; uint8_t bytes[CVF_LIST_MAX]; } f_last;
 // vb, the same at its blank part's end; real, its commands by MAME's costs;
 // vb_vram, video RAM bytes in its blank part. False if it's malformed
 // (fail() says why, if loud).
-typedef struct { uint32_t kit, vb, real, vb_vram; } f_cost_t;
+typedef struct { uint32_t kit, vb, real, vb_vram; bool now; } f_cost_t;   // (now: it ends with 3)
 static bool f_cost(const uint8_t *s, size_t n, f_cost_t *c, bool loud) {
     size_t i = 0;
     bool vblank = true;
-    *c = (f_cost_t){START_T, 0, 0, 0};
+    *c = (f_cost_t){START_T, 0, 0, 0, false};
     for (;;) {
         if (i >= n) { if (loud) fail("a frame list without its two ends"); return false; }
         const uint8_t op = s[i];
@@ -772,15 +785,15 @@ static bool f_cost(const uint8_t *s, size_t n, f_cost_t *c, bool loud) {
             c->kit += 114;
             c->real += 114;
             i += 3;
-        } else if (op == 0) {
+        } else if (op == 0 || (op == 3 && !vblank)) {   // (3 at the end: the next list at once)
             if (vblank) { vblank = false; c->kit += 54; c->real += 54; c->vb = c->kit; i++; }
-            else { c->kit += 52; c->real += 52; return true; }
+            else { c->kit += 52; c->real += 52; c->now = op == 3; return true; }
         } else { if (loud) fail("a frame list's command %u at byte %zu", op, i); return false; }
     }
 }
 
 // a back-to-back list: by its costs, in back-to-back mode
-static bool f_is_b2b(const f_cost_t *c) { return f_b2b && c->kit > LIST_LIMIT; }
+static bool f_is_b2b(const f_cost_t *c) { return f_b2b && (c->now || c->kit > NTSC_T - 1200); }
 
 // run a list: its writes into the model's VRAM and registers, its sound to
 // the simulator (t0: T from this TV frame's NMI to its first command, and
@@ -808,7 +821,7 @@ static void f_run(const uint8_t *s, size_t n, uint32_t t0, bool real, bool in_bl
             f_psg_bytes += s[i + 1];
             t += 75 + (real ? 51u : 52u) * s[i + 1];
             i += 2u + s[i + 1];
-        } else if (op == 3) {
+        } else if (op == 3 && vblank) {
             f_reg[s[i + 2] & 7] = s[i + 1];
             t += 114;
             i += 3;
@@ -825,22 +838,31 @@ static void f_run(const uint8_t *s, size_t n, uint32_t t0, bool real, bool in_bl
                  "so it isn't in the blank: too fast there. Put them in its second part", c.vb_vram);
         else fails++;
         told_vb = true;
-    } else if (c.vb > VBLANK_T - 600) fail("a list's vertical blank part takes %u T: the blank is %d", c.vb, VBLANK_T);
+    } else if (c.vb > VBLANK_T - 600) fail("a list's vertical blank part takes %u T: the blank is %u", c.vb, VBLANK_T);
     if (f_is_b2b(&c)) {
         const uint32_t period = NOWAIT_T + c.real + NMI_T;
         f_b2b_lists++;
         if (period < f_b2b_min) f_b2b_min = period;
         if (period > f_b2b_max) f_b2b_max = period;
-        if (period < FRAME_T) {
-            if (!told_short)
+        if (period < FRAME_T && !c.now) {
+            if (!told_short && tv_pal && period >= NTSC_T)
+                fail("a back-to-back list runs %u T and ends with 0: a PAL console waits %u T for its next frame after it, a gap in "
+                     "the sound. End it with 3, the next list at once (gbkernel.asm; docs/pal.md)", period, FRAME_T - period);
+            else if (!told_short)
                 fail("a back-to-back list runs %u T by MAME's costs, %u T less than a frame: the console waits for the next frame "
                      "after it, a gap in the sound. Make it longer: MAME runs each of its %u sound bytes a cycle faster than "
                      "gbkernel.asm's header counts (porting.md, \"Lists back to back\")", period, FRAME_T - period, c.kit - START_T - c.real);
             else fails++;
             told_short = true;
         }
+    } else if (c.now) {
+        static bool told_now;
+        if (!told_now) fail("a list ends with 3, the next list at once: that is for lists back to back "
+                            "(parrotcart_frames(TARGET BACK_TO_BACK), porting.md)");
+        else fails++;
+        told_now = true;
     } else if (c.kit > LIST_LIMIT) {
-        fail("a list takes %u T: a frame is %d", c.kit, FRAME_T);
+        fail("a list takes %u T: a frame is %u", c.kit, FRAME_T);
         // A list past a frame makes the console go straight on to the next
         // one, as MAME's kernel does. A plugin that does it on purpose (the
         // samples' way) says so, and then the lists are checked as that.
@@ -854,7 +876,7 @@ static void f_run(const uint8_t *s, size_t n, uint32_t t0, bool real, bool in_bl
 }
 
 // the console takes a list: the one waiting, or the last again (back to back)
-static void f_take(uint32_t t0, bool in_blank, uint32_t *real) {
+static void f_take(uint32_t t0, bool in_blank, uint32_t *real, bool *now) {
     f_cost_t c = {0};
     if (f_list.waiting) {
         f_run(f_list.bytes, f_list.n, t0, f_b2b, in_blank);
@@ -873,8 +895,10 @@ static void f_take(uint32_t t0, bool in_blank, uint32_t *real) {
         c.real = 54 + 52;               // an empty list (0, 0)
     }
     *real = c.real;
+    *now = c.now;
 }
 
+static void f_starts(uint64_t until);
 static void f_frame(void) {
     if (!f_b2b) {
         f_frames++;
@@ -886,20 +910,30 @@ static void f_frame(void) {
         return;
     }
     // the console's clock, in T: this NMI, and the list starts before the next
-    const uint64_t nmi = f_ticks++ * (uint64_t)FRAME_T;
-    const bool waited = f_next < 0;
-    if (waited) f_next = (int64_t)(nmi + START_T);
-    bool in_blank = waited;
-    while ((uint64_t)f_next < nmi + FRAME_T) {
+    if (tv_pal) f_starts(f_nmi + FRAME_T);      // (the last frame's, if any is left)
+    f_nmi = f_ticks++ * (uint64_t)FRAME_T;
+    f_in_blank = f_next < 0;
+    if (f_in_blank) f_next = (int64_t)(f_nmi + START_T);
+    // A list longer than an NTSC frame starts once in each, and the plugin
+    // sees that at the frame's start. In a PAL frame two can start, 16.8 ms
+    // apart, so there each has its own time (console_step())
+    if (!tv_pal) f_starts(f_nmi + FRAME_T);
+}
+
+// the lists that start before `until` (T), in the frame that began at f_nmi
+static void f_starts(uint64_t until) {
+    const uint64_t nmi = f_nmi;
+    while (f_next >= 0 && (uint64_t)f_next < until) {
         f_frames++;                     // the kernel reads $FFF0+seq
         uint32_t real;
-        f_take((uint32_t)((uint64_t)f_next - nmi), in_blank, &real);
+        bool now;
+        f_take((uint32_t)((uint64_t)f_next - nmi), f_in_blank, &real, &now);
         uint64_t end = (uint64_t)f_next + real, next_nmi = nmi + FRAME_T;
         bool past = false;
         while (next_nmi <= end) { end += NMI_T; next_nmi += FRAME_T; past = true; }
-        if (!past) { f_next = -1; break; }  // it waits for the next NMI
+        if (!past && !now) { f_next = -1; break; }  // it waits for the next NMI
         f_next = (int64_t)(end + NOWAIT_T);
-        in_blank = false;
+        f_in_blank = false;
     }
 }
 
@@ -958,6 +992,22 @@ static bool exit_run(void (*fn)(void), unsigned ms, const char *name) {
     return true;
 }
 uint32_t cvf_frames(void) { polled("cvf_task()"); console_step(); return f_frames; }
+// the TV's frame, measured as cvframes.c does it (cvtv.h), on the models' clock
+uint32_t cvf_tv_t(void) {
+    static uint32_t tv_t;
+    if (tv_t) return tv_t;
+    cvtv_t m;
+    const uint64_t t0 = now_us;
+    cvtv_start(&m, time_us_32(), f_frames);
+    do {
+        const uint32_t t = time_us_32();
+        cvf_task(t);
+        tv_t = cvtv_step(&m, t, f_frames, true);
+        watchdog_update();
+    } while (!tv_t);
+    logline("the TV: %s, %u T a frame (measured in %u ms)", tv_t == CVF_PAL_T ? "PAL" : "NTSC", (unsigned)tv_t, (unsigned)((now_us - t0) / 1000));
+    return tv_t;
+}
 bool cvf_waiting(void) { return f_list.waiting; }
 bool cvf_console_on(void) { return true; }
 // what the two-sample bus loop (cvfserve.S) refused on the console's bus:
@@ -1455,7 +1505,8 @@ static void finish(void) {
     done = true;
     if (end_why) logline("%s held for 2 s", end_why);
     if (k_on) k_frame();                // a list still out runs
-    if (f_on) f_frame();
+    if (f_on && !(tv_pal && f_b2b && f_next >= 0)) f_frame();
+    if (f_on && tv_pal && f_b2b && f_list.waiting) f_starts((uint64_t)f_next + 1);  // (the one list still out, no more)
     if (f_b2b_lists)
         logline("%u lists back to back, %u to %u T each by MAME's costs, %u run again (%u of them lists of samples)", f_b2b_lists,
                 f_b2b_min, f_b2b_max, f_reruns, f_reruns_long);
@@ -1469,7 +1520,7 @@ static void finish(void) {
     snapshot("screen");
     printf("  %u ms, %u lists", (unsigned)(now_us / 1000), lists_sent);
     if (k_on) printf(", %u sound changes", sounds_sent);
-    if (f_on) printf(" (%u taken in %u frames; longest: blank part %u T of %d, list %u T of %d), %u PSG bytes", f_taken, f_frames,
+    if (f_on) printf(" (%u taken in %u frames; longest: blank part %u T of %u, list %u T of %u), %u PSG bytes", f_taken, f_frames,
                      f_worst_vb, VBLANK_T, f_worst_all, FRAME_T, f_psg_bytes);
     if (f_b2b_lists)
         printf(", %u lists back to back (%u to %u T each by MAME's costs, %u run again, %u of them lists of samples)", f_b2b_lists,
@@ -1510,6 +1561,8 @@ static void console_step(void) {
         SIM_FRAME();
         home_step();
     }
+    if (f_on && f_b2b && tv_pal && f_ticks)     // (the time in this frame, in T)
+        f_starts(f_nmi + (now_us - (next_frame - FRAME_US)) * FRAME_T / FRAME_US);
     script_step(now_us);
     if (now_us >= end_us) finish();
 }
@@ -1535,6 +1588,11 @@ int main(void) {
         alarm(wall_s);
     }
 #endif
+    if (getenv("PC_TV") && *getenv("PC_TV")) {
+        const char *tv = getenv("PC_TV");
+        if (strcmp(tv, "pal") && strcmp(tv, "ntsc")) { fprintf(stderr, "PC_TV=%s: pal or ntsc\n", tv); return 2; }
+        tv_set(!strcmp(tv, "pal"));
+    }
     if (getenv("PC_OUT")) out_dir = getenv("PC_OUT");
     if (getenv("PC_END")) end_us = (uint32_t)atoi(getenv("PC_END")) * 1000u;
     snprintf(path, sizeof path, "%s/log.txt", out_dir);

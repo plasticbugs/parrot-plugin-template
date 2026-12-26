@@ -8,7 +8,7 @@
 // call sim_on_frame() here, which draws the TV, plays that frame's sound,
 // reads the keyboard and pads, and waits until the frame's time has come
 // on the desktop too. So the plugin sees the console's 59.94 frames a
-// second, whatever the desktop's speed.
+// second (50.16 with --pal), whatever the desktop's speed.
 #include "sim.h"
 
 #include <SDL3/SDL.h>
@@ -35,7 +35,7 @@ const char *__asan_default_options(void);
 const char *__asan_default_options(void) { return "detect_leaks=0"; }
 #endif
 
-#define FRAME_NS 16683000ull                // a TV frame, as host.c's FRAME_US
+#define FRAME_US (sim_opt.pal ? 19937 : 16683)  // a TV frame, as host.c's
 #define TV_W 280                            // --tv: the picture with the border a TV shows
 #define TV_H 240
 #define TV_X 12                             // (MAME's ColecoVision has the same sides)
@@ -92,6 +92,7 @@ static void usage(FILE *f) {
             "  --name NAME      the window's title (default: the plugin's name)\n"
             "  --scale N        window pixels to a console pixel (default 3)\n"
             "  --tv             the TV's shape: the border, and the picture 4:3\n"
+            "  --pal            a PAL console: 50 TV frames a second (docs/pal.md)\n"
             "  --mute           no sound\n"
             "  --strict         stop at the first rule the plugin breaks\n"
             "  --shots DIR      where F12 saves screenshots (default: the current folder)\n"
@@ -148,6 +149,7 @@ static long number(const char *opt_name, const char *v, long lo, long hi) {
 static void parse(int argc, char **argv) {
     sim_opt.scale = 3;
     sim_opt.end_us = -2;                        // (not given)
+    long tv_frames = 0;
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i];
         if (!strcmp(a, "--help") || !strcmp(a, "-h")) { usage(stdout); exit(0); }
@@ -164,6 +166,7 @@ static void parse(int argc, char **argv) {
         else if (!strcmp(a, "--name")) sim_opt.name = need(argc, argv, &i);
         else if (!strcmp(a, "--scale")) sim_opt.scale = (int)number(a, need(argc, argv, &i), 1, 16);
         else if (!strcmp(a, "--tv")) sim_opt.tv = true;
+        else if (!strcmp(a, "--pal")) sim_opt.pal = true;
         else if (!strcmp(a, "--mute")) sim_opt.mute = true;
         else if (!strcmp(a, "--strict")) sim_opt.strict = true;
         else if (!strcmp(a, "--shots")) sim_opt.shots = need(argc, argv, &i);
@@ -171,7 +174,7 @@ static void parse(int argc, char **argv) {
         else if (!strcmp(a, "--lists")) sim_opt.lists = true;
         else if (!strcmp(a, "--no-psram")) sim_opt.no_psram = true;
         else if (!strcmp(a, "--headless")) sim_opt.headless = true;
-        else if (!strcmp(a, "--frames")) sim_opt.end_us = number(a, need(argc, argv, &i), 1, 100000000) * 16683;
+        else if (!strcmp(a, "--frames")) tv_frames = number(a, need(argc, argv, &i), 1, 100000000);
         else if (!strcmp(a, "--ms")) sim_opt.end_us = number(a, need(argc, argv, &i), 1, 2000000000) * 1000;
         else if (!strcmp(a, "--script")) sim_opt.script = need(argc, argv, &i);
         else if (!strcmp(a, "--shot")) sim_opt.shot = need(argc, argv, &i);
@@ -189,7 +192,8 @@ static void parse(int argc, char **argv) {
         else if (!strcmp(a, "--midi-list")) midi_list_only = true;
         else { fprintf(stderr, "what is %s? (--help)\n", a); exit(2); }
     }
-    if (sim_opt.end_us == -2) sim_opt.end_us = sim_opt.headless ? 600 * 16683 : -1;
+    if (tv_frames) sim_opt.end_us = (int64_t)tv_frames * FRAME_US;     // (--pal may come after it)
+    if (sim_opt.end_us == -2) sim_opt.end_us = sim_opt.headless ? 600 * FRAME_US : -1;
     if (sim_opt.headless) {
         sim_opt.lists = true;
         sim_opt.mute = false;                   // (the dummy driver: nothing is heard)
@@ -281,7 +285,7 @@ static void pace_wall(void) {
     static uint64_t next;
     const uint64_t now = SDL_GetTicksNS();
     if (!next || now > next + 100000000ull) next = now;     // far behind (a slow step): from now on
-    next += FRAME_NS;
+    next += (uint64_t)FRAME_US * 1000;
     if (next > now) SDL_DelayPrecise(next - now);
 }
 

@@ -207,7 +207,8 @@ static void sample_list(const int16_t *s) {
         }
     }
     fill(LIST_T - LIST_END_T);
-    list[len++] = 0;
+    list[len++] = 3;                                // the end, and the next list at once: a PAL console's
+                                                    // frame is longer than the list, and a 0 would wait for it
     cost += LIST_END_T;
 }
 

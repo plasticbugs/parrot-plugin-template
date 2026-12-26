@@ -167,7 +167,8 @@ frames, so a test can time MIDI to the millisecond.
 A TV frame is 16,683 us in the models (`FRAME_US` in `host.c`, 59.94
 frames a second), so frame n starts at n times 16.683 ms. MAME's
 ColecoVision frame is 59,736 Z80 cycles, 16,688 us, so the two drift
-apart by a frame every 3,300 or so. To give the models the inputs of a
+apart by a frame every 3,300 or so. With `PC_TV=pal` the models and MAME
+are a PAL console, with a frame of 19,937 us ([pal.md](pal.md)). To give the models the inputs of a
 MAME run, `tools/pcscript.py to-pc MAP SCRIPT` turns a
 `tools/mame-compare` input script into `PC_SCRIPT` words, and `to-mame`
 turns words back into a script, for a MAME run of what you tried on the

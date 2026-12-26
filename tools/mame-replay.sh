@@ -10,6 +10,9 @@
 # for it (MAME_ROMPATH=dir, holding coleco.zip; tools/mame/bios.sh says what
 # it is). Without it, this says what's missing and exits 1.
 #
+# PC_TV=pal plays them on MAME's PAL ColecoVision, colecop (50.16 frames a
+# second), which needs its own BIOS, colecop.zip (docs/pal.md).
+#
 # MAME_WAV=FILE.wav records the sound as well (MAME's -wavwrite, which works
 # with -sound none), for tools/wavlevel.py to measure against a cartridge's.
 # A frame plugin's sound is in its lists. A screen plugin's is in sound.bin,
@@ -46,8 +49,9 @@ else
     # the screen kernel's sound: the mailbox's changes, beside the lists
     [ -n "$MAME_WAV" ] && [ -f "$(dirname "$lists")/sound.bin" ] && sound=$(dirname "$lists")/sound.bin
 fi
+. "$kit/tools/mame/bios.sh"                  # (mame_system: coleco, or colecop with PC_TV=pal)
 rm -f "$out/mame/snap.png"
-PC_LISTS=$lists PC_SOUND=${sound:-} SDL_VIDEODRIVER=dummy mame coleco ${MAME_ROMPATH:+-rompath "$MAME_ROMPATH"} -cart "$cart" \
+PC_LISTS=$lists PC_SOUND=${sound:-} SDL_VIDEODRIVER=dummy mame $mame_system ${MAME_ROMPATH:+-rompath "$MAME_ROMPATH"} -cart "$cart" \
     -video none -videodriver dummy -window -nomaximize -sound none \
     -nothrottle -frameskip 0 -skip_gameinfo -seconds_to_run "${3:-60}" \
     -snapshot_directory "$out/mame" -snapname snap \
@@ -59,7 +63,6 @@ if [ -f "$out/mame/snap.png" ] && ! grep -q 'lists run' "$out/mame/replay.txt"; 
     exit 1
 fi
 if [ ! -f "$out/mame/snap.png" ]; then       # (the BIOS asked about only now, so a good run doesn't wait for it)
-    . "$kit/tools/mame/bios.sh"
     if bios_check; then echo "mame-replay: MAME took no snapshot (it has the BIOS: what it printed above says why)" >&2
     else printf 'mame-replay: %s\n' "$bios_why" >&2; fi
     exit 1

@@ -84,6 +84,7 @@ static void model_mailbox(void) {
 // ---- what host.c's main() does, from the options ---------------------------------------
 void model_init(void) {
     static char path[4096];
+    tv_set(sim_opt.pal);
     out_dir = sim_opt.out;
     end_us = sim_opt.end_us < 0 ? UINT64_MAX : (uint64_t)sim_opt.end_us;
     snprintf(path, sizeof path, "%s/log.txt", out_dir);

@@ -61,6 +61,7 @@ typedef struct {
     uint32_t t;                         // its cost so far, from the NMI (plain) or its first command (back to back)
     uint16_t psg;                       // sound bytes so far
     bool vblank;                        // still in the blank part
+    bool b2b;                           // back to back: it ends with the next list at once
 } arc_list_t;
 
 // a plain list: the console starts it ARC_START_T after the NMI
@@ -78,7 +79,10 @@ void arc_list_psg(arc_list_t *l, const uint8_t *d, int n);
 void arc_list_reg(arc_list_t *l, uint8_t reg, uint8_t v);
 // the blank part's end (once; nothing if it's ended already)
 void arc_list_end_blank(arc_list_t *l);
-// the list's end; returns its length in bytes
+// the list's end; returns its length in bytes. A back-to-back list ends
+// with gbkernel.asm's 3, so the next one follows it at once on a PAL console
+// too, whose TV frame is longer than the list. On an NTSC one that is no
+// different, to the cycle: the frame is over by then
 size_t arc_list_end(arc_list_t *l);
 // the bytes a run can have before a plain list's limits (0-255)
 int arc_list_room(const arc_list_t *l);

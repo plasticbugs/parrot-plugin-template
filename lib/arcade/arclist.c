@@ -3,15 +3,15 @@
 //
 // arclist.c -- see arclist.h. The list format is gbkernel.asm's: 1 lo hi n
 // d*n a video RAM run, 2 n d*n sound bytes, 3 v r a register, 0 the end of
-// the blank part and then of the list.
+// the blank part and then of the list (3 there: the next list at once).
 #include "arclist.h"
 
 #include <string.h>
 
-void arc_list_plain(arc_list_t *l, uint8_t *buf) { *l = (arc_list_t){buf, 0, ARC_START_T, 0, true}; }
+void arc_list_plain(arc_list_t *l, uint8_t *buf) { *l = (arc_list_t){buf, 0, ARC_START_T, 0, true, false}; }
 
 void arc_list_b2b(arc_list_t *l, uint8_t *buf) {
-    *l = (arc_list_t){buf, 0, 0, 0, true};
+    *l = (arc_list_t){buf, 0, 0, 0, true, true};
     arc_list_end_blank(l);
 }
 
@@ -54,7 +54,7 @@ void arc_list_end_blank(arc_list_t *l) {
 size_t arc_list_end(arc_list_t *l) {
     arc_list_end_blank(l);
     l->t += ARC_END_T;
-    l->b[l->n++] = 0;
+    l->b[l->n++] = l->b2b ? 3 : 0;
     return l->n;
 }
 

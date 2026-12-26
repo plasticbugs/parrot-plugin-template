@@ -25,7 +25,7 @@ command -v sjasmplus >/dev/null 2>&1 || { echo "controllers: sjasmplus isn't ins
 bios_check || { printf 'controllers: %s\n' "$bios_why"; exit 1; }
 if [ "$2" = plain ]; then define= ctrl2=0; else define=-DCONTROLLER2 ctrl2=1; fi
 (cd "$out/mame" && sjasmplus --nologo $define "$kit/sdk/gbcv/kernel/gbkernel.asm" >/dev/null 2>&1)
-PC_CTRL2=$ctrl2 SDL_VIDEODRIVER=dummy mame coleco ${MAME_ROMPATH:+-rompath "$MAME_ROMPATH"} -cart "$out/mame/gbkernel.bin" \
+PC_CTRL2=$ctrl2 SDL_VIDEODRIVER=dummy mame $mame_system ${MAME_ROMPATH:+-rompath "$MAME_ROMPATH"} -cart "$out/mame/gbkernel.bin" \
     -video none -videodriver dummy -window -nomaximize -sound none \
     -nothrottle -skip_gameinfo -seconds_to_run 60 \
     -cfg_directory "$out/mame/cfg" -nvram_directory "$out/mame/nvram" \

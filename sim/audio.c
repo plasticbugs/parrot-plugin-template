@@ -6,7 +6,8 @@
 // start are made, the bytes applied at their times, and the samples go to
 // SDL's audio device (live) and to the WAV (--wav). Live, the device sets
 // the pace: the simulator waits while more than a few frames of sound are
-// queued, so a frame lasts as long as on the console, 1/59.94 s.
+// queued, so a frame lasts as long as on the console, 1/59.94 s (1/50.16
+// with --pal).
 #include "sim.h"
 
 #include <SDL3/SDL.h>
@@ -115,7 +116,7 @@ void sim_audio_frame(uint64_t t_us) {
 bool sim_audio_live(void) { return stream && !sim_opt.headless; }
 
 void sim_audio_pace(void) {
-    const int ahead = (int)(AHEAD_FRAMES * SIM_RATE / 59.94) * 2;
+    const int ahead = (int)(AHEAD_FRAMES * SIM_RATE / (sim_opt.pal ? 50.16 : 59.94)) * 2;
     while (SDL_GetAudioStreamQueued(stream) > ahead) SDL_Delay(1);
 }
 

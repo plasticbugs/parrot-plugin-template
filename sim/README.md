@@ -53,7 +53,7 @@ it doesn't wait at all. The pico-sdk's alarms and repeating timers run on
 the same clock: a callback runs when the plugin next calls the SDK or
 sleeps, once its time has come.
 
-This way the plugin sees 59.94 frames a second whatever the computer's
+This way the plugin sees 59.94 frames a second (50.16 with `--pal`) whatever the computer's
 speed, and the sound stays in step with the picture. The catch is that a
 plugin that never calls the SDK never lets a frame pass. All of our
 plugins call it regularly.

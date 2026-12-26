@@ -111,7 +111,7 @@ def events(recs):
     for _flags, ctrl2, b in recs:
         if t0 is None:
             t0 = START2_T if ctrl2 else START_T
-        i, t, vblank = 0, 0, True
+        i, t, vblank, now = 0, 0, True, False
         while i < len(b):
             op = b[i]
             if op == 1:
@@ -124,7 +124,7 @@ def events(recs):
                     ev.append((t0 + t + 75 + 51 * k, b[i + 2 + k]))
                 t += 75 + 51 * n
                 i += 2 + n
-            elif op == 3:
+            elif op == 3 and vblank:
                 t += 114
                 i += 3
             elif op == 0 and vblank:
@@ -133,6 +133,7 @@ def events(recs):
                 i += 1
             else:
                 t += 52
+                now = op == 3       # the next list at once
                 break
         end = t0 + t
         past = False
@@ -140,8 +141,8 @@ def events(recs):
             end += NMI_T
             nmi_next += FRAME_T
             past = True
-        t0 = end + (NOWAIT2_T if ctrl2 else NOWAIT_T) if past else nmi_next + (START2_T if ctrl2 else START_T)
-        if not past:
+        t0 = end + (NOWAIT2_T if ctrl2 else NOWAIT_T) if past or now else nmi_next + (START2_T if ctrl2 else START_T)
+        if not past and not now:
             nmi_next += FRAME_T
     return ev, t0 or 0
 

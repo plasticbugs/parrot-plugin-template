@@ -126,6 +126,10 @@ check each list past 58,536 cycles as a back-to-back one:
   wherever the last one ended, so their blank part must be empty and
   every video write goes in the second part, at 31 cycles a byte.
 - `cvf_frames()` counts the lists the console starts, not TV frames.
+- End the list with `3`, not `0`: the next list at once. On an NTSC
+  console the timing is the same with either. On a PAL one, whose frame
+  is longer than the list, a `0` leaves a gap after every list
+  (`docs/pal.md`).
 
 Without `BACK_TO_BACK`, the models fail every list past 58,536 cycles.
 If such a list has nothing in its blank part, they also say it may be

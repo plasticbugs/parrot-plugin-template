@@ -12,17 +12,24 @@
 # (MAME_ROMPATH=$HOME/mame/roms test/run.sh), or put it in MAME's own rompath
 # (its mame.ini, or with no mame.ini, a roms folder in the folder you run
 # from).
+# With PC_TV=pal the scripts run MAME's PAL ColecoVision instead, colecop,
+# whose BIOS is another file: colecop.zip, 8,192 bytes, CRC d393c0cc
+# (MAME's name: r72114a_8317.u2). mame_system is the machine's name.
+mame_system=coleco
+[ "${PC_TV:-}" != pal ] || mame_system=colecop
 bios_want='MAME calls the ColecoVision BIOS coleco.zip, a zip holding a file of 8,192 bytes
 with the CRC 3aa93ef3 (named 313_10031-4005_73108a.u2 or coleco.rom: MAME goes by the CRC).
 The kit can'"'"'t include it: use your own copy.'
 bios_crc=3aa93ef3
+[ $mame_system = coleco ] || bios_want='MAME calls the PAL ColecoVision BIOS colecop.zip, a zip holding a file of 8,192 bytes
+with the CRC d393c0cc (named r72114a_8317.u2). The kit can'"'"'t include it: use your own copy.'
 bios_check() {
     bios_why=
     if ! command -v mame >/dev/null 2>&1; then
         bios_why="mame isn't installed (brew install mame)."
         return 1
     fi
-    if SDL_VIDEODRIVER=dummy mame -verifyroms coleco ${MAME_ROMPATH:+-rompath "$MAME_ROMPATH"} \
+    if SDL_VIDEODRIVER=dummy mame -verifyroms $mame_system ${MAME_ROMPATH:+-rompath "$MAME_ROMPATH"} \
             -video none -videodriver dummy -window -nomaximize -sound none \
             -nothrottle -skip_gameinfo -seconds_to_run 10 >/dev/null 2>&1; then
         return 0
@@ -30,14 +37,14 @@ bios_check() {
     if [ -z "$MAME_ROMPATH" ]; then
         bios_why="MAME can't find the BIOS: MAME_ROMPATH isn't set, and it isn't in MAME's own rompath.
 $bios_want
-Put coleco.zip in a folder and run with MAME_ROMPATH=/path/to/that/folder."
+Put $mame_system.zip in a folder and run with MAME_ROMPATH=/path/to/that/folder."
     else
         case $MAME_ROMPATH in
             *\;*) where="MAME_ROMPATH is $MAME_ROMPATH, and none of its folders has it." ;;
             *) if [ ! -d "$MAME_ROMPATH" ]; then where="MAME_ROMPATH is $MAME_ROMPATH, which isn't a folder."
-               elif [ -e "$MAME_ROMPATH/coleco.zip" ] || [ -d "$MAME_ROMPATH/coleco" ]; then
-                   where="MAME_ROMPATH is $MAME_ROMPATH. Its coleco.zip is there, but the BIOS isn't in it."
-               else where="MAME_ROMPATH is $MAME_ROMPATH, and there's no coleco.zip in it."; fi ;;
+               elif [ -e "$MAME_ROMPATH/$mame_system.zip" ] || [ -d "$MAME_ROMPATH/$mame_system" ]; then
+                   where="MAME_ROMPATH is $MAME_ROMPATH. Its $mame_system.zip is there, but the BIOS isn't in it."
+               else where="MAME_ROMPATH is $MAME_ROMPATH, and there's no $mame_system.zip in it."; fi ;;
         esac
         bios_why="MAME can't find the BIOS. $where
 $bios_want"

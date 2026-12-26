@@ -369,7 +369,9 @@ cycle faster than the header counts, so the list is long enough there
 too for up to `ARC_PCM_BYTES_MAX` (520) sound bytes; a list has about
 450. The plugin's own count of a list must not start late: Time Pilot
 counted from cycle 357, came to 60,036, and MAME waited after most of its
-lists (`references/porting.md`, "Lists back to back").
+lists (`references/porting.md`, "Lists back to back"). These lists end
+with `3`, the next at once, so they play without gaps on a PAL console
+too (`docs/pal.md`).
 
 A picture that changes more than a list can carry goes over several
 lists, and `arcrun.h` makes the next picture only once the console has

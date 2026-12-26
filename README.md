@@ -114,5 +114,6 @@ More help is in these docs:
 - docs/screenshots.md: screenshots for the plugins site
 - docs/release-checklist.md: what to check before you tag a release
 - docs/simulator.md: running your plugin in a window on your computer
+- docs/pal.md: PAL consoles, what changes and what your plugin needs
 - docs/testing.md: testing with and without a console
 - sdk/firmware/revc/sdk/README.md: the SDK reference
