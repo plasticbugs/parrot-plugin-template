@@ -1253,7 +1253,7 @@ def cmakelists(p):
     feats = f"cvcart_features({p.target} {' '.join(p.words)})" if p.words else f"# cvcart_features({p.target} PADS ...)"
     extra = []
     if p.home:
-        extra.append(f"HOME {p.home}")
+        extra.append("HOME " + (f'"{p.home}"' if re.search(r"[^\w/.-]", p.home) else p.home))    # (a name with spaces is one word)
     if p.opens:
         extra.append("OPENS " + " ".join(p.opens) + " FILE_ICON src/file_icon.txt")
     extra = ("\n              " + " ".join(extra)) if extra else ""

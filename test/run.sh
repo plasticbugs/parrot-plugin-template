@@ -268,6 +268,10 @@ if wanted hello; then
     PC_END=3000 PC_SCRIPT="500:joy=up+fire 900:joy= 1200:key=5 1500:key= 2000:joy=fire2 2300:joy=" \
         run hello "$kit/src" 'note "Hello: 3 presses"'
 fi
+if wanted new-plugin; then
+    echo "== new-plugin"
+    "$kit/test/newplugin/test.sh" || status=1
+fi
 # ---- the examples ----
 if wanted screen; then
     PC_END=4000 PC_SCRIPT="1000:joy=fire 1200:joy= 2000:snap=moving" run screen "$kit/examples/screen" 'back to the menu'
