@@ -7,7 +7,9 @@
 //   int run = cvpace_frames(&pace, n);
 //   while (run > 1) { run the game a frame, no picture; run--; }
 //   run it a frame, with its picture if there's room for one, and its sound
-//   ... then the list, as always
+//   ... then the list: wait for cvf_publish() to take it, not before the
+//   game's frame for cvf_waiting(), so a list of two frames that takes
+//   longer than the TV's frame costs nothing after it
 //
 // On an NTSC console cvpace_frames() is always 1: a frame of the game for
 // each list, and a TV frame the plugin missed isn't caught up, as before.

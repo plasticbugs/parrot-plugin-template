@@ -325,6 +325,7 @@ b2b_fails() {
             echo "  MAME: $(grep -o '[0-9]* of them followed by a wait' "$o/mame.log")"
         else echo "  FAIL in MAME: no wait seen"; tail -3 "$o/mame.log" | sed 's/^/    /'; status=1; fi
     fi
+    unset PC_B2B_END
 }
 
 # ---- the plugin in src/ (tools/new-plugin.py rewrites this part) ----
@@ -423,11 +424,13 @@ if wanted back-to-back; then
     # sound bytes a list (b2b-psg-*), MAME runs it 510 cycles under the
     # header's count: 59,700 is then short, and the model must say so as
     # MAME does; 59,900 is long enough in both
-    PC_BACK_TO_BACK=1 PC_END=500 run b2b-long "$kit/test/b2b" '30 lists back to back'
+    # (on a PAL console the ones that must pass end with 3)
+    e= && [ "$tv_all" = pal ] && e=3
+    PC_B2B_END=$e PC_BACK_TO_BACK=1 PC_END=500 run b2b-long "$kit/test/b2b" '30 lists back to back'
     b2b_fails b2b-short 59200 0 'less than a frame: the console waits'
-    b2b_fails b2b-blank 59700 1 'video RAM in its blank part'
+    PC_B2B_END=$e b2b_fails b2b-blank 59700 1 'video RAM in its blank part'
     b2b_fails b2b-psg-short 59700 0 'less than a frame: the console waits' 5
-    PC_BACK_TO_BACK=1 PC_END=500 PC_B2B_T=59900 PC_B2B_PSG=5 run b2b-psg-long "$kit/test/b2b" '30 lists back to back'
+    PC_B2B_END=$e PC_BACK_TO_BACK=1 PC_END=500 PC_B2B_T=59900 PC_B2B_PSG=5 run b2b-psg-long "$kit/test/b2b" '30 lists back to back'
 fi
 # a PAL console (PC_TV=pal: docs/pal.md): plain lists, one a frame; lists
 # back to back, which must end with 3 (with 0 the model fails them and MAME

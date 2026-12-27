@@ -77,7 +77,7 @@ int main(void) {
         }
     }
     FILL(want - 52);
-    list[len++] = getenv("PC_B2B_END") ? (uint8_t)atoi(getenv("PC_B2B_END")) : 0;
+    list[len++] = getenv("PC_B2B_END") && atoi(getenv("PC_B2B_END")) == 3 ? 3 : 0;
     uint32_t seen = 0;
     bool pending = true;
     for (;;) {

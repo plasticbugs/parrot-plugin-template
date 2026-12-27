@@ -565,7 +565,7 @@ ARC_HOT static void fill(arc_screen_t *s, arc_list_t *l, uint32_t until) {
 }
 
 ARC_HOT size_t arc_screen_pcm_list(arc_screen_t *s, uint8_t *out, const arc_pcm_t *p) {
-    arc_list_t l = {out, 0, 0, 0, true};
+    arc_list_t l = {out, 0, 0, 0, true, true};      // (back to back: it ends with the next at once)
     arc_sprites_t *const sp = s->spr;
     if (sp && !sp->r1) {
         // 16x16 sprites: R1 in the blank part, which a list with samples has

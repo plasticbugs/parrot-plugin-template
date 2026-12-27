@@ -55,17 +55,23 @@ uint32_t seen = cvf_frames();
 for (;;) {
     cvf_task(time_us_32());
     uint32_t n = cvf_frames() - seen;
-    if (!n || cvf_waiting()) continue;
+    if (!n) continue;
     seen += n;
     int run = cvpace_frames(&pace, n);
     while (run > 1) { game_frame_without_picture(); run--; }
     game_frame();
-    // the picture and the sound into a list, and cvf_publish()
+    // ... the picture and the sound into list[]
+    while (!cvf_publish(list, len)) cvf_task(time_us_32());
 }
 ```
 
-- The cart needs time for two of the game's frames in one TV frame of
-  19.9 ms. Measure your heaviest scene (testing.md, "Fast enough").
+- The cart does the same work each second as on NTSC, and builds fewer
+  lists. If your game's frames take under 16.7 ms on average, they do on
+  PAL too (testing.md, "Fast enough on the cart").
+- Two frames can take longer than one TV frame. The loop above takes that
+  in its stride: it starts the next frame at once and waits only when the
+  last list hasn't been taken. Don't wait for `cvf_waiting()` before you
+  run the game, or every long list costs a TV frame.
 - When a game is too heavy, `cvpace_frames()` gives up the frames it
   can't make up, so the game slows down and doesn't stall. `pace.dropped`
   counts them.

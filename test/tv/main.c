@@ -33,14 +33,14 @@ int main(void) {
             cvf_note(note);
         }
         const uint32_t n = cvf_frames() - seen;
-        if (!n || cvf_waiting()) continue;
+        if (!n) continue;
         seen += n;
         const uint32_t run = (uint32_t)cvpace_frames(&pace, n);
         if (run > most) most = run;
         ran += run;
         lists++;
         list[1] = cvf_tv_pal() ? 4 : 6;                 // blue on PAL, red on NTSC
-        cvf_publish(list, sizeof list);
+        while (!cvf_publish(list, sizeof list)) cvf_task(time_us_32());
         if (lists % 50 == 0) sleep_ms(45);              // a busy one: the console waits a frame or two
     }
 }
