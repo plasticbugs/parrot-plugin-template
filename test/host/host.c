@@ -1299,7 +1299,7 @@ int main(void) {
     }
 #endif
     if (getenv("PC_OUT")) out_dir = getenv("PC_OUT");
-    if (getenv("PC_END")) end_us = (uint32_t)atoi(getenv("PC_END")) * 1000u;
+    if (getenv("PC_END")) end_us = strtoull(getenv("PC_END"), NULL, 10) * 1000u;
     snprintf(path, sizeof path, "%s/log.txt", out_dir);
     log_file = fopen(path, "w");
     snprintf(path, sizeof path, "%s/lists.bin", out_dir);

@@ -649,6 +649,10 @@ if wanted vendor; then
     if PC_OUT=$out/vendor PC_END=500 "$out/vendor/run" 2>&1 >/dev/null | grep -q 'runtime error'; then
         echo "  FAIL: UBSan reported lib/, which --vendor builds without it"; status=1
     else echo "  lib/ (--vendor): no warnings, and nothing from UBSan"; fi
+    # PC_END past 71 minutes (2^32 us): it's still running when PC_WALL stops it
+    if PC_OUT=$out/vendor PC_WALL=1 PC_END=4295000 "$out/vendor/run" >/dev/null 2>&1; then
+        echo "  FAIL: PC_END=4295000 ended early"; status=1
+    else echo "  PC_END: past 71 minutes"; fi
 fi
 # tools/wavlevel.py --check --emulator: an emulator's level is the game's
 # own. Tones made here: a game at -26 dBFS (under the cartridges' range),
