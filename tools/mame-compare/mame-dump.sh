@@ -5,7 +5,8 @@
 #
 #   -roms ZIP      the set's zip, copied into a fresh rompath as SYSTEM.zip.
 #                  Again for a parent or a device's zip, copied under its own
-#                  name. (MC_ROMS stands in for the first.)
+#                  name. (MC_ROMS stands in for the first.) "none" for a
+#                  system that has no ROMs (sg1000, sc3000)
 #   -frames N      frames to write (default: the description's, else 600)
 #   -script FILE   the input script ("frame name hex" lines)
 #   -pixevery N    every Nth frame's picture (default: the description's)
@@ -104,6 +105,7 @@ trap 'rm -rf "$rp"' EXIT
 first=1
 printf '%s\n' "$roms" | while IFS= read -r z; do
     [ -n "$z" ] || continue
+    [ "$z" != none ] || continue
     [ -f "$z" ] || { echo "mame-dump.sh: no zip $z" >&2; exit 2; }
     if [ $first = 1 ]; then cp "$z" "$rp/$system.zip"; first=0; else cp "$z" "$rp/"; fi
 done
