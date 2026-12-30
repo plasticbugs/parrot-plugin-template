@@ -44,6 +44,10 @@ static uint8_t list_ram[2][BANK] __attribute__((aligned(4)));   // the lists, pe
 #error "cvframes_controller2() needs cvframes_serve2(): controller 2 is cvfserve.S's"
 #endif
 
+#if defined(CVF_DIALS) && !defined(CVF_CTRL2)
+#error "cvframes_dials() needs cvframes_controller2()"
+#endif
+
 #ifdef CVF_SERVE2
 // cvfserve.S's loop (cvplugin.cmake: cvframes_serve2()) and what it shares
 // with core 0, at the offsets it has for them. rep is the controllers'
@@ -60,7 +64,11 @@ typedef struct {
 _Static_assert(offsetof(cvf_serve_t, taken) == 4 && offsetof(cvf_serve_t, frames) == 8 && offsetof(cvf_serve_t, rep) == 12 &&
                offsetof(cvf_serve_t, fixed) == 20 && offsetof(cvf_serve_t, t_serve) == 24 && offsetof(cvf_serve_t, unsel) == 28 &&
                offsetof(cvf_serve_t, early) == 32 && offsetof(cvf_serve_t, unhdr) == 36, "cvfserve.S's offsets");
+#ifdef CVF_DIALS                            // (the fire buttons together, and the dials' counts: gbkernel.asm)
+static cvf_serve_t sv = {.rep = {0x0F, 0, 0x0F, 0, 0x0F, 0x0F, 0x0F, 0}};
+#else
 static cvf_serve_t sv = {.rep = {0x0F, 0x03, 0x0F, 0, 0x0F, 0x03, 0x0F, 0}};    // nothing pressed
+#endif
 void cvf_serve2(cvf_serve_t *s);            // returns at RESET
 #define f_ready  sv.ready
 #define f_taken  sv.taken
@@ -206,15 +214,31 @@ uint32_t cvf_frames(void) { return f_frames; }
 
 void cvf_input(uint8_t *joy, uint8_t *fire, uint8_t *key) {
     *joy = f_rep[0];
-    *fire = f_rep[1];
+    *fire = f_rep[1] & 3;
     *key = f_rep[2];
 }
 
 #ifdef CVF_CTRL2
 void cvf_input2(uint8_t *joy, uint8_t *fire, uint8_t *key) {
     *joy = sv.rep[0];
+#ifdef CVF_DIALS
+    *fire = f_rep[1] >> 2;
+#else
     *fire = sv.rep[1];
+#endif
     *key = sv.rep[2];
+}
+#endif
+
+#ifdef CVF_DIALS
+static uint32_t dial_ei;                    // where the kernel has its EI, or a NOP
+static uint8_t dial_was[2];
+void cvf_dials_on(bool on) { fixed_ram[bindex(dial_ei)] = perm_lut[on ? 0xFB : 0x00]; }
+int cvf_dial(int n) {
+    const uint8_t now = sv.rep[n ? 1 : 3];
+    const int d = (dial_was[n] - now) & 15; // (the count goes down as a dial turns right)
+    dial_was[n] = now;
+    return d < 8 ? d : d - 16;
 }
 #endif
 
@@ -322,7 +346,7 @@ void cvf_home(bool on) { home_off = !on; }
 static void home_task(uint32_t t) {
     if (!t_home) {
         if (home_off) return;
-        const uint8_t fire = f_rep[1], key = f_rep[2];  // controller 1, as the kernel last read it (low = pressed)
+        const uint8_t fire = f_rep[1] & 3, key = f_rep[2];  // controller 1, as the kernel last read it (low = pressed)
         const bool held = cvhome_console(!(fire & 1), !(fire & 2), key) || (cvpad_held && cvpad_held(CVHOME_PAD));
         if (!cvhome_step(&home, t, held)) return;
         t_home = t | 1;
@@ -377,6 +401,9 @@ void cvf_start(const cvf_config_t *c) {
     build_luts();
     memset(fixed_ram, perm_lut[0xC7], sizeof fixed_ram);
     for (uint32_t a = 0; a < c->kernel_len && a < BANK; a++) fixed_ram[bindex(a)] = perm_lut[c->kernel[a]];
+#ifdef CVF_DIALS
+    dial_ei = (uint32_t)(c->kernel[2] | c->kernel[3] << 8) - 0x8000;
+#endif
     memset(handoff_ram, perm_lut[0xC7], sizeof handoff_ram);
     for (uint32_t a = 0; a < c->handoff_len && a < BANK; a++) handoff_ram[bindex(a)] = perm_lut[c->handoff[a]];
     memset(list_ram, perm_lut[0], sizeof list_ram);   // empty lists: 0 0

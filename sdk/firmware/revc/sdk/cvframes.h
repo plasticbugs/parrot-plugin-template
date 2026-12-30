@@ -92,6 +92,21 @@ void cvf_input2(uint8_t *joy, uint8_t *fire, uint8_t *key)
     __attribute__((error("cvf_input2() needs CONTROLLER2: parrotcart_frames(TARGET CONTROLLER2) in CMakeLists.txt")));
 #endif
 
+// the dials: a Super Action Controller's roller or the steering wheel on
+// either controller. Only with cvframes_dials() (parrotcart_frames(TARGET
+// DIALS)), whose kernel counts their steps from the interrupts they make
+// (gbkernel.asm). cvf_dials_on(true) turns those on, from the console's next
+// frame: leave them off while nothing uses a dial. Each step then takes about
+// 230 T of the console's time in the middle of a list, 7 at most a frame, so
+// lists need CVF_DIALS_T kept free while a dial turns.
+// cvf_dial(0) is controller 1's steps since the last call, right positive,
+// and cvf_dial(1) controller 2's: -8 to 7, so call it every frame.
+#ifdef CVF_DIALS
+#define CVF_DIALS_T 1700
+void cvf_dials_on(bool on);
+int cvf_dial(int n);
+#endif
+
 // a list for the console's next frame, copied into the bank it isn't
 // running; false (and nothing copied) while the last one published hasn't
 // been taken yet. n <= CVF_LIST_MAX: the list's 4K at $9000 (a frame's time

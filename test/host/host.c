@@ -43,6 +43,8 @@
 //   joy=up+fire        the stick and fire buttons held (up down left right fire fire2); joy= lets go
 //   key=5              the keypad key held (0-9 * #); key= lets go
 //   joy2=... key2=...  the same for controller 2 (the frame kernel reads it with CONTROLLER2)
+//   dial=3 dial2=-1    a dial's steps each TV frame from now on, right positive, 7 at most
+//                      (the frame kernel counts them with DIALS)
 //   pad=south+left     a USB pad plugged in, holding these (up down left right south east west
 //                      north l r zl zr minus plus home capture ls rs); pad=off unplugs it
 //   lstick=X,Y rstick=X,Y   its sticks, -2048..2047
@@ -283,6 +285,7 @@ static uint8_t joy_held;        // wired.h's WIRED_* order: up right down left f
 static int key_held = -1;
 static uint8_t joy2_held;       // controller 2's, the same way
 static int key2_held = -1;
+static int dial_speed[2];       // the dials' steps a TV frame, right positive
 static bool pad_in[CVUSB_PAD_MAX];      // USB pads 1 and 2
 static gamepad_t pad_state[CVUSB_PAD_MAX];
 static const char *pad_kind[CVUSB_PAD_MAX] = {"SWITCH PRO", "SWITCH PRO"};
@@ -330,6 +333,7 @@ static void event(const char *what, const char *v) {
     logline("script %s=%s", what, v);
     if (!strcmp(what, "joy")) joy_held = (uint8_t)names(v, joy, 6);
     else if (!strcmp(what, "key")) key_held = !*v ? -1 : *v == '*' ? 10 : *v == '#' ? 11 : *v - '0';
+    else if (!strcmp(what, "dial") || !strcmp(what, "dial2")) dial_speed[what[4] == '2'] = atoi(v);
     else if (!strcmp(what, "joy2")) joy2_held = (uint8_t)names(v, joy, 6);
     else if (!strcmp(what, "key2")) key2_held = !*v ? -1 : *v == '*' ? 10 : *v == '#' ? 11 : *v - '0';
     else if ((k = pad_of(what, "pad", "")) >= 0) {
@@ -577,7 +581,10 @@ size_t cvs_update(cvs_t *s, cvs_draw_fn draw, void *ctx, uint8_t *list, size_t m
 // ---- the frame kernel (cvframes.h; gbkernel.asm) ---------------------------------
 #define VBLANK_T (70 * 228)
 #define FRAME_T  (262 * 228)
-#ifdef CVF_CTRL2
+#ifdef CVF_DIALS
+#define START_T  789                    // 129 more, for the dials
+#define NOWAIT_T 662
+#elif defined(CVF_CTRL2)
 #define START_T  660                    // the list starts ~660 T after the NMI: 179 more, for controller 2
 #define NOWAIT_T 533                    // MAME: a list's end to the next one's first command, not waiting (354 + 179)
 #else
@@ -608,6 +615,9 @@ static void (*f_exit)(void), (*k_exit)(void);
 // the end of one that ran past it; cvf_frames() counts the starts, as the
 // cart does; and when no new list is ready the last one runs again.
 static bool f_b2b;                      // the plugin's lists may run back to back
+#ifdef CVF_DIALS
+static void f_dials(void);
+#endif
 static uint64_t f_ticks;                // TV frames (NMIs) so far, for the console's clock
 static int64_t f_next = -1;             // T of the next list's first command, or -1: after the next NMI
 static uint32_t f_b2b_lists, f_b2b_min = UINT32_MAX, f_b2b_max, f_reruns;
@@ -755,6 +765,9 @@ static void f_frame(void) {
         return;
     }
     // the console's clock, in T: this NMI, and the list starts before the next
+#ifdef CVF_DIALS
+    f_dials();
+#endif
     const uint64_t nmi = f_ticks++ * (uint64_t)FRAME_T;
     const bool waited = f_next < 0;
     if (waited) f_next = (int64_t)(nmi + START_T);
@@ -845,6 +858,17 @@ void cvf_input(uint8_t *joy, uint8_t *fire, uint8_t *key) { f_controller(joy_hel
 #ifdef CVF_CTRL2
 void cvf_input2(uint8_t *joy, uint8_t *fire, uint8_t *key) { f_controller(joy2_held, key2_held, joy, fire, key); }
 #endif
+#ifdef CVF_DIALS
+static bool dials_are_on;
+static uint8_t dial_count[2], dial_was[2];
+static void f_dials(void) { for (int n = 0; n < 2 && dials_are_on; n++) dial_count[n] = (uint8_t)(dial_count[n] - dial_speed[n]); }
+void cvf_dials_on(bool on) { dials_are_on = on; }
+int cvf_dial(int n) {
+    const int d = (dial_was[n] - dial_count[n]) & 15;
+    dial_was[n] = dial_count[n];
+    return d < 8 ? d : d - 16;
+}
+#endif
 
 bool cvf_publish(const uint8_t *list, size_t n) {
     if (f_list.waiting) return false;
@@ -854,7 +878,9 @@ bool cvf_publish(const uint8_t *list, size_t n) {
     f_list.waiting = true;
     f_cost_t c;
     const uint8_t b2b = f_cost(list, n, &c, false) && f_is_b2b(&c);
-#ifdef CVF_CTRL2
+#ifdef CVF_DIALS
+    list_record('F', 2, 0, list, n, b2b);   // (2: and counts the dials)
+#elif defined(CVF_CTRL2)
     list_record('F', 1, 0, list, n, b2b);   // (1: the kernel reads controller 2, for tools/mame-replay.sh)
 #else
     list_record('F', false, 0, list, n, b2b);

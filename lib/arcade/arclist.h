@@ -30,7 +30,11 @@
 #define ARC_REG_T        114            // a VDP register, in the blank part
 #define ARC_END_VB_T     54             // the blank part's end
 #define ARC_END_T        52             // the list's end
-#ifdef CVF_CTRL2                        // (parrotcart_frames(... CONTROLLER2))
+#ifdef CVF_DIALS                        // (parrotcart_frames(... DIALS))
+#define ARC_START_T      789
+#define ARC_KERNEL_T     767
+extern uint32_t arc_dials_t;            // kept free in a plain list's blank part: CVF_DIALS_T while a dial turns, or 0
+#elif defined(CVF_CTRL2)                // (parrotcart_frames(... CONTROLLER2))
 #define ARC_START_T      660            // from the NMI to the first command
 #define ARC_KERNEL_T     638            // MAME: from a list's end to the next's first command, back to back, with the NMI
 #else

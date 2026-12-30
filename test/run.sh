@@ -561,6 +561,10 @@ if wanted two-controllers; then
             case $r in *"controllers: ok"*) echo "  MAME, the kernel's reports ($k): $(echo "$r" | head -1 | sed 's/^controllers: //')" ;;
                 *) echo "  FAIL in MAME, the kernel's reports ($k):"; echo "$r" | sed 's/^/    /'; status=1 ;; esac
         done
+        # the kernel with DIALS, and MAME's Super Action Controllers turned
+        r=$("$kit/tools/mame-controllers.sh" "$out/two-controllers/dials" dials 2>&1)
+        case $r in *"dials: ok"*) echo "  MAME, the dials: $(echo "$r" | grep -c counted) turns and buttons right, $(echo "$r" | grep 'video RAM' | sed 's/^dials: video RAM: //')" ;;
+            *) echo "  FAIL in MAME, the dials:"; echo "$r" | sed 's/^/    /'; status=1 ;; esac
     fi
 fi
 if wanted psram; then

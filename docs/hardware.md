@@ -89,7 +89,9 @@ On the console side, you have:
   keypad. Both kernels read controller 1 and send its state to the cart
   (`cvf_input()` in the frame kernel). The frame kernel reads controller
   2 as well when the plugin is built with `parrotcart_frames(mygame
-  CONTROLLER2)`, and `cvf_input2()` gives it. That costs 179 Z80 cycles
+  CONTROLLER2)`, and `cvf_input2()` gives it. With `DIALS` in its place it
+  also counts the steps of a Super Action Controller's roller or the
+  steering wheel, for `cvf_dial()` (`cvframes.h`). `CONTROLLER2` costs 179 Z80 cycles
   at the start of every frame, so it's off unless you ask for it. The
   screen kernel doesn't read controller 2.
 - The TV timing, which is 60 frames a second (NTSC), with 262 lines of

@@ -38,7 +38,10 @@ print(k)' "$lists")
 hit=${3:-$((n - 600))}
 [ "$hit" -gt 400 ] || { echo "mame-heal: $n lists: too few for a hit 600 before the end (run the models longer)" >&2; exit 1; }
 define=
-[ "$(head -c 2 "$lists" | tail -c 1 | od -An -tu1 | tr -d ' ')" = 1 ] && define=-DCONTROLLER2
+case $(head -c 2 "$lists" | tail -c 1 | od -An -tu1 | tr -d ' ') in
+    1) define=-DCONTROLLER2 ;;
+    2) define="-DCONTROLLER2 -DDIALS" ;;
+esac
 (cd "$out/kernel" && sjasmplus --nologo $define "$kit/sdk/gbcv/kernel/gbkernel.asm" >/dev/null 2>&1)
 secs=$((n / 60 + 60))
 
