@@ -755,6 +755,9 @@ static void f_take(uint32_t t0, bool in_blank, uint32_t *real) {
 }
 
 static void f_frame(void) {
+#ifdef CVF_DIALS
+    f_dials();
+#endif
     if (!f_b2b) {
         f_frames++;
         if (f_list.waiting) {
@@ -765,9 +768,6 @@ static void f_frame(void) {
         return;
     }
     // the console's clock, in T: this NMI, and the list starts before the next
-#ifdef CVF_DIALS
-    f_dials();
-#endif
     const uint64_t nmi = f_ticks++ * (uint64_t)FRAME_T;
     const bool waited = f_next < 0;
     if (waited) f_next = (int64_t)(nmi + START_T);
