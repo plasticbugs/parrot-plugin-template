@@ -107,7 +107,7 @@ Spaces or new lines both part them, so a long script can live in a file,
 a word or a few to a line, and go in as `PC_SCRIPT="$(cat
 test/game.script)"`. A word the models can't read stops the run with
 what it was. So does a word with an earlier time than the word before
-it, a keypad key that isn't 0 to 9, `*` or `#`, and a pad kind the
+it, a keypad key that isn't 0 to 9, `*`, `#`, `x` or `y`, and a pad kind the
 models don't know.
 
 `type=TEXT` types on a US keyboard, a key every 50 ms, with Shift held

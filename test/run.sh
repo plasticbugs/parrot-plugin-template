@@ -684,7 +684,7 @@ if wanted usb; then
     # a script's mistakes stop the run and say what's wrong: a keypad key
     # that isn't one, a pad that isn't a kind, words out of time order
     mkdir -p "$out/usb-bad"
-    for bad in '100:key=x' '100:key2=12' '100:padkind=snes' '500:key=1 400:key=2' '100:type=a 120:type=b'; do
+    for bad in '100:key=z' '100:key2=12' '100:padkind=snes' '500:key=1 400:key=2' '100:type=a 120:type=b'; do
         if PC_OUT=$out/usb-bad PC_END=1000 PC_SCRIPT=$bad "$out/usb-host/run" >"$out/usb-bad/out.txt" 2>&1; then
             echo "  FAIL: PC_SCRIPT=\"$bad\" ran"; status=1
         elif ! grep -q '^PC_SCRIPT: ' "$out/usb-bad/out.txt"; then
