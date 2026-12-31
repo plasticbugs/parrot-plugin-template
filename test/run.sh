@@ -776,7 +776,9 @@ if wanted vendor; then
         echo "  FAIL: UBSan reported lib/, which --vendor builds without it"; status=1
     else echo "  lib/ (--vendor): no warnings, and nothing from UBSan"; fi
     # PC_END past 71 minutes (2^32 us): it's still running when PC_WALL stops it
-    if PC_OUT=$out/vendor PC_WALL=1 PC_END=4295000 "$out/vendor/run" >/dev/null 2>&1; then
+    # (its own folder: sim/test.sh compares its log with vendor's)
+    mkdir -p "$out/vendor-long"
+    if PC_OUT=$out/vendor-long PC_WALL=1 PC_END=4295000 "$out/vendor/run" >/dev/null 2>&1; then
         echo "  FAIL: PC_END=4295000 ended early"; status=1
     else echo "  PC_END: past 71 minutes"; fi
 fi
