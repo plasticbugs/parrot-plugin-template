@@ -324,6 +324,11 @@ won't forgive. Each one has a reason.
   which turns a frequency into those bytes (the lowest note is about
   110 Hz). In the frame kernel, sound bytes go in the list. Put the whole
   chip in every list (`references/porting.md`, "The sound").
+- Recordings (music, speech, effects as samples): read
+  `docs/sampled-sound.md` before you write any code, and follow its steps in
+  order. Make the samples with `tools/mksamples.py` and the levels with
+  `tools/mkpcmtable.py`. Hiss, buzz, flutter and crackle each have a known
+  cause there. Don't write your own resampler, dither or level formula.
 - Make it as loud as an ordinary ColecoVision cartridge at the same TV
   volume. The cart's first arcade plugins were far too quiet next to one.
   Round off peaks with a soft knee instead of clipping, and measure the
@@ -366,6 +371,7 @@ them, so don't go looking for them when the kit already shows the way.
 | more worked examples, not needed to build a plugin: full plugins with source (NES, Game Boy, Master System, PC Engine, Vectrex, SCUMM, Lua, Text Editor) | `https://github.com/plasticbugs/parrot-plugin-*` |
 | arcade games with source (Donkey Kong, Pac-Man, Ms. Pac-Man, Q*bert, Time Pilot, Mr. Do!, Pole Position, Cloak & Dagger, Dragon's Lair, and the vector games Star Wars and The Empire Strikes Back, with speech) | `https://github.com/plasticbugs/parrot-plugin-dkong` and so on (`-pacman`, `-mspacman`, `-qbert`, `-timeplt`, `-mrdo`, `-polepos`, `-cloak`, `-dlair`, `-starwars`, `-esb`). Time Pilot's and Mr. Do!'s have their MAME tests |
 | porting an arcade game: keys, ROM sets, high scores, the picture (vectors, palettes per line, resistor palettes, 40 Hz games, boards bigger than the screen), MAME's source at the right version (`tools/mame-src.sh`, `MAME_SRC`), matching MAME and its pitfalls (traces with `tools/mame-compare/mame-trace.sh`), sound boards (an AY through resistors, a DAC on an AY's ports, `tools/samplecmp.py`), RAM, speed | `references/porting.md`, "Arcade games" |
+| **recordings: music, speech or effects as samples, or sampled sound that hisses, buzzes, flutters or crackles** | `docs/sampled-sound.md` |
 | samples through the DAC, lists back to back, MAME's costs for the kernel | `references/porting.md`, "Lists back to back"; `examples/samples` |
 | RAM: the margin each link prints, what takes it, the stack, packing tables, build flags | `references/porting.md`, "Memory and the build" |
 | an arcade board's CPUs (Z80, 8035, 6809, 6800, 6502, the MB88xx), a small Z80 for a sound CPU (`z80lite`), the SP0250, the AY-3-8910 and YM2149 (`ay8910`), Namco's wavetable sound chips (`wsg`) and custom I/O chips (`namco`: 06XX, 51XX, 53XX, 54XX), the ER-2055 EAROM (`er2055`), Atari's POKEY and vector generators (`pokey`, `avgdvg`), MAME's discrete sound nodes (`discrete`), MAME's scheduler and screen timing, a dial, scaling to any size, resistor-network colours (`resnet`), a tile machine's picture encoder (`nescv`), the console's video chip for a machine that has it (`tms9918`), an AY or SN76489 on the console's SN76489 (`ay2sn`) | `lib/README.md` |

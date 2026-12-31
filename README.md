@@ -113,6 +113,8 @@ More help is in these docs:
 - docs/readme-spec.md: this file, and how the cart shows it
 - docs/screenshots.md: screenshots for the plugins site
 - docs/release-checklist.md: what to check before you tag a release
+- docs/sampled-sound.md: recordings (music, speech, effects) without hiss
+  or buzz
 - docs/simulator.md: running your plugin in a window on your computer
 - docs/testing.md: testing with and without a console
 - sdk/firmware/revc/sdk/README.md: the SDK reference

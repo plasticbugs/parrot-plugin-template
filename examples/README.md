@@ -15,7 +15,7 @@ of CMake.
 | `sd-card` | listing a folder, reading a file, and making, writing and reading back a save file | `cvsd`, `fsro.h` |
 | `open-file` | declaring an extension (`.txt`) and getting the file from the menu | `cvlaunch.h`, `cvsd_open_launched` |
 | `frames` | a whole picture every TV frame, as command lists with a time budget | `cvframes`, `cvdiag` |
-| `samples` | sound as samples through the sound chip used as a DAC, with lists that run back to back | `cvframes`, `tools/mkdac3.py` |
+| `samples` | sound as samples through the sound chip used as a DAC, with lists that run back to back (recordings: docs/sampled-sound.md) | `cvframes`, `tools/mkdac3.py` |
 | `two-controllers` | both of the console's controllers and USB pad 1's two sticks, on the frame kernel | `cvf_input2`, `cvusb` |
 | `psram` | the 8 MB PSRAM | `cvpsram` |
 

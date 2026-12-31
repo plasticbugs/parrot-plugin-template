@@ -20,6 +20,8 @@
 // second part, at 31 cycles a byte. And with nothing new, the console runs
 // the last list again, so everything in a list must be safe to run twice.
 //
+// Playing recordings, or samples that sound bad: docs/sampled-sound.md.
+//
 // Keypad 1-8 plays a note, fire a drum. The picture is the sound's wave.
 #include <math.h>
 #include <string.h>

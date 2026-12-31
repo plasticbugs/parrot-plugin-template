@@ -274,6 +274,10 @@ tones' pitch again in every list as well. Leave the noise's kind and
 rate until they change, because writing that register restarts the
 noise.
 
+For recordings, or when samples sound bad, read `docs/sampled-sound.md`
+first: it has the steps, the faults you hear and their causes, and a
+stream of 10,749 samples a second with no gap between lists.
+
 Samples can go out through tones parked at a period of 1, with their
 volumes summed as a DAC. Use three tones: with two, Donkey Kong's sound
 had only about 20 distinct levels and was scratchy in quiet parts, and a
