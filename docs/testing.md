@@ -262,7 +262,7 @@ they find things macOS doesn't:
 A run that never ends (a plugin stuck waiting for the console) stops
 after 600 seconds of your computer's time, with a FAIL. `PC_WALL=SECONDS`
 changes that, and `PC_WALL=0` lets it run. Its own `PC_END` is the
-model's time, not your computer's.
+model's time, not your computer's, and can be hours long.
 
 A plugin whose `CMakeLists.txt` adds the kit's `lib/` files to its
 sources (`${PARROTCART_DIR}/lib/arcade/arcscreen.c`), or include folders,

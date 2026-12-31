@@ -44,7 +44,10 @@
 // or new lines (so a script file can be given as it is: "$(cat FILE)"):
 //   joy=up+fire        the stick and fire buttons held (up down left right fire fire2); joy= lets go
 //   key=5              the keypad key held (0-9 * #); key= lets go
+//                      key=x and key=y: a Super Action Controller's two other buttons
 //   joy2=... key2=...  the same for controller 2 (the frame kernel reads it with CONTROLLER2)
+//   dial=3 dial2=-1    a dial's steps each TV frame from now on, right positive, 7 at most
+//                      (the frame kernel counts them with DIALS)
 //   pad=south+left     a USB pad plugged in, holding these (up down left right south east west
 //                      north l r zl zr minus plus home capture ls rs); pad=off unplugs it
 //   lstick=X,Y rstick=X,Y   its sticks, -2048..2047
@@ -304,6 +307,7 @@ static uint8_t joy_held;        // wired.h's WIRED_* order: up right down left f
 static int key_held = -1;
 static uint8_t joy2_held;       // controller 2's, the same way
 static int key2_held = -1;
+static int dial_speed[2];       // the dials' steps a TV frame, right positive
 static bool pad_in[CVUSB_PAD_MAX];      // USB pads 1 and 2
 static gamepad_t pad_state[CVUSB_PAD_MAX];
 static const char *pad_kind[CVUSB_PAD_MAX] = {"SWITCH PRO", "SWITCH PRO"};
@@ -341,7 +345,9 @@ static int keypad_key(const char *what, const char *v) {
     if (!v[1] && *v >= '0' && *v <= '9') return *v - '0';
     if (!strcmp(v, "*")) return 10;
     if (!strcmp(v, "#")) return 11;
-    fprintf(stderr, "PC_SCRIPT: %s=%s? A keypad key is 0 to 9, * or #, and %s= lets go\n", what, v, what);
+    if (!strcmp(v, "x")) return 12;     // the Super Action Controller's two extra buttons
+    if (!strcmp(v, "y")) return 13;
+    fprintf(stderr, "PC_SCRIPT: %s=%s? A keypad key is 0 to 9, *, #, x or y, and %s= lets go\n", what, v, what);
     exit(2);
 }
 
@@ -427,6 +433,7 @@ static void event(const char *what, const char *v) {
     logline("script %s=%s", what, v);
     if (!strcmp(what, "joy")) joy_held = (uint8_t)names(v, joy, 6);
     else if (!strcmp(what, "key")) key_held = keypad_key(what, v);
+    else if (!strcmp(what, "dial") || !strcmp(what, "dial2")) dial_speed[what[4] == '2'] = atoi(v);
     else if (!strcmp(what, "joy2")) joy2_held = (uint8_t)names(v, joy, 6);
     else if (!strcmp(what, "key2")) key2_held = keypad_key(what, v);
     else if ((k = pad_of(what, "pad", "")) >= 0) {
@@ -586,7 +593,7 @@ static void k_frame(void) {
         k_done = k_list.seq;
         k_list.out = false;
     }
-    static const uint8_t lines[12] = {10, 13, 7, 12, 2, 3, 14, 5, 1, 11, 9, 6};   // wired.h's table, the other way
+    static const uint8_t lines[14] = {10, 13, 7, 12, 2, 3, 14, 5, 1, 11, 9, 6, 4, 8};   // wired.h's table, the other way
     k_rep_n = 0;
     k_rep[k_rep_n].kind = REPORT_KIND_JOY;
     k_rep[k_rep_n++].bits = (uint8_t)(~joy_held & 0x1F);
@@ -706,7 +713,10 @@ size_t cvs_update(cvs_t *s, cvs_draw_fn draw, void *ctx, uint8_t *list, size_t m
 // ---- the frame kernel (cvframes.h; gbkernel.asm) ---------------------------------
 #define VBLANK_T (70 * 228)
 #define FRAME_T  (262 * 228)
-#ifdef CVF_CTRL2
+#ifdef CVF_DIALS
+#define START_T  789                    // 129 more, for the dials
+#define NOWAIT_T 662
+#elif defined(CVF_CTRL2)
 #define START_T  660                    // the list starts ~660 T after the NMI: 179 more, for controller 2
 #define NOWAIT_T 533                    // MAME: a list's end to the next one's first command, not waiting (354 + 179)
 #else
@@ -737,6 +747,9 @@ static void (*f_exit)(void), (*k_exit)(void);
 // the end of one that ran past it; cvf_frames() counts the starts, as the
 // cart does; and when no new list is ready the last one runs again.
 static bool f_b2b;                      // the plugin's lists may run back to back
+#ifdef CVF_DIALS
+static void f_dials(void);
+#endif
 static uint64_t f_ticks;                // TV frames (NMIs) so far, for the console's clock
 static int64_t f_next = -1;             // T of the next list's first command, or -1: after the next NMI
 static uint32_t f_b2b_lists, f_b2b_min = UINT32_MAX, f_b2b_max, f_reruns;
@@ -876,6 +889,9 @@ static void f_take(uint32_t t0, bool in_blank, uint32_t *real) {
 }
 
 static void f_frame(void) {
+#ifdef CVF_DIALS
+    f_dials();
+#endif
     if (!f_b2b) {
         f_frames++;
         if (f_list.waiting) {
@@ -966,7 +982,7 @@ void cvf_bus_counts(uint32_t *unsel, uint32_t *early, uint32_t *unhdr) { *unsel 
 
 // a controller as the frame kernel reports it (gbkernel.asm), low = pressed
 static void f_controller(uint8_t held, int key_down, uint8_t *joy, uint8_t *fire, uint8_t *key) {
-    static const uint8_t lines[12] = {10, 13, 7, 12, 2, 3, 14, 5, 1, 11, 9, 6};
+    static const uint8_t lines[14] = {10, 13, 7, 12, 2, 3, 14, 5, 1, 11, 9, 6, 4, 8};
     *joy = (uint8_t)(~held & 15);
     *fire = (uint8_t)((held & 16 ? 0 : 1) | (held & 32 ? 0 : 2));
     *key = key_down < 0 ? 15 : lines[key_down];
@@ -975,6 +991,17 @@ static void f_controller(uint8_t held, int key_down, uint8_t *joy, uint8_t *fire
 void cvf_input(uint8_t *joy, uint8_t *fire, uint8_t *key) { f_controller(joy_held, key_held, joy, fire, key); }
 #ifdef CVF_CTRL2
 void cvf_input2(uint8_t *joy, uint8_t *fire, uint8_t *key) { f_controller(joy2_held, key2_held, joy, fire, key); }
+#endif
+#ifdef CVF_DIALS
+static bool dials_are_on;
+static uint8_t dial_count[2], dial_was[2];
+static void f_dials(void) { for (int n = 0; n < 2 && dials_are_on; n++) dial_count[n] = (uint8_t)(dial_count[n] - dial_speed[n]); }
+void cvf_dials_on(bool on) { dials_are_on = on; }
+int cvf_dial(int n) {
+    const int d = (dial_was[n] - dial_count[n]) & 15;
+    dial_was[n] = dial_count[n];
+    return d < 8 ? d : d - 16;
+}
 #endif
 
 bool cvf_publish(const uint8_t *list, size_t n) {
@@ -985,7 +1012,9 @@ bool cvf_publish(const uint8_t *list, size_t n) {
     f_list.waiting = true;
     f_cost_t c;
     const uint8_t b2b = f_cost(list, n, &c, false) && f_is_b2b(&c);
-#ifdef CVF_CTRL2
+#ifdef CVF_DIALS
+    list_record('F', 2, 0, list, n, b2b);   // (2: and counts the dials)
+#elif defined(CVF_CTRL2)
     list_record('F', 1, 0, list, n, b2b);   // (1: the kernel reads controller 2, for tools/mame-replay.sh)
 #else
     list_record('F', false, 0, list, n, b2b);
@@ -1536,7 +1565,7 @@ int main(void) {
     }
 #endif
     if (getenv("PC_OUT")) out_dir = getenv("PC_OUT");
-    if (getenv("PC_END")) end_us = (uint32_t)atoi(getenv("PC_END")) * 1000u;
+    if (getenv("PC_END")) end_us = strtoull(getenv("PC_END"), NULL, 10) * 1000u;
     snprintf(path, sizeof path, "%s/log.txt", out_dir);
     log_file = fopen(path, "w");
     snprintf(path, sizeof path, "%s/lists.bin", out_dir);

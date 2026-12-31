@@ -36,7 +36,8 @@ older ones), and nothing else. The smallest margins are printed.
 A plugin built with cvframes_controller2() (its bus loop's select mask
 leaves out A6) is run against the kernel built with CONTROLLER2
 (cvframes/controller2/gbkernel.bin), whose reports of controller 2 at
-$FF80-$FFAF are checked as well.
+$FF80-$FFAF are checked as well. One built with cvframes_dials() has the
+kernel built with DIALS, its interrupts on, and dials that step at random.
 
 --bounce: what the console's captures show as well (CVSERVE.md): the address
 lines and nCART may read wrong at the cart's pins, either way, for 30 ns from
@@ -146,7 +147,15 @@ class Kernel:
         self.ram = bytearray(0x400)
         self.a = self.b = self.c = self.d = self.e = self.h = self.l = 0
         self.z = False
-        self.sp, self.pc, self.r = 0x7400, 0x8065, 0          # frame: (the VDP and PSG are set up)
+        img = bytes(image[:0x1000])
+        self.frame_at = 0x8000 + img.index(bytes([0x21, 0x00, 0x70, 0x3a, 0x01, 0x70, 0xbe, 0x28]))   # LD HL,FRAMES: LD A,(SEEN): CP (HL): JR Z
+        self.nmi_at = img[0x22] | img[0x23] << 8
+        self.sp, self.pc, self.r = 0x7400, self.frame_at, 0   # frame: (the VDP and PSG are set up)
+        # built with DIALS: the byte at the address in $8002 is EI once cvf_dials_on() has put it there
+        self.dials = (img[2] | img[3] << 8) != 0
+        self.iff = False
+        self.int_at, self.ints = [], 0     # when a dial's next steps come this frame, and those taken
+        self.drng = random.Random(seed + 3000)
         self.F = False                     # the VDP's flag
         self.next_vbl = bus.t + 200 * T
         self.frame = -1                    # the list at LIST_AT
@@ -171,7 +180,7 @@ class Kernel:
             return l[a - self.list_at] if a - self.list_at < len(l) else 0
         if a >= 0x8000: return self.img[a - 0x8000]
         if a >= 0x6000: return self.ram[a & 0x3ff]
-        return {0x66: 0xc3, 0x67: 0x21, 0x68: 0x80}.get(a, 0xff)
+        return {0x38: 0xc3, 0x39: 0x1e, 0x3a: 0x80, 0x66: 0xc3, 0x67: 0x21, 0x68: 0x80}.get(a, 0xff)
 
     def _cyc(self, kind, a, refresh=0):
         n0, s0 = len(self.bus.checks), len(self.bus.selects)
@@ -186,6 +195,7 @@ class Kernel:
                 if self.frame >= len(self.lists): self.ended = True
                 # the controllers, pressed some new way for the next frame (low = pressed)
                 if self.prng: self.pads = [0x80 | 0x30 | self.prng.randrange(128) & 0x4f for _ in range(4)]
+                if self.dials: self.int_at = sorted(self.bus.t + self.drng.uniform(0, FRAME_T * T) for _ in range(self.drng.randrange(9)))
             else: self.reports.append((s0, n >> 4, n & 15))
         return v
 
@@ -231,8 +241,26 @@ class Kernel:
         self.sp = self.sp - 2 & 0xffff
         self.pc = 0x66
 
+    def dial(self):                        # a dial's step: its port's bits 4 and 5, and the Z80's interrupt (IM 1)
+        p = self.drng.choice((0, 2))
+        self.pads[0] |= 0x30; self.pads[2] |= 0x30
+        self.pads[p] &= ~self.drng.choice((0x10, 0x30))
+        self.iff = False
+        self.ints += 1
+        self._cyc('m1', self.pc, self.r)
+        self.bus.idle(2)
+        self.wr(self.sp - 1 & 0xffff, self.pc >> 8); self.wr(self.sp - 2 & 0xffff, self.pc & 255)
+        self.sp = self.sp - 2 & 0xffff
+        self.pc = 0x38
+
     def step(self):
         bus = self.bus
+        ei = self.iff == 'next'            # (EI: from after the next instruction)
+        if self.int_at and bus.t >= self.int_at[0] and self.iff is True:
+            self.int_at.pop(0)
+            self.dial()
+            return
+        if ei: self.iff = True
         if bus.t >= self.next_vbl:         # the vertical blank: the flag, and the NMI if it was clear
             self.next_vbl += FRAME_T * T
             if not self.F:
@@ -240,14 +268,14 @@ class Kernel:
                 self.nmi()
                 return
         # waiting for the vertical blank with nothing to do: the bus is left quiet until just before it
-        if self.pc == 0x806b and self.ram[0] == self.ram[1] and self.next_vbl - bus.t > 400e3 and not self.F:
+        if self.pc == self.frame_at + 6 and not self.int_at and self.ram[0] == self.ram[1] and self.next_vbl - bus.t > 400e3 and not self.F:
             for _ in range(2):
-                self.m1(); self.rd(self.hl()); self.m1(); self.imm(); bus.idle(5); self.pc = 0x806b
+                self.m1(); self.rd(self.hl()); self.m1(); self.imm(); bus.idle(5); self.pc = self.frame_at + 6
             bus.idle(int((self.next_vbl - bus.t - 150e3) / T))
             return
         op = self.m1()
-        if op == 0xf5: bus.idle(1); self.wr(self.sp - 1 & 0xffff, self.a); self.wr(self.sp - 2 & 0xffff, 0); self.sp = self.sp - 2 & 0xffff
-        elif op == 0xf1: self.rd(self.sp); self.a = self.rd(self.sp + 1 & 0xffff); self.sp = self.sp + 2 & 0xffff   # (F isn't kept: the kernel's NMI leaves Z as it was only by this)
+        if op == 0xf5: bus.idle(1); self.wr(self.sp - 1 & 0xffff, self.a); self.wr(self.sp - 2 & 0xffff, 0x40 if self.z else 0); self.sp = self.sp - 2 & 0xffff
+        elif op == 0xf1: self.z = bool(self.rd(self.sp) & 0x40); self.a = self.rd(self.sp + 1 & 0xffff); self.sp = self.sp + 2 & 0xffff
         elif op == 0x3a: a = self.imm(); a |= self.imm() << 8; self.a = self.rd(a)
         elif op == 0x32: a = self.imm(); a |= self.imm() << 8; self.wr(a, self.a)
         elif op == 0x3c: self.a = self.a + 1 & 255; self.z = self.a == 0
@@ -279,6 +307,22 @@ class Kernel:
         elif op == 0xf6: self.a |= self.imm(); self.z = self.a == 0
         elif op == 0x23: bus.idle(2); self.set_hl(self.hl() + 1 & 0xffff)
         elif op == 0xc3: a = self.imm(); a |= self.imm() << 8; self.pc = a
+        elif op == 0x00: pass
+        elif op == 0x3e: self.a = self.imm()
+        elif op == 0xf3: self.iff = False
+        elif op == 0xfb: self.iff = 'next'
+        elif op == 0xe5: bus.idle(1); self.wr(self.sp - 1 & 0xffff, self.h); self.wr(self.sp - 2 & 0xffff, self.l); self.sp = self.sp - 2 & 0xffff
+        elif op == 0xe1: self.l = self.rd(self.sp); self.h = self.rd(self.sp + 1 & 0xffff); self.sp = self.sp + 2 & 0xffff
+        elif op == 0xc9: lo = self.rd(self.sp); hi = self.rd(self.sp + 1 & 0xffff); self.sp = self.sp + 2 & 0xffff; self.pc = hi << 8 | lo
+        elif op == 0x18: d = self.imm(); bus.idle(5); self.pc = self.pc + (d - 256 if d > 127 else d) & 0xffff
+        elif op == 0x2c: self.l = self.l + 1 & 255; self.z = self.l == 0
+        elif op in (0x34, 0x35):           # inc (hl), dec (hl)
+            v = self.rd(self.hl()) + (1 if op == 0x34 else -1) & 255
+            bus.idle(1); self.wr(self.hl(), v); self.z = v == 0
+        elif op == 0xcb:
+            op2 = self.m1()
+            if op2 not in (0x67, 0x6f): raise NotImplementedError('CB %02X at $%04X' % (op2, self.pc - 2))
+            self.z = not self.a >> (4 if op2 == 0x67 else 5) & 1        # bit 4,a; bit 5,a
         elif op == 0xed:
             op2 = self.m1()
             if op2 == 0x45:                # retn
@@ -294,10 +338,6 @@ class Kernel:
                 if op2 == 0xb3 and self.b: bus.idle(5); self.pc = self.pc - 2 & 0xffff
             else: raise NotImplementedError('ED %02X at $%04X' % (op2, self.pc - 2))
         else: raise NotImplementedError('%02X at $%04X' % (op, self.pc - 1))
-        # (the NMI's handler restores AF: Z as before it)
-        if self.pc == 0x803a: self.saved_z = self.z
-        if op == 0xed and self.pc != 0x803a and getattr(self, 'saved_z', None) is not None and op2 == 0x45:
-            self.z = self.saved_z; self.saved_z = None
 
 
 # ---- the cart: the plugin's own loop ----------------------------------------------------
@@ -336,6 +376,14 @@ def is_ctrl2(elf):
     raise SystemExit('cvframes_sim: no select mask in cvf_serve2')
 
 
+def has_dials(elf):
+    """built with cvframes_dials()"""
+    return 'cvf_dials_on' in cs.CPU(elf, []).sym or 'dial_ei' in cs.CPU(elf, []).sym
+
+
+INTS = [0]
+
+
 def run(elf, kernel, lists, seed, bounce=0.0, publish_us=300, quiet=False, psg_wait=29, slack=0.0, idle=False, model='nominal'):
     rng = random.Random(seed)
     bus = Bus(model, rng)
@@ -343,6 +391,7 @@ def run(elf, kernel, lists, seed, bounce=0.0, publish_us=300, quiet=False, psg_w
     while not k.ended: k.step()
     for _ in range(40): k.step()
     bus.finish()
+    INTS[0] += k.ints
 
     probe = cs.CPU(elf, [])
     new = 'cvf_serve2' in probe.sym
@@ -510,7 +559,10 @@ if __name__ == '__main__':
     cs.set_mhz(a.mhz)
     kpath = a.kernel or os.path.join(os.path.dirname(os.path.abspath(a.elf)), 'cvframes',
                                      *(['controller2'] if is_ctrl2(a.elf) else []), 'gbkernel.bin')
-    kernel = open(kpath, 'rb').read()
+    if not a.kernel and has_dials(a.elf): kpath = os.path.join(os.path.dirname(os.path.dirname(kpath)), 'dials', 'gbkernel.bin')
+    kernel = bytearray(open(kpath, 'rb').read())
+    ei = kernel[2] | kernel[3] << 8
+    if ei: kernel[ei - 0x8000] = 0xfb      # (cvf_dials_on(true))
     fails = tot_bad = tot_reads = 0
     w = {'m1': 1e9, 'rd': 1e9}
     where = {}
@@ -527,6 +579,7 @@ if __name__ == '__main__':
             where[key] = where.get(key, 0) + 1
     print('%s at %g MHz, %s bus%s: %d cart reads, wrong bytes %d; smallest margin: opcode %.0f ns, data %.0f ns'
           % ('cvfserve.S' if new else 'cvframes.c', a.mhz, a.model, ', disturbed pins' if a.bounce else '', tot_reads, tot_bad, w['m1'], w['rd']))
+    if ei: print('  %d steps of a dial counted meanwhile' % INTS[0])
     if where: print('  where: ' + ', '.join('%s %d' % kv for kv in sorted(where.items())))
     if a.expect_bad:
         print('cvframes_sim: %s' % ('wrong bytes, as expected of this loop' if tot_bad else 'NO wrong bytes: the model no longer shows the fault'))

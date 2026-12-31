@@ -97,3 +97,9 @@ also, from elsewhere:
       samples in one turn, and once the kernel is all RST 0 (home_task) a
       header read counts without the long check (the cvf_serve2 loop). The
       menu has the same fix from firmware 1.27
+  gbcv/kernel/gbkernel.asm, firmware/revc/sdk/cvframes.c/.h and
+  cvplugin.cmake
+      the kit's own: DIALS (cvframes_dials(), cvf_dials_on(), cvf_dial()),
+      the dials of the Super Action Controller and the steering wheel. Not
+      in the cart's repository yet: put it there before the next
+      tools/update-sdk.sh

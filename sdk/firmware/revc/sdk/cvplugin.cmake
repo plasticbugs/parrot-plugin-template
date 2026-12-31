@@ -19,6 +19,10 @@
 #   cvframes_controller2(game)   after cvframes_serve2: the kernel reads
 #                                controller 2 as well (gbkernel.asm built
 #                                with CONTROLLER2), and cvf_input2() has it
+#   cvframes_dials(game)         after cvframes_controller2: the dials of the
+#                                Super Action Controller and the steering
+#                                wheel (gbkernel.asm built with DIALS), and
+#                                cvf_dial() has them
 #   cvpsram_use(nes)             the PSRAM (cvpsram.h)
 #   (before pico_sdk_import.cmake: include(.../sdk/cvpad_tinyusb.cmake), for
 #   cvpad_use's USB host from sdk/tinyusb, TinyUSB 0.21.0, whose tuh_task()
@@ -194,6 +198,16 @@ function(cvframes_generate)
         OUTPUT ${GEN}/controller2/gbkernel.h
         COMMAND python3 ${CVSDK_REVC}/sdplayer/bin2c.py ${GEN}/controller2/gbkernel.bin gbkernel_bin ${GEN}/controller2/gbkernel.h
         DEPENDS ${GEN}/controller2/gbkernel.bin ${CVSDK_REVC}/sdplayer/bin2c.py)
+    file(MAKE_DIRECTORY ${GEN}/dials)
+    add_custom_command(
+        OUTPUT ${GEN}/dials/gbkernel.bin
+        COMMAND sjasmplus --nologo -DCONTROLLER2 -DDIALS ${GBK}
+        WORKING_DIRECTORY ${GEN}/dials
+        DEPENDS ${GBK})
+    add_custom_command(
+        OUTPUT ${GEN}/dials/gbkernel.h
+        COMMAND python3 ${CVSDK_REVC}/sdplayer/bin2c.py ${GEN}/dials/gbkernel.bin gbkernel_bin ${GEN}/dials/gbkernel.h
+        DEPENDS ${GEN}/dials/gbkernel.bin ${CVSDK_REVC}/sdplayer/bin2c.py)
     add_custom_command(
         OUTPUT ${GEN}/handoff.bin
         COMMAND sjasmplus --nologo ${HO}
@@ -242,6 +256,20 @@ function(cvframes_controller2 TARGET)
     target_sources(${TARGET} PRIVATE ${GEN}/controller2/gbkernel.h)
     target_include_directories(${TARGET} BEFORE PRIVATE ${GEN}/controller2)
     target_compile_definitions(${TARGET} PRIVATE CVF_CTRL2)
+endfunction()
+
+# cvframes_dials(game), after cvframes_controller2: the dials as well. The
+# kernel counts their steps from their interrupts, which cvf_dials_on() turns
+# on, and reports them where there was room (gbkernel.asm).
+function(cvframes_dials TARGET)
+    get_target_property(defs ${TARGET} COMPILE_DEFINITIONS)
+    if (NOT defs MATCHES "CVF_CTRL2")
+        message(FATAL_ERROR "cvframes_dials(${TARGET}): after cvframes_controller2(${TARGET}) (or use parrotcart_frames(${TARGET} DIALS))")
+    endif()
+    set(GEN ${CMAKE_CURRENT_BINARY_DIR}/cvframes)
+    target_sources(${TARGET} PRIVATE ${GEN}/dials/gbkernel.h)
+    target_include_directories(${TARGET} BEFORE PRIVATE ${GEN}/dials)
+    target_compile_definitions(${TARGET} PRIVATE CVF_DIALS)
 endfunction()
 
 function(cvpsram_use TARGET)

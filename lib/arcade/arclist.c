@@ -8,7 +8,12 @@
 
 #include <string.h>
 
+#ifdef CVF_DIALS
+uint32_t arc_dials_t;
+void arc_list_plain(arc_list_t *l, uint8_t *buf) { *l = (arc_list_t){buf, 0, ARC_START_T + arc_dials_t, 0, true}; }
+#else
 void arc_list_plain(arc_list_t *l, uint8_t *buf) { *l = (arc_list_t){buf, 0, ARC_START_T, 0, true}; }
+#endif
 
 void arc_list_b2b(arc_list_t *l, uint8_t *buf) {
     *l = (arc_list_t){buf, 0, 0, 0, true};

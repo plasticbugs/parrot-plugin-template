@@ -328,6 +328,10 @@ if wanted hello; then
     PC_END=3000 PC_SCRIPT="500:joy=up+fire 900:joy= 1200:key=5 1500:key= 2000:joy=fire2 2300:joy=" \
         run hello "$kit/src" 'note "Hello: 3 presses"'
 fi
+if wanted new-plugin; then
+    echo "== new-plugin"
+    "$kit/test/newplugin/test.sh" || status=1
+fi
 # ---- the examples ----
 if wanted screen; then
     PC_END=4000 PC_SCRIPT="1000:joy=fire 1200:joy= 2000:snap=moving" run screen "$kit/examples/screen" 'back to the menu'
@@ -639,6 +643,10 @@ if wanted two-controllers; then
             case $r in *"controllers: ok"*) echo "  MAME, the kernel's reports ($k): $(echo "$r" | head -1 | sed 's/^controllers: //')" ;;
                 *) echo "  FAIL in MAME, the kernel's reports ($k):"; echo "$r" | sed 's/^/    /'; status=1 ;; esac
         done
+        # the kernel with DIALS, and MAME's Super Action Controllers turned
+        r=$("$kit/tools/mame-controllers.sh" "$out/two-controllers/dials" dials 2>&1)
+        case $r in *"dials: ok"*) echo "  MAME, the dials: $(echo "$r" | grep -c counted) turns and buttons right, $(echo "$r" | grep 'video RAM' | sed 's/^dials: video RAM: //')" ;;
+            *) echo "  FAIL in MAME, the dials:"; echo "$r" | sed 's/^/    /'; status=1 ;; esac
     fi
 fi
 if wanted psram; then
@@ -767,6 +775,10 @@ if wanted vendor; then
     if PC_OUT=$out/vendor PC_END=500 "$out/vendor/run" 2>&1 >/dev/null | grep -q 'runtime error'; then
         echo "  FAIL: UBSan reported lib/, which --vendor builds without it"; status=1
     else echo "  lib/ (--vendor): no warnings, and nothing from UBSan"; fi
+    # PC_END past 71 minutes (2^32 us): it's still running when PC_WALL stops it
+    if PC_OUT=$out/vendor PC_WALL=1 PC_END=4295000 "$out/vendor/run" >/dev/null 2>&1; then
+        echo "  FAIL: PC_END=4295000 ended early"; status=1
+    else echo "  PC_END: past 71 minutes"; fi
 fi
 # tools/wavlevel.py --check --emulator: an emulator's level is the game's
 # own. Tones made here: a game at -26 dBFS (under the cartridges' range),

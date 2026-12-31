@@ -31,6 +31,24 @@
 ; and so 179 T more between lists that run back to back. Without it the
 ; image is byte for byte the one from before controller 2.
 ;
+; Assembled with -DDIALS as well (parrotcart_frames(... DIALS)), it counts
+; the turns of a dial on either controller: a Super Action Controller's
+; roller, the steering wheel, or a roller controller's two ways. A step of a
+; dial pulls bit 4 of its controller's port low and interrupts the Z80 (IM 1:
+; the BIOS jumps from $0038 to $801E), and bit 5 is then the way it went, as
+; the BIOS's own spinner routine reads them. The counts go to the cart with
+; the reports, and both controllers' fire buttons share one nibble:
+;   read $FFD0+fires    bits 0-1 controller 1's, bits 2-3 controller 2's
+;   read $FFB0+n        dial 1's count, mod 16
+;   read $FF90+n        dial 2's
+; Interrupts are on only while the byte at the address in $8002 is EI: the
+; cart writes it there (cvf_dials_on()), and it's a NOP to start with. DIAL_MAX
+; steps a frame are counted at most: then interrupts stay off till the next
+; frame's start, so a line that chatters or sticks low can't stop the picture.
+; A step costs about 230 T, wherever the list is by then. It touches no VDP
+; port, so it can come between the two halves of an address. The frame's
+; start takes 129 T more than CONTROLLER2's (789).
+;
 ; A list, at $9000:
 ;   vertical blank part, VRAM writes as fast as the Z80 goes
 ;     1 lo hi n d*n     VRAM run: address lo, hi|$40, n bytes (1-255)
@@ -69,17 +87,39 @@ STACK_TOP       EQU     0x7400
 FRAMES          EQU     0x7000          ; NMIs so far
 SEEN            EQU     0x7001          ; FRAMES when the last frame started
 SEQ             EQU     0x7002          ; frames started
+        IFDEF DIALS
+        IFNDEF CONTROLLER2
+                FAIL "DIALS needs CONTROLLER2"
+        ENDIF
+DIAL1           EQU     0x7003          ; steps so far, up one way and down the other
+DIAL2           EQU     0x7004          ; (after DIAL1)
+DIAL_LEFT       EQU     0x7005          ; steps this frame may still count
+DIAL_MAX        EQU     7
+        ENDIF
 LIST            EQU     0x9000          ; (cvframes.h: CVF_LIST_AT)
 
                 ORG     0x8000
                 DB      0x55,0xAA               ; skip the BIOS title screen
+        IFDEF DIALS
+                DW      dial_ei,0,0,0
+        ELSE
                 DW      0,0,0,0
+        ENDIF
                 DW      start
+        IFDEF DIALS
+                DUP     6
+                ret
+                nop
+                nop
+                EDUP
+                jp      dial                    ; $801E: the Z80's interrupt
+        ELSE
                 DUP     7
                 ret
                 nop
                 nop
                 EDUP
+        ENDIF
                 jp      nmi                     ; $8021
                 DB      "GAME BOY/SD CART/2026",0
 
@@ -92,6 +132,40 @@ nmi:            push    af
                 pop     af
                 retn
 
+        IFDEF DIALS
+; a dial's step. The port is in JOY_MODE whenever interrupts are on
+dial:           push    af
+                push    hl
+                ld      hl,DIAL1
+                in      a,(CTRL1)
+                bit     4,a
+                jr      nz,.two                 ; not this one
+                bit     5,a
+                jr      nz,.up1
+                dec     (hl)
+                jr      .two
+.up1:           inc     (hl)
+.two:           inc     l
+                in      a,(CTRL2)
+                bit     4,a
+                jr      nz,.done
+                bit     5,a
+                jr      nz,.up2
+                dec     (hl)
+                jr      .done
+.up2:           inc     (hl)
+.done:          inc     l                       ; DIAL_LEFT
+                dec     (hl)
+                jr      z,.enough
+                pop     hl
+                pop     af
+                ei
+                ret
+.enough:        pop     hl
+                pop     af
+                ret                             ; no more this frame
+        ENDIF
+
 start:          di
                 ld      sp,STACK_TOP
                 im      1
@@ -101,6 +175,10 @@ start:          di
                 ld      (FRAMES),a
                 ld      (SEEN),a
                 ld      (SEQ),a
+        IFDEF DIALS
+                ld      (DIAL1),a
+                ld      (DIAL2),a
+        ENDIF
                 in      a,(VDP_CTRL)            ; clear F
                 ld      a,0xE0                  ; 16K, display on, vertical blank NMI on
                 out     (VDP_CTRL),a
@@ -122,6 +200,9 @@ frame:          ld      hl,FRAMES
         ENDIF
                 in      a,(CTRL1)               ; joystick: bits 0-3, left fire bit 6
                 ld      e,a
+        IFDEF DIALS
+                di                              ; (a dial can't be read in KEY_MODE)
+        ENDIF
                 out     (KEY_MODE),a
                 and     0x0F
                 or      0xC0
@@ -144,9 +225,13 @@ frame:          ld      hl,FRAMES
                 rlca                            ; right fire to bit 1
                 and     2
                 or      e
+        IFDEF DIALS
+                ld      e,a                     ; (reported with controller 2's)
+        ELSE
                 or      0xD0
                 ld      l,a
                 ld      a,(hl)                  ; report the fire buttons
+        ENDIF
         IFDEF CONTROLLER2
                 ld      a,c                     ; controller 2, the same way, 64 lower
                 and     0x0F
@@ -170,9 +255,32 @@ frame:          ld      hl,FRAMES
                 rlca
                 and     2
                 or      c
+        IFDEF DIALS
+                rlca
+                rlca
+                or      e
+                or      0xD0
+                ld      l,a
+                ld      a,(hl)                  ; both controllers' fire buttons
+                ld      a,(DIAL1)
+                and     0x0F
+                or      0xB0
+                ld      l,a
+                ld      a,(hl)                  ; dial 1's count
+                ld      a,(DIAL2)
+                and     0x0F
+                or      0x90
+                ld      l,a
+                ld      a,(hl)                  ; dial 2's
+                ld      a,DIAL_MAX
+                ld      (DIAL_LEFT),a
+                out     (JOY_MODE),a
+dial_ei:        nop                             ; or EI, when the cart says so
+        ELSE
                 or      0x90
                 ld      l,a
                 ld      a,(hl)                  ; its fire buttons ($FF90+)
+        ENDIF
         ENDIF
                 ld      a,(SEQ)
                 inc     a

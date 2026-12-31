@@ -17,7 +17,9 @@ the loop it reads the kit's own copy (cmake/parrotcart.cmake and sdk/),
 since an older kit's parrotcart_frames() had the one-sample loop, and the
 built ELF if there is one (--elf, or the one beside --cvp, or build/'s
 newest): it must have cvf_serve2. With --cvp it also checks a built .CVP
-against CMakeLists.txt.
+against CMakeLists.txt. The built ELF also runs in sdk/'s
+test/cvshort_sim.py, to see that it goes back to the menu on a
+Collectorvision Phoenix, whose cart reads are short.
 
 An ID that starts with parrotcart. is a warning: that prefix is for the
 plugins the Parrot Cart makes. Those pass with --owner, or with
@@ -323,7 +325,7 @@ def check_workflow(root):
     for name in sorted(os.listdir(wf)) if os.path.isdir(wf) else []:
         if name.endswith((".yml", ".yaml")):
             for m in re.finditer(r"(?<![\w/])test/run\.sh((?:[ \t]+[A-Za-z0-9_.-]+)*)", open(os.path.join(wf, name)).read()):
-                called |= set(m.group(1).split())
+                called |= {w for w in m.group(1).split() if not w.startswith("-")}    # (--plugin is a switch)
     missing = sorted(called - run)
     if missing:
         fail(f"the workflows run tests test/run.sh doesn't have: {' '.join(missing)} (it has: {' '.join(sorted(run))})")
@@ -722,6 +724,45 @@ def check_quiet_screen(root, sdk, built):
            "it, or give --elf, to check the build too)")
 
 
+def check_phoenix(root, elves, mhz):
+    """the way back to the menu on a Collectorvision Phoenix, whose cart reads are short (about 280 ns).
+    A build from before the kit had that fix waits 20 to 30 seconds with a black screen. This runs the
+    build's own code on reads of that length (test/cvshort_sim.py): the console must be seen parked"""
+    at = os.path.join("sdk", "firmware", "revc", "sdk")
+    serve = os.path.join(root, at, "cvfserve.S")
+    if os.path.exists(serve) and "UNHDR_ANY" not in open(serve, encoding="utf-8", errors="replace").read():
+        fail("an old copy of the kit: sdk/ hasn't the way back to the menu for the short reads of a Collectorvision "
+             "Phoenix, which would wait there for 20 seconds or more. Bring sdk/ up to date (tools/update-sdk.sh) "
+             "and build again")
+    elves = [e for e in elves if elf_symbols(e) is not None]
+    if not elves:
+        warn("the way back to the menu on a Collectorvision Phoenix isn't checked: build the plugin, or give --elf")
+        return
+    # this kit's copy of the simulator, else the plugin's: an older one can't run every build
+    kit = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))))
+    sim = next((q for q in (os.path.join(d, at, "test", "cvshort_sim.py") for d in (kit, root)) if os.path.exists(q)), None)
+    if not sim:
+        warn("the way back to the menu on a Collectorvision Phoenix isn't checked: sdk/ has no test/cvshort_sim.py")
+        return
+    shown = os.path.basename(elves[0])
+    try:
+        run = subprocess.run([sys.executable, "-I", sim, elves[0], "--mhz", str(mhz), "--reads", "280,300,700"],
+                             capture_output=True, text=True, timeout=600)
+    except subprocess.TimeoutExpired:
+        fail(f"{shown}: test/cvshort_sim.py didn't finish")
+        return
+    last = (run.stdout.strip().splitlines() or [""])[-1]
+    if run.returncode == 0 and last.endswith(": ok"):
+        ok(f"it goes back to the menu on a Collectorvision Phoenix too ({shown} on 280 ns reads at {mhz} MHz)")
+    elif last.endswith("FAILED"):
+        fail(f"{shown}: on a Collectorvision Phoenix (280 ns reads) going back to the menu would wait 20 seconds or "
+             "more with a black screen. Bring sdk/ up to date and build again")
+    elif "arm-none-eabi" in run.stderr:
+        warn("the way back to the menu on a Collectorvision Phoenix isn't checked: it needs arm-none-eabi-objdump")
+    else:
+        fail(f"{shown}: test/cvshort_sim.py stopped: {(run.stderr.strip().splitlines() or ['no output'])[-1]}")
+
+
 def check_timing(root, elf=None, cvp=None):
     """core 1's bus loop: the two-sample one for frame lists, and the 150 MHz it's timed for"""
     p = os.path.join(root, "CMakeLists.txt")
@@ -774,8 +815,12 @@ def check_timing(root, elf=None, cvp=None):
                  "loop. " + ("Bring the kit's copy up to date and build again" if old else
                              "The kit's copy here has the two-sample one, so the build is older than it: build again"))
         check_quiet(root, os.path.join(root, "sdk"), ([cvp] if cvp else []) + elves)
-    if re.search(r"\b(parrotcart_screen|cvkernel_use|parrotcart_lua)\s*\(|midihello\.asm", text):
+    screen = re.search(r"\b(parrotcart_screen|cvkernel_use|parrotcart_lua)\s*\(|midihello\.asm", text)
+    if screen:
         check_quiet_screen(root, os.path.join(root, "sdk"), [elf] if elf else ([cvp] if cvp else []) + find_elves(root, cvp))
+    if frames or screen:
+        check_phoenix(root, [elf] if elf else find_elves(root, cvp),
+                      200 if re.search(r"\bCLOCK\s+200\b", text) else 150)
     bad = []
     for rel in repo_files(root):
         if rel.startswith(("sdk/", "sim/", "test/", "lua/", "lib/")) or not rel.endswith(SOURCES):
