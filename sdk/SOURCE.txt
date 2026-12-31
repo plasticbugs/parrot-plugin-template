@@ -95,3 +95,7 @@ also, from elsewhere:
       the dials of the Super Action Controller and the steering wheel. Not
       in the cart's repository yet: put it there before the next
       tools/update-sdk.sh
+  firmware/revc/sdk/cvframes.c, cvkernel.c, cvfserve.S,
+  test/cvshort_sim.py, test/cvframes.sh and test/clock.sh
+      the kit's own: the way back to the menu with a Collectorvision
+      Phoenix's short reads (kit commit 29eed14)

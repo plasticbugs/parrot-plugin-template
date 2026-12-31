@@ -42,6 +42,7 @@
 // or new lines (so a script file can be given as it is: "$(cat FILE)"):
 //   joy=up+fire        the stick and fire buttons held (up down left right fire fire2); joy= lets go
 //   key=5              the keypad key held (0-9 * #); key= lets go
+//                      key=x and key=y: a Super Action Controller's two other buttons
 //   joy2=... key2=...  the same for controller 2 (the frame kernel reads it with CONTROLLER2)
 //   dial=3 dial2=-1    a dial's steps each TV frame from now on, right positive, 7 at most
 //                      (the frame kernel counts them with DIALS)
@@ -332,10 +333,10 @@ static void event(const char *what, const char *v) {
     int a = 0, b = 0, c = 0, k;
     logline("script %s=%s", what, v);
     if (!strcmp(what, "joy")) joy_held = (uint8_t)names(v, joy, 6);
-    else if (!strcmp(what, "key")) key_held = !*v ? -1 : *v == '*' ? 10 : *v == '#' ? 11 : *v - '0';
+    else if (!strcmp(what, "key")) key_held = !*v ? -1 : *v == '*' ? 10 : *v == '#' ? 11 : *v == 'x' ? 12 : *v == 'y' ? 13 : *v - '0';
     else if (!strcmp(what, "dial") || !strcmp(what, "dial2")) dial_speed[what[4] == '2'] = atoi(v);
     else if (!strcmp(what, "joy2")) joy2_held = (uint8_t)names(v, joy, 6);
-    else if (!strcmp(what, "key2")) key2_held = !*v ? -1 : *v == '*' ? 10 : *v == '#' ? 11 : *v - '0';
+    else if (!strcmp(what, "key2")) key2_held = !*v ? -1 : *v == '*' ? 10 : *v == '#' ? 11 : *v == 'x' ? 12 : *v == 'y' ? 13 : *v - '0';
     else if ((k = pad_of(what, "pad", "")) >= 0) {
         pad_in[k] = strcmp(v, "off") != 0;
         if (pad_in[k]) pad_state[k].buttons = names(v, pad, 18);
@@ -471,7 +472,7 @@ static void k_frame(void) {
         k_done = k_list.seq;
         k_list.out = false;
     }
-    static const uint8_t lines[12] = {10, 13, 7, 12, 2, 3, 14, 5, 1, 11, 9, 6};   // wired.h's table, the other way
+    static const uint8_t lines[14] = {10, 13, 7, 12, 2, 3, 14, 5, 1, 11, 9, 6, 4, 8};   // wired.h's table, the other way
     k_rep_n = 0;
     k_rep[k_rep_n].kind = REPORT_KIND_JOY;
     k_rep[k_rep_n++].bits = (uint8_t)(~joy_held & 0x1F);
@@ -848,7 +849,7 @@ void cvf_bus_counts(uint32_t *unsel, uint32_t *early, uint32_t *unhdr) { *unsel 
 
 // a controller as the frame kernel reports it (gbkernel.asm), low = pressed
 static void f_controller(uint8_t held, int key_down, uint8_t *joy, uint8_t *fire, uint8_t *key) {
-    static const uint8_t lines[12] = {10, 13, 7, 12, 2, 3, 14, 5, 1, 11, 9, 6};
+    static const uint8_t lines[14] = {10, 13, 7, 12, 2, 3, 14, 5, 1, 11, 9, 6, 4, 8};
     *joy = (uint8_t)(~held & 15);
     *fire = (uint8_t)((held & 16 ? 0 : 1) | (held & 32 ? 0 : 2));
     *key = key_down < 0 ? 15 : lines[key_down];
