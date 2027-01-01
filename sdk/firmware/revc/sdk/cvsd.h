@@ -42,6 +42,10 @@ bool cvsd_init(void);
 bool cvsd_resume(void);
 bool cvsd_read(uint32_t lba, uint8_t *buf);
 bool cvsd_write(uint32_t lba, const uint8_t *buf);
+// n sectors in a row (2 to 128) in one go (CMD25): on most cards far faster than
+// one at a time, which has the card program its flash for each. False: some
+// or none of them may be written, so write them all again with cvsd_write().
+bool cvsd_write_run(uint32_t lba, const uint8_t *buf, uint32_t n);
 const cvsd_info_t *cvsd_info(void);
 
 // The launch block's file as fsro has it, for fs_open(): its name (the

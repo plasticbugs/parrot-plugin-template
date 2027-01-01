@@ -5,7 +5,7 @@ the microsequencer that runs the chip's ROM (or words from the SPB640's
 FIFO) and the 12-pole filter, sample for sample, at the chip's rate,
 clock / 336: 9,285 a second at the usual 3.12 MHz. The SP0256-AL2 speaks
 allophones on many computers' speech boards (the ADAM's, the Currah
-µSpeech); the SP0256-012 with its SPB640 FIFO is the Intellivoice.
+µSpeech). The SP0256-012 with its SPB640 FIFO is the Intellivoice.
 
 - `sp0256.h`: the state (`sp0256_t`, one per chip) and the functions.
 - `sp0256.c`: the code. Add it to the plugin's sources, or include it
@@ -18,8 +18,8 @@ The chip's ROM isn't here: it's the user's, from MAME's set
 
 ## Where it came from
 
-It's a C port of MAME's `src/devices/sound/sp0256.cpp` (tag `mame0288`;
-copyright holders Joseph Zbiciak and Tim Lindner; BSD-3-Clause), taken
+It's a C port of MAME's `src/devices/sound/sp0256.cpp` (tag `mame0288`,
+copyright holders Joseph Zbiciak and Tim Lindner, BSD-3-Clause), taken
 from the Parrot Cart ADAM plugin's `src/sp0256.c` (its speech card), with
 the SPB640's port added from the same file of MAME's and the ROM's place
 made a setting. MAME's scratch buffer is gone: `sp0256_render()` makes the
@@ -45,7 +45,7 @@ sp0256_render(&sp, buf, n);             // the next n samples (int16_t, MAME's <
 | `sp0256_ald(s, a)` | `ald_w`: allophone `a`. Dropped while LRQ is 0 |
 | `sp0256_lrq(s)`, `sp0256_sby(s)` | `lrq_r`, `sby_r`: the LRQ and SBY lines |
 | `sp0256_spb640_r(s, k)` | `spb640_r`: word 0 is LRQ on bit 15, word 1 the FIFO full on bit 15 |
-| `sp0256_spb640_w(s, k, d)` | `spb640_w`: word 0 an allophone; word 1 ten bits into the FIFO (dropped when full), or with bit 10 set, the FIFO and the chip reset |
+| `sp0256_spb640_w(s, k, d)` | `spb640_w`: word 0 an allophone, word 1 ten bits into the FIFO (dropped when full), or with bit 10 set, the FIFO and the chip reset |
 | `sp0256_render(s, out, n)` | `sound_stream_update`: n samples |
 | `SP0256_RATE(clock)` | the sample rate for a clock, as MAME rounds it |
 
@@ -74,7 +74,7 @@ back").
 ## How fast
 
 About 3.7 KB of code at `-O3`. A sample while the chip talks is the 12
-poles, a dozen multiplies and adds; a silent stretch is a `memset`. On
+poles, a dozen multiplies and adds. A silent stretch is a `memset`. On
 the cart, talking without a pause, a frame's 155 samples take 0.16 ms
 (1% of a list), the worst 0.18 ms: about 155 cycles a sample
 (`tools/armcount` with the SP0256-AL2's ROM, `sp0256.c` built `-O3

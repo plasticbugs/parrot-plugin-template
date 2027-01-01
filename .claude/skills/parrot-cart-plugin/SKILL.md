@@ -122,7 +122,7 @@ tools/new-plugin.py --name "Star Sweeper" --by "Ann Lee" --id annlee.starsweeper
   `sweeper-usb`, `sweeper-card`). Add your plugin's own expectations to
   them as you go. The Build workflow runs `test/run.sh --plugin`, the
   tests in the plugin's part of `test/run.sh` under any name, so tests
-  you replace them with need no change there; change `sim/test.sh`'s
+  you replace them with need no change there. Change `sim/test.sh`'s
   part to match (`docs/testing.md`).
 - `--git` runs `git init` (unless the folder is a repository already)
   and commits the new plugin, so the user's first change has something
@@ -290,7 +290,7 @@ won't forgive. Each one has a reason.
   time, and show `cvnet_words()` for what went wrong. Download to a file
   of its own with `cvnet_get_file()`, which checks the SHA-256, and only
   then put it in place, so a pulled cable or a power cut never costs the
-  old file. On FAT a file is 256 clusters at most (`FS_EFULL` past that).
+  old file.
   The adapter keeps the Wi-Fi password, never the card. Test it on the
   adapter's model (`test/wifi`, `PC_NET`), with `PC_CUT_WRITES` for power
   cuts (`docs/testing.md`).

@@ -453,7 +453,7 @@ With `-DBENCH_PCM` (and `lib/tms9918/mirrorpcm.c`, `lib/arcade/arclist.c`
 and `arcdac.c` among the files) every list is one with samples, a tone
 through `lib/arcade`'s DAC: 0.94 ms on average, 2.54 ms for 99% of lists
 and 3.60 ms at worst. 0.40 ms of that is the DAC and the samples' list,
-which any list with samples costs; the rest is the mirror's, about 0.08
+which any list with samples costs. The rest is the mirror's, about 0.08
 ms more than `mirror_frame()` and `lib/ay2sn` on average.
 
 The bench has no beam: `tms_vblank()` works out each frame's lines. The

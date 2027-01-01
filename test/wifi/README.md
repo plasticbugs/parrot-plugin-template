@@ -77,7 +77,7 @@ has the whole UF2 it "restarts", and the adapter comes in its place:
 `PC_NET_AFTER=PATH`'s model if it is set (the new firmware), else
 `PC_NET`'s. A plugin's BOOTSEL request makes the model hang up, and the
 console's model plugs in the bootloader then. So a run that sets up a new
-Pico has no `PC_NET` and a `PC_NET_AFTER`; one that updates an adapter has
+Pico has no `PC_NET` and a `PC_NET_AFTER`. One that updates an adapter has
 an old one at `PC_NET` (`--protocol1 --fw-version 0.1.0`, or
 `--fw-version 0.2.0`) and the new one at `PC_NET_AFTER`.
 

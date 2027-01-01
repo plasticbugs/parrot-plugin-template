@@ -162,6 +162,46 @@ bool cvsd_write(uint32_t lba, const uint8_t *buf) {
     return false;
 }
 
+static bool sd_ready(void) {                              // the card's done with its busy, in 600 ms
+    const uint32_t t0 = time_us_32();
+    while (sd_x(0xFF) != 0xFF) {
+        if (time_us_32() - t0 > 600000) return false;
+        if (watchdog_hw->ctrl & WATCHDOG_CTRL_ENABLE_BITS) watchdog_update();
+    }
+    return true;
+}
+
+bool cvsd_write_run(uint32_t lba, const uint8_t *buf, uint32_t n) {
+    bool ok = n && sd_cmd(25, info.hc ? lba : lba * 512) == 0;
+    if (ok) {
+        sd_x(0xFF);
+        for (uint32_t i = 0; i < n && ok; i++, buf += 512) {
+            sd_x(0xFC);                                    // start block, of many
+            spi_write_blocking(spi0, buf, 512);
+            sd_x(0xFF); sd_x(0xFF);
+            ok = (sd_x(0xFF) & 0x1F) == 0x05 && sd_ready();
+        }
+        if (ok) {
+            sd_x(0xFD);                                    // no more
+            sd_x(0xFF);                                    // (a byte before its busy shows)
+            ok = sd_ready();
+        } else {                                           // a block it didn't take: CMD12 ends it
+            sd_cmd(12, 0);
+            sd_x(0xFF);
+            sd_ready();
+        }
+    }
+    sd_end();
+    if (ok) {                                              // did they all program? (CMD13: its two status bytes)
+        const uint8_t r = sd_cmd(13, 0), r2 = sd_x(0xFF);
+        ok = r == 0 && r2 == 0;
+        sd_end();
+    }
+    if (ok) info.wr_sectors += n;
+    else info.wr_errors++;
+    return ok;
+}
+
 const cvsd_info_t *cvsd_info(void) { return &info; }
 
 int cvsd_open_launched(fs_t *fs, const cvl_t *b, bool writable, fs_file_t *f) {

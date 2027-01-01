@@ -119,7 +119,7 @@ Such a list starts wherever the last one ended, so the registers (the
 flip to a finished picture, the border, `nescv_reg()`'s) go in its blank
 part, safe anywhere, and the flip can tear one TV frame. The cells, the
 names and `nescv_vram()`'s go between the samples at 31 cycles a byte, a
-run in each gap; what's left of a gap sends the screen as it is again.
+run in each gap. What's left of a gap sends the screen as it is again.
 That's about a third of what `nescv_tv_frame()` sends, so a picture
 takes about three times the lists, and pictures come half as often.
 

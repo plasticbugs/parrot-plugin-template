@@ -37,6 +37,19 @@ enum { T_SETUP = 0x09, T_SETUP_STOP = 0x0A, T_BOOTSEL = 0x0B, T_WIFI_INFO = 0x0C
 enum { R_SETUP = 0x89, R_SETUP_STOP = 0x8A, R_BOOTSEL = 0x8B, R_WIFI_INFO = 0x8C, R_POWER_SAVE = 0x8D,
        R_FUJI = 0x90, R_FUJI_RESET, R_TNFS_STAT = 0x93, R_TNFS_OPENDIR, R_TNFS_READDIR,
        R_SETUP_EVENT = 0xC3, R_FUJI_EVENT = 0xC8 };
+#if CVNET_SEND
+// Transmit Files' page (PROTOCOL.md "Send", Parrot Wi-Fi 0.3.0; FILE, DATA and TOOK 0.4.0)
+enum { T_SEND_START = 0x20, T_SEND_STOP, T_SEND_INFO, T_SEND_ANSWER, T_SEND_ACK, T_SEND_FILE, T_SEND_DATA };
+enum { R_SEND_START = 0xA0, R_SEND_STOP, R_SEND_INFO,
+       R_SEND_EVENT = 0xD0, R_ASK, R_PART, R_PART_DATA, R_PART_END, R_SEND_TOOK };
+#define INFO_PIECE  1000u               // cvnet_send_info()'s text, this much in a frame
+#endif
+#if CVNET_PRINT
+// AirPrint printers (PROTOCOL.md "Print", Parrot Wi-Fi 0.5.0)
+enum { T_PRINT_FIND = 0x28, T_PRINT_OPEN, T_PRINT_JOB, T_PRINT_DATA, T_PRINT_END, T_PRINT_STATUS, T_PRINT_STOP };
+enum { R_PRINT_FIND = 0xA8, R_PRINT_OPEN, R_PRINT_JOB, R_PRINT_STATUS = 0xAD, R_PRINT_STOP, R_PRINTER = 0xD8, R_PRINT_TOOK };
+#define PRINT_MAX   150000000u          // (the adapter's own limits are shorter)
+#endif
 #define PROTOCOL    2                   // the newest cvnet.c speaks
 #define E_PAYLOAD   2                   // ERROR's bad payload
 
@@ -209,6 +222,24 @@ typedef struct {
     cvnet_sink_t fn;
     void *ctx;
     uint32_t max;
+#if CVNET_SEND
+    cvnet_send_t page;                  // Transmit Files' page, as the adapter last told
+    const cvnet_send_handlers_t *on;
+    void *on_ctx;
+    uint8_t part;                       // the part coming in: its id, 0 with none
+    uint32_t part_unacked;
+    uint8_t give;                       // the part going out: its request's id, 0 with none
+    uint32_t give_left, give_unacked;
+    const char *text;                   // cvnet_send_info()'s, still being sent
+    uint16_t text_len, text_at;
+#endif
+#if CVNET_PRINT
+    cvnet_printer_t printer;
+    void (*found)(void *ctx, const char *name);
+    void *found_ctx;
+    uint8_t print;                      // the page going out: 0 none, 1 asked, 2 it's wanted, 3 its end has gone
+    uint32_t print_unacked;
+#endif
 #if CVNET_CARD
     fs_t *fs;
     char dir[128];
@@ -313,6 +344,9 @@ static void finish(int result) {
     n.out_len = 0;
     n.deadline_us = 0;
     n.fn = NULL;
+#if CVNET_PRINT
+    n.print = 0;
+#endif
 }
 
 // a fetch the cart stops: CANCEL, and it ends now (the adapter's END for it is then ignored)
@@ -488,9 +522,104 @@ static bool dir_take(const uint8_t *p, uint16_t len, uint8_t count) {
     return true;
 }
 
+#if CVNET_SEND
+static int start(uint8_t kind, uint8_t type, const uint8_t *p, uint16_t len, uint32_t limit);
+
+// START's reply (after its result) and the SEND event: phase, browsers in,
+// wrong codes left, then the code, the address and the name
+static void send_block(const uint8_t *p, int left) {
+    if (left < 6) return;
+    cvnet_send_t s;
+    memset(&s, 0, sizeof s);
+    s.phase = p[0];
+    s.browsers = p[1];
+    s.tries = p[2];
+    int at = 3, used;
+    if (!(used = get_str(p + at, left - at, s.code, 4))) return;
+    at += used;
+    if (!(used = get_str(p + at, left - at, s.address, 31))) return;
+    at += used;
+    if (!get_str(p + at, left - at, s.name, 23)) return;
+    n.page = s;
+}
+
+// the page's requests: text for the plugin to answer, a part's start, bytes and end
+static void send_frame(uint8_t type, uint8_t id, const uint8_t *p, uint16_t len) {
+    if (type == R_SEND_EVENT) { send_block(p, len); return; }
+    if (n.page.phase == CVNET_SEND_OFF || !n.on || !id) return;
+    if (type == R_ASK) {
+        n.part = n.give = 0;                    // (an old part whose end was lost)
+        if (len >= 2 && n.on->ask) n.on->ask(n.on_ctx, id, p[0], (const char *)p + 1, (uint16_t)(len - 1));
+    } else if (type == R_PART && len >= 13) {
+        n.part = id;
+        n.give = 0;
+        n.part_unacked = 0;
+        if (n.on->part) n.on->part(n.on_ctx, id, p[0], get32(p + 1), get32(p + 5), get32(p + 9));
+    } else if (type == R_PART_DATA && id == n.part && len) {
+        n.part_unacked += len;
+        if (n.on->data) n.on->data(n.on_ctx, id, p, len);
+    } else if (type == R_PART_END && id == n.part && len >= 1) {
+        n.part = 0;
+        if (n.on->end) n.on->end(n.on_ctx, id, p[0] == 1);
+    } else if (type == R_SEND_TOOK && id == n.give && len >= 4) {
+        const uint32_t k = get32(p);
+        if (k == 0xFFFFFFFFu) n.give = 0;       // nobody wants the rest
+        else n.give_unacked -= k > n.give_unacked ? n.give_unacked : k;
+    }
+}
+
+static int info_next(void) {
+    static uint8_t p[4 + INFO_PIECE];           // (off the stack, which is 2 KB)
+    uint16_t m = (uint16_t)(n.text_len - n.text_at);
+    if (m > INFO_PIECE) m = INFO_PIECE;
+    p[0] = (uint8_t)n.text_len, p[1] = (uint8_t)(n.text_len >> 8);
+    p[2] = (uint8_t)n.text_at, p[3] = (uint8_t)(n.text_at >> 8);
+    memcpy(p + 4, n.text + n.text_at, m);
+    n.text_at = (uint16_t)(n.text_at + m);
+    return start(CVNET_JOB_SEND_INFO, T_SEND_INFO, p, (uint16_t)(4 + m), FORGET_MAX);
+}
+#endif
+
+#if CVNET_PRINT
+// OPEN's, JOB's and STATUS's reply: result, detail, TLS, state, takes jobs, needs, then its own
+static void print_reply(uint8_t type, const uint8_t *p, uint16_t len) {
+    const uint8_t kind = type == R_PRINT_OPEN ? CVNET_JOB_PRINT_OPEN : type == R_PRINT_JOB ? CVNET_JOB_PRINT : CVNET_JOB_PRINT_STATUS;
+    if (n.job.kind != kind || len < (type == R_PRINT_OPEN ? 17 : 15)) { finish(CVNET_E_ADAPTER); return; }
+    n.job.why = p[0];
+    n.job.detail = (int32_t)get32(p + 1);
+    n.printer.tls = p[5] != 0;
+    n.printer.state = p[6];
+    n.printer.takes_jobs = p[7] != 0;
+    n.printer.needs = p[8];
+    if (type == R_PRINT_OPEN) {
+        n.printer.grey = p[10] != 0;
+        n.printer.sheet = p[11];
+        n.printer.sheets = p[12];
+        for (int i = 0; i < 4; i++) n.printer.dpi[i] = (uint16_t)(p[13 + i] * 10);
+    } else {
+        n.printer.job_state = p[10];
+        n.printer.job = (int32_t)get32(p + 11);
+    }
+    finish(p[0] == CVNET_PRINT_OK ? CVNET_OK : p[0] == CVNET_PRINT_NO_RADIO ? CVNET_E_NO_RADIO : CVNET_E_ADAPTER);
+}
+#endif
+
 static void got_frame(uint8_t type, uint8_t tag, const uint8_t *p, uint16_t len) {
     n.heard_at = now();
     n.asked_at = 0;
+#if CVNET_SEND
+    if (type >= R_SEND_EVENT && type <= R_SEND_TOOK) { send_frame(type, tag, p, len); return; }
+#endif
+#if CVNET_PRINT
+    if (type == R_PRINTER) {                    // ways, its name
+        char name[CVNET_PRINTER_NAME];
+        if (len < 3 || p[1] > 63 || !p[1] || 2 + p[1] > len || !n.found) return;
+        memcpy(name, p + 2, p[1]);              // (as it is: it's asked for by these bytes)
+        name[p[1]] = 0;
+        n.found(n.found_ctx, name);
+        return;
+    }
+#endif
     if (type == R_EVENT) { status_block(p, len); return; }
     if (type == R_SETUP_EVENT) { setup_event(p, len); return; }
     if (type == R_FUJI_EVENT) {                 // unit, bytes waiting, connected (tag 0)
@@ -631,6 +760,38 @@ static void got_frame(uint8_t type, uint8_t tag, const uint8_t *p, uint16_t len)
         n.setup.network[0] = 0;
         n.setup.password[0] = 0;
         { finish(CVNET_OK); return; }
+#if CVNET_SEND
+    case R_SEND_START:                          // result, then the page's state
+        if (n.job.kind != CVNET_JOB_SEND || len < 1) { finish(CVNET_E_ADAPTER); return; }
+        n.job.why = p[0];
+        if (p[0] == CVNET_SEND_OK) send_block(p + 1, len - 1);
+        { finish(p[0] == CVNET_SEND_OK ? CVNET_OK : p[0] == CVNET_SEND_NO_RADIO ? CVNET_E_NO_RADIO : CVNET_E_ADAPTER); return; }
+    case R_SEND_STOP:
+        { finish(CVNET_OK); return; }
+    case R_SEND_INFO:
+        if (n.job.kind != CVNET_JOB_SEND_INFO) { finish(CVNET_E_ADAPTER); return; }
+        if (n.text_at < n.text_len) {
+            n.tag = 0;
+            info_next();
+            return;
+        }
+        { finish(CVNET_OK); return; }
+#endif
+#if CVNET_PRINT
+    case R_PRINT_FIND:
+        if (n.job.kind != CVNET_JOB_PRINT_FIND || len < 1) { finish(CVNET_E_ADAPTER); return; }
+        n.job.why = p[0];
+        { finish(p[0] == CVNET_PRINT_OK ? CVNET_OK : p[0] == CVNET_PRINT_NO_RADIO ? CVNET_E_NO_RADIO : CVNET_E_ADAPTER); return; }
+    case R_PRINT_OPEN:
+    case R_PRINT_JOB:
+    case R_PRINT_STATUS:
+        { print_reply(type, p, len); return; }
+    case R_PRINT_TOOK:
+        if (n.job.kind != CVNET_JOB_PRINT || len < 4) return;
+        if (n.print == 1) n.print = 2;
+        n.print_unacked -= get32(p) > n.print_unacked ? n.print_unacked : get32(p);
+        return;
+#endif
     case R_BOOTSEL:
         { finish(CVNET_OK); return; }          // (and it goes away)
     case R_ERROR:
@@ -658,6 +819,9 @@ static void in_scan(void) {
             if (n.in_have < 7 + len) return;
             if (get16(n.in + 5 + len) == crc16(n.in + 1, 4u + len)) {
                 if (n.in[1] == R_DATA) n.budget += len;
+#if CVNET_SEND
+                if (n.in[1] == R_PART_DATA) n.budget += len;
+#endif
                 got_frame(n.in[1], n.in[2], n.in + 5, len);
                 skip = (uint16_t)(7 + len);
             }
@@ -672,6 +836,9 @@ static void read_port(bool waiting) {
     uint8_t chunk[256];
     for (int turns = 0; turns < 16; turns++) {
         if (n.tag && (n.job.kind == CVNET_JOB_GET || n.job.kind == CVNET_JOB_FILE) && n.budget >= DATA_BUDGET) return;
+#if CVNET_SEND
+        if (n.part && n.budget >= DATA_BUDGET) return;
+#endif
         const int got = cvnet_port_read(chunk, sizeof chunk, waiting && turns == 0);
         if (got <= 0) return;
         for (int i = 0; i < got; i++) {
@@ -697,6 +864,13 @@ static void lost(void) {
     n.info = NULL;
     n.hello_v1 = false;
     memset(&n.setup, 0, sizeof n.setup);
+#if CVNET_SEND
+    memset(&n.page, 0, sizeof n.page);
+    n.part = 0;
+#endif
+#if CVNET_PRINT
+    memset(&n.printer, 0, sizeof n.printer);
+#endif
     memset(&n.wifi, 0, sizeof n.wifi);
     n.status_tag = 0;
     n.asked_at = 0;
@@ -731,7 +905,15 @@ void cvnet_poll(void) {
     }
     n.budget = 0;
     const bool fetching = n.tag && (n.job.kind == CVNET_JOB_GET || n.job.kind == CVNET_JOB_FILE);
+#if CVNET_PRINT
+    // (a page going out: it's the plugin that is busy, unless the window is full)
+    const bool paging = n.print == 2 && n.print_unacked + PAYLOAD_MAX <= WINDOW;
+    read_port((n.tag != 0 && !paging) || n.adapter == A_HELLO || n.status_tag != 0);
+#elif CVNET_SEND
+    read_port(n.tag != 0 || n.adapter == A_HELLO || n.status_tag != 0 || n.part != 0);
+#else
     read_port(n.tag != 0 || n.adapter == A_HELLO || n.status_tag != 0);
+#endif
     if (n.adapter != A_READY) return;
     // the request's frame, once there's room for it
     if (n.tag && n.out_len && cvnet_port_write(n.out, n.out_len)) {
@@ -745,6 +927,13 @@ void cvnet_poll(void) {
         put32(p, n.unacked);
         if (send_now(T_ACK, n.tag, p, 4)) n.unacked = 0;
     }
+#if CVNET_SEND
+    if (n.part && n.part_unacked >= ACK_AT) {
+        uint8_t p[4];
+        put32(p, n.part_unacked);
+        if (send_now(T_SEND_ACK, n.part, p, 4)) n.part_unacked = 0;
+    }
+#endif
 #if CVNET_CARD
     if (n.tag && n.job.kind == CVNET_JOB_FILE && n.job.phase == CVNET_PHASE_CHECKING) check_file();
 #endif
@@ -1034,6 +1223,168 @@ bool cvnet_setup(cvnet_setup_t *s) {
     return cvnet_adapter() && n.setup.phase != CVNET_SETUP_OFF;
 }
 
+#if CVNET_SEND
+// ---- Transmit Files' page -------------------------------------------------------------------
+static int send_can(void) {
+    if (!cvnet_adapter()) return CVNET_E_NO_ADAPTER;
+    if (n.features & CVNET_FEAT_NO_RADIO) return CVNET_E_NO_RADIO;
+    if (!(n.features & CVNET_FEAT_SEND)) return CVNET_E_OLD;
+    return CVNET_OK;
+}
+
+int cvnet_send_start(const cvnet_send_handlers_t *h, void *ctx) {
+    const int c = send_can();
+    if (c != CVNET_OK) return c;
+    if (n.tag) return CVNET_E_BUSY;
+    n.on = h;
+    n.on_ctx = ctx;
+    n.part = n.give = 0;
+    return start(CVNET_JOB_SEND, T_SEND_START, NULL, 0, SETUP_MAX);
+}
+
+int cvnet_send_info(const char *text, uint16_t len) {
+    const int c = send_can();
+    if (c != CVNET_OK) return c;
+    if (n.tag) return CVNET_E_BUSY;
+    if (!text || !len || len > CVNET_SEND_INFO_MAX) return CVNET_E_ARG;
+    n.text = text;
+    n.text_len = len;
+    n.text_at = 0;
+    return info_next();
+}
+
+bool cvnet_send_state(cvnet_send_t *s) {
+    *s = n.page;
+    return cvnet_adapter() && n.page.phase != CVNET_SEND_OFF;
+}
+
+static uint8_t send_f[7 + PAYLOAD_MAX];         // a long frame, on its way to the port
+bool cvnet_send_answer(uint8_t id, const char *text, uint16_t len) {
+    if (len > CVNET_SEND_TEXT_MAX) return false;
+    if (!cvnet_port_write(send_f, frame(send_f, T_SEND_ANSWER, id, (const uint8_t *)text, len))) return false;
+    if (id == n.part) n.part = 0;               // (answered early: the rest of it is for nobody)
+    if (id == n.give) n.give = 0;
+    return true;
+}
+
+bool cvnet_send_file(uint8_t id, uint32_t length) {
+    uint8_t p[4];
+    if (send_can() != CVNET_OK || !(n.features & CVNET_FEAT_SEND_GET) || !id || !length || length > CVNET_SEND_FILE_MAX) return false;
+    put32(p, length);
+    if (!send_now(T_SEND_FILE, id, p, 4)) return false;
+    n.give = id;
+    n.give_left = length;
+    n.give_unacked = 0;
+    return true;
+}
+
+int cvnet_send_data(uint8_t id, const uint8_t *data, uint16_t len) {
+    if (!cvnet_adapter() || n.page.phase == CVNET_SEND_OFF || !id || id != n.give || !len || len > n.give_left || len > PAYLOAD_MAX) return -1;
+    if (n.give_unacked + len > WINDOW) return 0;
+    if (!cvnet_port_write(send_f, frame(send_f, T_SEND_DATA, id, data, len))) return 0;
+    n.give_unacked += len;
+    n.give_left -= len;
+    if (!n.give_left) n.give = 0;
+    return 1;
+}
+
+void cvnet_send_stop(void) {
+    if (send_can() != CVNET_OK) return;
+    if (n.tag && (n.job.kind == CVNET_JOB_SEND || n.job.kind == CVNET_JOB_SEND_INFO)) finish(CVNET_E_CANCELLED);
+    send_now(T_SEND_STOP, new_tag(), NULL, 0);  // (its reply is for nobody; without a frame the adapter stops by itself)
+    n.part = n.give = 0;
+    memset(&n.page, 0, sizeof n.page);
+}
+#endif
+
+#if CVNET_PRINT
+// ---- AirPrint printers ----------------------------------------------------------------------
+static int print_can(void) {
+    if (!cvnet_adapter()) return CVNET_E_NO_ADAPTER;
+    if (n.features & CVNET_FEAT_NO_RADIO) return CVNET_E_NO_RADIO;
+    if (!(n.features & CVNET_FEAT_PRINT)) return CVNET_E_OLD;
+    return n.tag ? CVNET_E_BUSY : CVNET_OK;
+}
+
+int cvnet_print_find(bool on, void (*fn)(void *ctx, const char *name), void *ctx) {
+    const int c = print_can();
+    if (c != CVNET_OK) return c;
+    const uint8_t v = on ? 1 : 0;
+    n.found = on ? fn : NULL;
+    n.found_ctx = ctx;
+    return start(CVNET_JOB_PRINT_FIND, T_PRINT_FIND, &v, 1, FORGET_MAX);
+}
+
+int cvnet_print_open(const char *name) {
+    const int c = print_can();
+    if (c != CVNET_OK) return c;
+    const size_t k = name ? strlen(name) : 0;
+    if (!k || k >= CVNET_PRINTER_NAME) return CVNET_E_ARG;
+    uint8_t p[CVNET_PRINTER_NAME];
+    p[0] = (uint8_t)k;
+    memcpy(p + 1, name, k);
+    memset(&n.printer, 0, sizeof n.printer);
+    return start(CVNET_JOB_PRINT_OPEN, T_PRINT_OPEN, p, (uint16_t)(1 + k), PRINT_MAX);
+}
+
+void cvnet_print_info(cvnet_printer_t *p) { *p = n.printer; }
+
+int cvnet_print_job(uint8_t sheet) {
+    const int c = print_can();
+    if (c != CVNET_OK) return c;
+    if (sheet < CVNET_SHEET_LETTER || sheet > CVNET_SHEET_LEGAL) return CVNET_E_ARG;
+    const int r = start(CVNET_JOB_PRINT, T_PRINT_JOB, &sheet, 1, PRINT_MAX);
+    n.print = r == CVNET_BUSY ? 1 : 0;
+    n.print_unacked = 0;
+    n.printer.job = 0;
+    n.printer.job_state = 0;
+    return r;
+}
+
+int cvnet_print_data(const uint8_t *data, uint16_t len) {
+    if (!n.tag || !n.print || n.print > 2 || !len || len > PAYLOAD_MAX) return -1;
+    if (n.print == 1 || n.out_len || n.print_unacked + len > WINDOW) return 0;
+    if (!cvnet_port_write(n.out, frame(n.out, T_PRINT_DATA, n.tag, data, len))) return 0;  // (n.out: the request's own frame has gone)
+    n.print_unacked += len;
+    n.since = now();
+    return 1;
+}
+
+int cvnet_print_end(void) {
+    if (!n.tag || !n.print || n.print > 2) return -1;
+    if (n.print == 1 || !send_now(T_PRINT_END, n.tag, NULL, 0)) return 0;
+    n.print = 3;
+    n.since = now();
+    return 1;
+}
+
+int cvnet_print_status(int32_t job) {
+    const int c = print_can();
+    if (c != CVNET_OK) return c;
+    uint8_t p[4];
+    put32(p, (uint32_t)job);
+    return start(CVNET_JOB_PRINT_STATUS, T_PRINT_STATUS, p, 4, PRINT_MAX);
+}
+
+static const char *print_words(const cvnet_job_t *j) {
+    switch (j->why) {
+    case CVNET_PRINT_NOT_ONLINE: return "The adapter isn't online.";
+    case CVNET_PRINT_NOT_FOUND: return "Couldn't find the printer. Is it on?";
+    case CVNET_PRINT_CONNECT: return "Couldn't reach the printer.";
+    case CVNET_PRINT_TLS: return "No secure connection to the printer.";
+    case CVNET_PRINT_REFUSED: return "The printer refused the page.";
+    case CVNET_PRINT_TIMEOUT: return "The printer stopped answering.";
+    case CVNET_PRINT_CUT: return "The printer hung up.";
+    case CVNET_PRINT_NOT_AIRPRINT: return "That printer has no AirPrint.";
+    case CVNET_PRINT_PASSWORD: return "The printer wants a password.";
+    case CVNET_PRINT_BUSY: return "The printer is busy.";
+    case CVNET_PRINT_STOPPED: return "Stopped.";
+    case CVNET_PRINT_MEMORY: return "The adapter ran out of memory.";
+    default: return "It didn't print.";
+    }
+}
+#endif
+
 int cvnet_bootsel(void) {
     if (!cvnet_adapter()) return CVNET_E_NO_ADAPTER;
     if (!(n.features & CVNET_FEAT_BOOTSEL)) return CVNET_E_OLD;
@@ -1044,7 +1395,13 @@ int cvnet_bootsel(void) {
 void cvnet_cancel(void) {
     if (!n.tag) return;
     if (n.job.kind == CVNET_JOB_GET || n.job.kind == CVNET_JOB_FILE) stop_fetch(CVNET_E_CANCELLED);
-    else finish(CVNET_E_CANCELLED);
+    else {
+#if CVNET_PRINT
+        if (n.job.kind == CVNET_JOB_PRINT_OPEN || n.job.kind == CVNET_JOB_PRINT || n.job.kind == CVNET_JOB_PRINT_STATUS)
+            send_now(T_PRINT_STOP, new_tag(), NULL, 0);     // (its reply is for nobody)
+#endif
+        finish(CVNET_E_CANCELLED);
+    }
 }
 
 int cvnet_job(cvnet_job_t *j) {
@@ -1114,6 +1471,13 @@ const char *cvnet_words(int result, const cvnet_job_t *j) {
         }
         if (j && j->kind == CVNET_JOB_POWER) return "The adapter's Wi-Fi chip said no.";
         if (j && j->kind == CVNET_JOB_JOIN) return why_words(j->why);
+#if CVNET_SEND
+        if (j && j->kind == CVNET_JOB_SEND)
+            return j->why == CVNET_SEND_NOT_ONLINE ? "The adapter isn't online." : "The adapter's page didn't start.";
+#endif
+#if CVNET_PRINT
+        if (j && j->kind >= CVNET_JOB_PRINT_FIND && j->kind <= CVNET_JOB_PRINT_STATUS) return print_words(j);
+#endif
         if (j && j->kind == CVNET_JOB_SETUP) return "The adapter's setup network didn't start.";
         return "The Wi-Fi adapter said no.";
     default: return "It didn't work.";

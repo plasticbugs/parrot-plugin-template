@@ -14,7 +14,7 @@ it can match MAME frame by frame.
 ## Where it came from
 
 It's a C port of MAME's `src/devices/cpu/cp1610/cp1610.cpp` (tag
-`mame0288`; copyright holder Frank Palazzolo; BSD-3-Clause), from the
+`mame0288`, copyright holder Frank Palazzolo, BSD-3-Clause), from the
 Parrot Cart Intellivision plugin's `src/cp1610.inc`, unchanged but for
 its comments and a check that the connections are defined. MAME's
 instruction functions and opcode switch are as they are there.
@@ -44,7 +44,7 @@ void board_reset(void) { cp1610_init(); cp1610_reset(); }
 |---|---|
 | `cp1610_init()` | `device_start`: the registers and flags 0 |
 | `cp1610_reset()` | `device_reset`: the vector is taken from `CP1610_IAB()` at the next run |
-| `cp1610_run(cycles)` | `execute_run`: a timeslice; returns the cycles run (the last instruction may overrun) |
+| `cp1610_run(cycles)` | `execute_run`: a timeslice, returns the cycles run (the last instruction may overrun) |
 | `cp1610_abort()` | `abort_timeslice`, from a handler |
 | `cp1610_done()` | the cycles run so far in this timeslice |
 | `cp1610_adjust_icount(d)` | d more cycles left (negative: a wait) |
@@ -71,7 +71,7 @@ cartridge's banks.
 ### Code size
 
 Each instruction is a function, called from a switch of 1,024 cases.
-Inlined, as GCC does at `-O3`, they come to 139 KB of code; kept apart
+Inlined, as GCC does at `-O3`, they come to 139 KB of code. Kept apart
 (`CP1610_INLINE`'s default) the core is about 21 KB, and the speed
 hardly changes. Build the board's file `-O3 -fno-data-sections`, as the
 other cores (`lib/README.md`). `cp1610_run` goes in the cart's fast RAM

@@ -415,10 +415,8 @@ for (;;) {
   body into it, then reads it back from the card and checks its SHA-256
   against the body's and the one you give it. If anything fails, it
   deletes the file. So download to a name of its own, and put the file
-  in place only after it succeeded. On FAT16 and FAT32 the card's file
-  system makes a file of 256 clusters at most (1 MB with 4K clusters,
-  8 MB with the 32K clusters most cards have). A bigger file fails with
-  `CVNET_E_FULL`. exFAT has no such limit.
+  in place only after it succeeded. A card without room for it fails
+  with `CVNET_E_FULL`.
 - The adapter sends a body only as fast as the plugin takes it, so a slow
   card loses nothing.
 - If the adapter is pulled out, the request ends with `CVNET_E_LOST`, and
@@ -535,6 +533,26 @@ a pulled cable leaves no half a game under the game's name.
   transactions on. `test/fujinet` runs all of it on the models, with a
   TNFS server and a card image (`docs/testing.md`).
 
+#### Files to and from a browser, and printers
+
+`cvnet.h` has two more parts, both left out unless the plugin turns them
+on:
+
+```cmake
+target_compile_definitions(myplugin PRIVATE CVNET_SEND=1 CVNET_PRINT=1)
+```
+
+- `CVNET_SEND` (Parrot Wi-Fi 0.3.0, `CVNET_FEAT_SEND`): the adapter's page
+  on the home network, which Transmit Files uses to take files from a
+  phone or a computer and give them back. `cvnet_send_start()` and the
+  rest.
+- `CVNET_PRINT` (Parrot Wi-Fi 0.5.0, `CVNET_FEAT_PRINT`): AirPrint
+  printers. `cvnet_print_find()` and the rest.
+
+Each section of `cvnet.h` says how its calls go together. The kit's model
+of the adapter is Parrot Wi-Fi 0.2.2, which has neither, so there the
+requests end with `CVNET_E_OLD`. Try them on the console.
+
 ### A Pico's firmware: `PICO_UF2`
 
 `PICO_UF2` writes a UF2 to a Raspberry Pi Pico 2 in its USB bootloader
@@ -631,7 +649,7 @@ try those on a console.
 
 ## Not here yet
 
-- More than one Wi-Fi adapter, or uploads over HTTP (`NET` fetches;
+- More than one Wi-Fi adapter, or uploads over HTTP (`NET` fetches, and
   FujiNet's units send and receive).
 - A clock: the adapter doesn't know the time yet.
 - UDP to and from the plugin itself, for a network game. FujiNet's

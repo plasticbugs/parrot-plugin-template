@@ -208,9 +208,106 @@ static void fake_dir(uint8_t type, uint8_t tag, const uint8_t *p, uint16_t len) 
     return reply(0x95, tag, r, at);
 }
 
+#if CVNET_SEND
+// Transmit Files' page (0.3.0)
+static int sends, send_stops, send_result, info_pieces, send_acks;
+static uint32_t send_acked;
+static uint8_t info_got[CVNET_SEND_INFO_MAX], ans_tag;
+static uint16_t info_have, ans_len;
+static uint8_t file_tag;
+static uint32_t file_len, file_got;
+static char ans[1100];
+static void send_block_(uint8_t *p, uint8_t phase, uint8_t in, const char *code, const char *name) {
+    p[0] = phase, p[1] = in, p[2] = 5;
+    p[3] = 4, memcpy(p + 4, code, 4);
+    p[8] = 12, memcpy(p + 9, "192.168.1.20", 12);
+    p[21] = (uint8_t)strlen(name), memcpy(p + 22, name, strlen(name));
+}
+#endif
+
+#if CVNET_PRINT
+// AirPrint printers (0.5.0)
+static int finds, print_stops, print_result, print_ends;
+static uint8_t print_tag, print_sheet;
+static uint32_t print_got, print_taken;
+#endif
+
 static void fake_request(uint8_t type, uint8_t tag, const uint8_t *p, uint16_t len) {
     uint8_t r[1024];
     switch (type) {
+#if CVNET_PRINT
+    case 0x28:
+        CHECK(len == 1);
+        finds += p[0] ? 1 : -1;
+        r[0] = (uint8_t)print_result;
+        return reply(0xA8, tag, r, 1);
+    case 0x29: {
+        CHECK(len == 9 && p[0] == 8 && !memcmp(p + 1, "Desk \xc3\xa9.", 8));
+        static const uint8_t o[17] = {0, 0, 0, 0, 0, 1, 3, 1, 9, 0, 1, 2, 3, 30, 60, 0, 0};
+        memcpy(r, o, 17);
+        r[0] = (uint8_t)print_result;
+        return reply(0xA9, tag, r, 17);
+    }
+    case 0x2A:
+        print_tag = tag, print_sheet = p[0], print_got = print_taken = 0, print_ends = 0;
+        return;                                     // (the test says when it's wanted)
+    case 0x2B:
+        CHECK(tag == print_tag && len >= 1 && print_got + len - print_taken <= 4096);
+        for (int i = 0; i < len; i++) CHECK(p[i] == (uint8_t)((print_got + (uint32_t)i) * 3));
+        print_got += len;
+        return;
+    case 0x2C:
+        CHECK(tag == print_tag && len == 0);
+        print_ends++;
+        return;
+    case 0x2D:
+        CHECK(len == 4);
+        memset(r, 0, 15);
+        r[6] = 5, r[8] = 1, r[10] = 6;
+        memcpy(r + 11, p, 4);
+        return reply(0xAD, tag, r, 15);
+    case 0x2E:
+        print_stops++;
+        r[0] = 0;
+        return reply(0xAE, tag, r, 1);
+#endif
+#if CVNET_SEND
+    case 0x20:
+        sends++;
+        r[0] = (uint8_t)send_result;
+        send_block_(r + 1, send_result ? 0 : 1, 0, "0042", "");
+        return reply(0xA0, tag, r, 23);
+    case 0x21:
+        send_stops++;
+        r[0] = 0;
+        return reply(0xA1, tag, r, 1);
+    case 0x22: {
+        const uint16_t want = (uint16_t)(p[0] | p[1] << 8), at = (uint16_t)(p[2] | p[3] << 8);
+        CHECK(at == (at ? info_have : 0) && at + len - 4 <= want);
+        memcpy(info_got + at, p + 4, len - 4u);
+        info_have = (uint16_t)(at + len - 4);
+        info_pieces++;
+        r[0] = 0;
+        return reply(0xA2, tag, r, 1);
+    }
+    case 0x23:
+        ans_tag = tag, ans_len = len;
+        memcpy(ans, p, len);
+        return;
+    case 0x24:
+        send_acks++;
+        send_acked += (uint32_t)p[0] | (uint32_t)p[1] << 8;
+        return;
+    case 0x25:
+        CHECK(len == 4);
+        file_tag = tag, file_len = (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16, file_got = 0;
+        return;
+    case 0x26:
+        CHECK(tag == file_tag && file_got + len <= file_len);
+        for (int i = 0; i < len; i++) CHECK(p[i] == (uint8_t)((file_got + (uint32_t)i) * 3));
+        file_got += len;
+        return;
+#endif
     case 0x0C: {                                    // WIFI_INFO (0.2.2)
         static const uint8_t info[35] = {2, 1, 0x02, 0x50, 0x57, 0, 0, 1, 10, 0, 0, 7, 255, 255, 255, 0,
                                          10, 0, 0, 1, 10, 0, 0, 1, 8, 8, 4, 4, 0x02, 0, 0, 0, 0, 0xAA, 1};
@@ -956,6 +1053,248 @@ static void test_tnfs(void) {
     CHECK(wait_job(5000, &j) == CVNET_OK && got_n == 57344 && !memcmp(got, big, 57344) && tnfs_gets == g0 + 1);
 }
 
+#if CVNET_SEND
+static int asks, parts, ends;
+static uint8_t h_id, h_who;
+static bool h_whole;
+static char h_text[1100];
+static uint32_t h_off, h_len, h_crc, h_got;
+static void h_ask(void *c, uint8_t id, uint8_t who, const char *t, uint16_t len) {
+    CHECK(c == &asks);
+    asks++, h_id = id, h_who = who;
+    memcpy(h_text, t, len);
+    h_text[len] = 0;
+}
+static void h_part(void *c, uint8_t id, uint8_t who, uint32_t o, uint32_t l, uint32_t crc) {
+    (void)c;
+    parts++, h_id = id, h_who = who, h_off = o, h_len = l, h_crc = crc, h_got = 0;
+}
+static void h_data(void *c, uint8_t id, const uint8_t *d, uint16_t len) {
+    (void)c;
+    CHECK(id == h_id);
+    for (int i = 0; i < len; i++) CHECK(d[i] == (uint8_t)((h_got + (uint32_t)i) * 5));
+    h_got += len;
+}
+static void h_end(void *c, uint8_t id, bool whole) { (void)c; CHECK(id == h_id); ends++, h_whole = whole; }
+
+static void part_start(uint8_t id, uint32_t off, uint32_t len) {
+    uint8_t p[13] = {2};
+    for (int i = 0; i < 4; i++) p[1 + i] = (uint8_t)(off >> 8 * i), p[5 + i] = (uint8_t)(len >> 8 * i), p[9 + i] = (uint8_t)(0xCAFEF00Du >> 8 * i);
+    reply(0xD2, id, p, 13);
+}
+static void part_data(uint8_t id, uint32_t at, uint16_t len) {
+    uint8_t d[1024];
+    for (int i = 0; i < len; i++) d[i] = (uint8_t)((at + (uint32_t)i) * 5);
+    reply(0xD3, id, d, len);
+}
+
+static void test_send(void) {
+    static const cvnet_send_handlers_t h = {h_ask, h_part, h_data, h_end};
+    cvnet_send_t s;
+    cvnet_job_t j;
+    // an adapter without the feature, and one with no radio
+    CHECK(cvnet_send_start(&h, &asks) == CVNET_E_OLD && !cvnet_send_state(&s) && sends == 0);
+    features = 0x073F;
+    plug(false), run(5), plug(true), run(50);
+    CHECK(cvnet_send_start(&h, &asks) == CVNET_E_NO_RADIO);
+    features = 0x073B;
+    plug(false);
+    CHECK(cvnet_send_start(&h, &asks) != CVNET_BUSY);
+    run(5), plug(true), run(4050);
+    // not online
+    send_result = 2;
+    CHECK(cvnet_send_start(&h, &asks) == CVNET_BUSY && wait_job(100, &j) == CVNET_E_ADAPTER && j.why == CVNET_SEND_NOT_ONLINE);
+    CHECK(!strcmp(cvnet_words(CVNET_E_ADAPTER, &j), "The adapter isn't online.") && !cvnet_send_state(&s));
+    // nothing from a page that is off reaches the plugin
+    reply(0xD1, 9, (const uint8_t *)"\1x", 2);
+    run(5);
+    CHECK(asks == 0);
+    send_result = 0;
+    CHECK(cvnet_send_start(&h, &asks) == CVNET_BUSY && wait_job(100, &j) == CVNET_OK && cvnet_send_state(&s));
+    CHECK(s.phase == CVNET_SEND_WAITING && !strcmp(s.code, "0042") && !strcmp(s.address, "192.168.1.20") && !s.name[0] && s.tries == 5);
+    uint8_t ev[64];
+    send_block_(ev, 5, 1, "0042", "parrot.local");
+    garbage = true;
+    reply(0xD0, 0, ev, 34);
+    run(5);
+    CHECK(cvnet_send_state(&s) && s.phase == CVNET_SEND_IN && s.browsers == 1 && !strcmp(s.name, "parrot.local"));
+    reply(0xD0, 0, ev, 30);                             // cut short: the old one stays
+    run(5);
+    CHECK(cvnet_send_state(&s) && !strcmp(s.name, "parrot.local"));
+    garbage = false;
+    // the card's text, in pieces
+    static char text[2500];
+    for (unsigned i = 0; i < sizeof text; i++) text[i] = (char)('a' + i % 23);
+    CHECK(cvnet_send_info(text, 0) == CVNET_E_ARG && cvnet_send_info(text, CVNET_SEND_INFO_MAX + 1) == CVNET_E_ARG);
+    CHECK(cvnet_send_info(text, sizeof text) == CVNET_BUSY && cvnet_scan() == CVNET_E_BUSY);
+    CHECK(wait_job(100, &j) == CVNET_OK && info_pieces == 3 && info_have == 2500 && !memcmp(info_got, text, 2500));
+    // a question and its answer, beside a request of the plugin's
+    CHECK(cvnet_scan() == CVNET_BUSY);
+    reply(0xD1, 7, (const uint8_t *)"\3have\n/NES", 10);
+    CHECK(wait_job(100, &j) == CVNET_OK && asks == 1 && h_id == 7 && h_who == 3 && !strcmp(h_text, "have\n/NES"));
+    CHECK(!cvnet_send_answer(7, text, 1001) && cvnet_send_answer(7, "ok\n01", 5));
+    run(3);
+    CHECK(ans_tag == 7 && ans_len == 5 && !memcmp(ans, "ok\n01", 5));
+    // a part: its bytes, acknowledged as they are dealt with
+    part_start(8, 65536, 3500);
+    for (uint32_t at = 0; at < 3500; at += 1000) part_data(8, at, at == 3000 ? 500 : 1000);
+    const uint8_t one = 1, zero = 0;
+    reply(0xD4, 8, &one, 1);
+    run(10);
+    CHECK(parts == 1 && h_who == 2 && h_off == 65536 && h_len == 3500 && h_crc == 0xCAFEF00Du && h_got == 3500 && ends == 1 && h_whole);
+    part_start(9, 0, 100000);
+    part_data(9, 0, 1024), part_data(9, 1024, 1024);
+    run(5);
+    CHECK(h_got == 2048 && send_acks >= 1 && send_acked == 2048);
+    part_data(8, 0, 100);                               // a stale one's bytes
+    run(2);
+    CHECK(h_got == 2048);
+    reply(0xD4, 9, &zero, 1);                           // the browser went away
+    run(2);
+    CHECK(ends == 2 && !h_whole);
+    part_data(9, 2048, 100);
+    run(2);
+    CHECK(h_got == 2048);
+    part_start(10, 0, 5000);                            // refused before its end
+    part_data(10, 0, 1000);
+    run(2);
+    CHECK(cvnet_send_answer(10, "full", 4));
+    part_data(10, 1000, 1000);
+    reply(0xD4, 10, &one, 1);
+    run(3);
+    CHECK(h_got == 1000 && ends == 2 && ans_tag == 10);
+    // a part of a file for the browser: no more on its way than the window
+    CHECK(!cvnet_send_file(11, 6000));                  // (an adapter that can't)
+    features = 0x077B;
+    plug(false), run(5), plug(true), run(4050);
+    CHECK(cvnet_send_start(&h, &asks) == CVNET_BUSY && wait_job(100, &j) == CVNET_OK);
+    uint8_t d[1024], tk[4] = {0, 4, 0, 0};
+    CHECK(!cvnet_send_file(11, 0) && !cvnet_send_file(11, CVNET_SEND_FILE_MAX + 1) && cvnet_send_data(11, d, 100) == -1);
+    CHECK(cvnet_send_file(11, 6000));
+    uint32_t at = 0;
+    int turns = 0;
+    for (int k = 0; k < 60 && at < 6000; k++) {
+        const uint16_t m = (uint16_t)(6000 - at < 512 ? 6000 - at : 512);
+        for (int i = 0; i < m; i++) d[i] = (uint8_t)((at + (uint32_t)i) * 3);
+        const int r = cvnet_send_data(11, d, m);
+        CHECK(r >= 0);
+        if (r) at += m;
+        else if (at >= 4096) turns++, reply(0xD5, 11, tk, 4);
+        else CHECK(at < 4096);
+        run(1);
+    }
+    CHECK(file_tag == 11 && file_len == 6000 && file_got == 6000 && turns >= 1 && turns <= 3);
+    CHECK(cvnet_send_data(11, d, 1) == -1);             // that was all of it
+    CHECK(cvnet_send_file(12, 6000) && cvnet_send_data(12, (const uint8_t *)"\0\3\6", 3) == 1);
+    static const uint8_t gone[4] = {255, 255, 255, 255};
+    reply(0xD5, 11, gone, 4);                           // a late one of another's
+    run(2);
+    CHECK(cvnet_send_data(12, (const uint8_t *)"\11", 1) == 1);
+    reply(0xD5, 12, gone, 4);
+    run(2);
+    CHECK(cvnet_send_data(12, d, 1) == -1);
+    CHECK(cvnet_send_file(13, 100) && cvnet_send_answer(13, "card", 4) && cvnet_send_data(13, d, 1) == -1);
+    run(2);
+    send_stops = 0;
+    // off
+    cvnet_send_stop();
+    run(5);
+    CHECK(send_stops == 1 && !cvnet_send_state(&s));
+    // on again, and the adapter pulled out
+    CHECK(cvnet_send_start(&h, &asks) == CVNET_BUSY && wait_job(100, &j) == CVNET_OK && cvnet_send_state(&s));
+    plug(false);
+    run(2);
+    CHECK(!cvnet_send_state(&s) && !s.code[0]);
+}
+#endif
+
+#if CVNET_PRINT
+static int p_found;
+static char p_name[64];
+static void on_found(void *ctx, const char *name) { CHECK(ctx == &p_found); p_found++; strcpy(p_name, name); }
+static void took(uint32_t k) {
+    const uint8_t r[4] = {(uint8_t)k, (uint8_t)(k >> 8), 0, 0};
+    reply(0xD9, print_tag, r, 4);
+    print_taken += k;
+    run(2);
+}
+static void test_print(void) {
+    static const char desk[] = "Desk \xc3\xa9.";
+    static uint8_t d[1024];
+    cvnet_printer_t p;
+    cvnet_job_t j;
+    CHECK(cvnet_print_open(desk) == CVNET_E_OLD && cvnet_print_find(true, on_found, &p_found) == CVNET_E_OLD);
+    features = 0x0FFB;
+    plug(false), run(5), plug(true), run(4050);
+    CHECK(cvnet_print_find(true, on_found, &p_found) == CVNET_BUSY && cvnet_print_open(desk) == CVNET_E_BUSY);
+    CHECK(wait_job(100, &j) == CVNET_OK && finds == 1);
+    uint8_t ev[70] = {1, 8};
+    memcpy(ev + 2, desk, 8);
+    garbage = true;
+    reply(0xD8, 0, ev, 10);
+    run(5);
+    CHECK(p_found == 1 && !strcmp(p_name, desk));
+    reply(0xD8, 0, ev, 9), ev[1] = 0, reply(0xD8, 0, ev, 10), ev[1] = 64, reply(0xD8, 0, ev, 66), reply(0xD8, 0, ev, 0);
+    run(5);
+    CHECK(p_found == 1);
+    CHECK(cvnet_print_find(false, NULL, NULL) == CVNET_BUSY && wait_job(100, &j) == CVNET_OK && finds == 0);
+    print_result = 3;
+    CHECK(cvnet_print_open(desk) == CVNET_BUSY && wait_job(100, &j) == CVNET_E_ADAPTER && j.why == CVNET_PRINT_NOT_FOUND);
+    CHECK(!strcmp(cvnet_words(CVNET_E_ADAPTER, &j), "Couldn't find the printer. Is it on?"));
+    print_result = 0;
+    CHECK(cvnet_print_open("") == CVNET_E_ARG && cvnet_print_open(NULL) == CVNET_E_ARG);
+    CHECK(cvnet_print_open(desk) == CVNET_BUSY && wait_job(100, &j) == CVNET_OK);
+    cvnet_print_info(&p);
+    CHECK(p.state == 3 && p.takes_jobs && p.tls && p.grey && p.needs == (CVNET_NEEDS_PAPER | CVNET_NEEDS_INK) && p.sheet == CVNET_SHEET_A4 &&
+          p.sheets == 3 && p.dpi[0] == 300 && p.dpi[1] == 600 && !p.dpi[2]);
+    // a page: nothing until it's wanted, then never more than the window ahead
+    CHECK(cvnet_print_data(d, 10) == -1 && cvnet_print_end() == -1 && cvnet_print_job(0) == CVNET_E_ARG && cvnet_print_job(4) == CVNET_E_ARG);
+    CHECK(cvnet_print_job(CVNET_SHEET_A4) == CVNET_BUSY);
+    run(5);
+    CHECK(print_sheet == 2 && cvnet_print_data(d, 10) == 0 && cvnet_print_end() == 0);
+    took(0);
+    uint32_t at = 0;
+    for (int turns = 0; at < 20000 && turns < 1000; turns++) {
+        const uint16_t m = (uint16_t)(20000 - at < 1000 ? 20000 - at : 1000);
+        for (int i = 0; i < m; i++) d[i] = (uint8_t)((at + (uint32_t)i) * 3);
+        const int r = cvnet_print_data(d, m);
+        CHECK(r >= 0);
+        if (r == 1) at += m;
+        else { run(1); if (print_got > print_taken) took(print_got - print_taken); }
+    }
+    while (cvnet_print_end() == 0) run(1);
+    run(3);
+    CHECK(print_got == 20000 && print_ends == 1 && cvnet_print_data(d, 1) == -1 && cvnet_job(NULL) == CVNET_BUSY);
+    uint8_t r[15] = {0};
+    r[6] = 4, r[10] = 3, r[11] = 77;
+    reply(0xAA, print_tag, r, 15);
+    CHECK(wait_job(100, &j) == CVNET_OK);
+    cvnet_print_info(&p);
+    CHECK(p.job == 77 && p.job_state == 3);
+    CHECK(cvnet_print_status(77) == CVNET_BUSY && wait_job(100, &j) == CVNET_OK);
+    cvnet_print_info(&p);
+    CHECK(p.job == 77 && p.job_state == 6 && p.state == 5 && p.needs == CVNET_NEEDS_PAPER);
+    // refused in the middle, stopped by the plugin, and the adapter pulled out
+    CHECK(cvnet_print_job(1) == CVNET_BUSY);
+    run(2), took(0);
+    memset(d, 0, 3), d[1] = 3, d[2] = 6;
+    CHECK(cvnet_print_data(d, 3) == 1);
+    r[0] = 11;
+    reply(0xAA, print_tag, r, 15);
+    CHECK(wait_job(100, &j) == CVNET_E_ADAPTER && j.why == CVNET_PRINT_BUSY && cvnet_print_data(d, 1) == -1);
+    CHECK(cvnet_print_job(1) == CVNET_BUSY);
+    run(2), took(0);
+    cvnet_cancel();
+    run(3);
+    CHECK(print_stops == 1 && cvnet_job(NULL) == CVNET_E_CANCELLED && cvnet_print_data(d, 1) == -1);
+    CHECK(cvnet_print_job(1) == CVNET_BUSY);
+    run(2), took(0);
+    plug(false), run(2);
+    CHECK(cvnet_job(NULL) == CVNET_E_LOST && cvnet_print_data(d, 1) == -1);
+    garbage = false;
+}
+#endif
+
 int main(void) {
 #if CVNET_EXT_MEM
     static uint64_t mem[CVNET_MEM_SIZE / 8];
@@ -975,6 +1314,13 @@ int main(void) {
     test_fuji_timeout_and_loss();
     test_tnfs();
     test_022();
-    printf("cvnet_test%s: %d checks, %d failed\n", CVNET_EXT_MEM ? " (CVNET_EXT_MEM)" : "", checks, fails);
+#if CVNET_SEND
+    test_send();
+#endif
+#if CVNET_PRINT
+    test_print();
+#endif
+    printf("cvnet_test%s%s%s: %d checks, %d failed\n", CVNET_EXT_MEM ? " (CVNET_EXT_MEM)" : "",
+           CVNET_SEND ? " (CVNET_SEND)" : "", CVNET_PRINT ? " (CVNET_PRINT)" : "", checks, fails);
     return fails != 0;
 }

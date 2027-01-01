@@ -262,10 +262,9 @@ takes the Linux way on a Mac (`brew install dosfstools mtools`). The
 simulator takes a folder as the card on any system.
 
 A plugin that makes files (`fs_create()`, `cvnet_get_file()`) wants a
-card image with clusters like a real card's. On FAT16 and FAT32 the
-card's file system makes a file of 256 clusters at most, and without a
-cluster size the tools give a small FAT32 image 512-byte clusters, so
-files over 128K fail with `FS_EFULL`. A sixth argument sets the cluster
+card image with clusters like a real card's. Without a cluster size the
+tools give a small FAT32 image 512-byte clusters, so a file takes many
+more writes there than on a real card. A sixth argument sets the cluster
 size in KB: `tools/mkcard.sh card card.img fat16 mbr 64 8` makes 8K
 clusters. FAT32 needs 65,525 clusters or more, so for big clusters on a
 small image use FAT16 (32K clusters fit in 128 MB).
@@ -307,7 +306,7 @@ fi
 run a frame later, and the log names the game the menu would start.
 
 `PC_PICO=boot` plugs in a Pico 2 in its USB bootloader for a plugin with
-`PICO_UF2` (`wrong`: a 2E8A:000F drive that isn't one; `rp2040`: an older
+`PICO_UF2` (`wrong`: a 2E8A:000F drive that isn't one, `rp2040`: an older
 Pico's), and `PC_STICK=1` a USB stick, left alone as on the cart (only
 Raspberry Pi's bootloaders are set up as drives): a write to it fails the
 run. When
@@ -386,7 +385,7 @@ own, change `sim/test.sh`'s part as well: a test the template wrote
 there runs the plugin with what the template's plugin did, and fails.
 `check-release.py` stops a release when the workflow or `sim/test.sh`
 names a test `test/run.sh` doesn't have. A plugin made before
-`--plugin` lists its tests by name in the workflow; that still works,
+`--plugin` lists its tests by name in the workflow. That still works,
 and `--plugin` in their place keeps the list from going stale.
 
 Tests that need the user's files (a BIOS, ROMs, games) skip themselves

@@ -55,6 +55,12 @@ extern "C" {
 #ifndef CVNET_CARD
 #define CVNET_CARD 0                    // NET with CARD: cvnet_get_file()
 #endif
+#ifndef CVNET_SEND
+#define CVNET_SEND 0                    // 1: Transmit Files' page, cvnet_send_*() (below)
+#endif
+#ifndef CVNET_PRINT
+#define CVNET_PRINT 0                   // 1: AirPrint printers, cvnet_print_*() (below)
+#endif
 #if CVNET_CARD
 #include "../sdplayer/fsro.h"
 #endif
@@ -287,6 +293,8 @@ enum {                                  // cvnet_job_t.kind
     CVNET_JOB_NONE, CVNET_JOB_SCAN, CVNET_JOB_JOIN, CVNET_JOB_FORGET, CVNET_JOB_GET, CVNET_JOB_FILE,
     CVNET_JOB_SETUP, CVNET_JOB_SETUP_STOP, CVNET_JOB_BOOTSEL, CVNET_JOB_STAT,
     CVNET_JOB_DIR_OPEN, CVNET_JOB_DIR_READ, CVNET_JOB_WIFI_INFO, CVNET_JOB_POWER,
+    CVNET_JOB_SEND, CVNET_JOB_SEND_INFO,
+    CVNET_JOB_PRINT_FIND, CVNET_JOB_PRINT_OPEN, CVNET_JOB_PRINT, CVNET_JOB_PRINT_STATUS,
 };
 enum {                                  // cvnet_job_t.phase, for a fetch
     CVNET_PHASE_ASKING,                 // asked, nothing back yet
@@ -334,6 +342,9 @@ int cvnet_adapter_protocol(void);
 #define CVNET_FEAT_NO_RADIO 0x0004u     // no Wi-Fi chip answered: a Pico 2, not a Pico 2 W
 #define CVNET_FEAT_WIFI_INFO 0x0008u    // cvnet_wifi_info() (0.2.2)
 #define CVNET_FEAT_POWER    0x0010u     // cvnet_power_save() (0.2.2)
+#define CVNET_FEAT_SEND     0x0020u     // Transmit Files' page: cvnet_send_*() (0.3.0)
+#define CVNET_FEAT_SEND_GET 0x0040u     // cvnet_send_file(), cvnet_send_data() (0.4.0)
+#define CVNET_FEAT_PRINT    0x0080u     // AirPrint printers: cvnet_print_*() (0.5.0)
 #define CVNET_FEAT_FUJI     0x0100u     // FujiNet's network device: cvnet_fuji(), cvnet_fuji_reset() (0.2.1)
 #define CVNET_FEAT_TNFS     0x0200u     // tnfs:// URLs: cvnet_get(), cvnet_get_file(), cvnet_stat() (0.2.1)
 #define CVNET_FEAT_TNFS_DIR 0x0400u     // TNFS folders: cvnet_dir_open() and the rest (0.2.2)
@@ -385,6 +396,119 @@ bool cvnet_setup(cvnet_setup_t *s);
 // comes in its place. CVNET_E_OLD if the adapter can't (Parrot Wi-Fi
 // 0.1.0: its button, held while it is plugged in, does the same).
 int cvnet_bootsel(void);
+
+#if CVNET_SEND
+// ---- Transmit Files' page (CVNET_FEAT_SEND, Parrot Wi-Fi 0.3.0) --------------------------
+// Only in a plugin built with CVNET_SEND=1 (target_compile_definitions). The
+// adapter serves a page on the home network, for phones and computers that
+// have typed the code on the TV. What the page asks, and the files it
+// sends, come here: the plugin answers, and writes the files. The adapter
+// checks who is asking (the code, then a key; one browser is `who` 1 to 4)
+// and knows nothing of folders and files: whatever a request says about
+// them is somebody else's text, for the plugin to check.
+//
+// One request at a time: the next comes once this one is answered with
+// cvnet_send_answer(). A part of a file is part(), then data() until its
+// bytes are here, then end(); it may be answered before its end, to refuse
+// it, and its rest is then left out. The adapter gives up on an answer
+// after 25 s. Any function may be called from cvnet_poll(), and may take
+// its time with the card as cvnet_get()'s may.
+#define CVNET_SEND_TEXT_MAX 1000        // a request's text, an answer's
+#define CVNET_SEND_INFO_MAX 12288       // cvnet_send_info()
+enum {                                  // cvnet_send_t's phase
+    CVNET_SEND_OFF, CVNET_SEND_WAITING, // nobody yet
+    CVNET_SEND_PAGE,                    // the page is open somewhere
+    CVNET_SEND_WRONG,                   // a wrong code was typed (the code may be a new one now)
+    CVNET_SEND_LOCKED,                  // too many: nobody gets in until cvnet_send_start() again
+    CVNET_SEND_IN,                      // a browser is in
+};
+enum { CVNET_SEND_OK, CVNET_SEND_NO_RADIO, CVNET_SEND_NOT_ONLINE, CVNET_SEND_FAILED };  // its job's why
+typedef struct {
+    uint8_t phase, browsers, tries;     // CVNET_SEND_*; browsers in; wrong codes left before a new one
+    char code[5];
+    char address[32];                   // "192.168.1.20"
+    char name[24];                      // "parrot.local", "" until it is known to be free
+} cvnet_send_t;
+typedef struct {
+    void (*ask)(void *ctx, uint8_t id, uint8_t who, const char *text, uint16_t len);    // (not ended with a 0)
+    void (*part)(void *ctx, uint8_t id, uint8_t who, uint32_t offset, uint32_t length, uint32_t crc32);
+    void (*data)(void *ctx, uint8_t id, const uint8_t *data, uint16_t len);
+    void (*end)(void *ctx, uint8_t id, bool whole);     // whole false: the browser went away, no answer wanted
+} cvnet_send_handlers_t;
+// A request: the page on, with a new code (on already: a new code, and
+// whoever was in has to type it). *h must stay. Ends with 0,
+// CVNET_E_NO_RADIO, CVNET_E_OLD, or CVNET_E_ADAPTER with cvnet_job_t's why.
+int cvnet_send_start(const cvnet_send_handlers_t *h, void *ctx);
+// A request: the text a browser gets from GET /api/card. It must stay until
+// the request ends.
+int cvnet_send_info(const char *text, uint16_t len);
+// The page's state; false when it is off (or the adapter gone).
+bool cvnet_send_state(cvnet_send_t *s);
+// The answer to request `id`. false: the port has no room this moment, try again.
+bool cvnet_send_answer(uint8_t id, const char *text, uint16_t len);
+// Instead of an answer, a part of a file for the browser that asked (one
+// that asked for such a part: the page's POST /api/get), length bytes, 1 to
+// CVNET_SEND_FILE_MAX: cvnet_send_file() once, then its bytes with
+// cvnet_send_data(), len 1 to 1024 each. After the last of them the request
+// is answered. Something goes wrong in the middle: cvnet_send_answer(), and
+// the browser gets it cut short, and knows. CVNET_FEAT_SEND_GET.
+#define CVNET_SEND_FILE_MAX 262144
+bool cvnet_send_file(uint8_t id, uint32_t length);              // false: no room this moment, or the adapter can't
+int cvnet_send_data(uint8_t id, const uint8_t *data, uint16_t len);     // 1: it went, 0: not now, -1: nobody wants it any more
+// The page off at once. The adapter also stops by itself 20 s after the
+// last frame from the cart (cvnet_poll() sends one every 3 s).
+void cvnet_send_stop(void);
+#endif
+
+#if CVNET_PRINT
+// ---- AirPrint printers (CVNET_FEAT_PRINT, Parrot Wi-Fi 0.5.0) ---------------------------
+// Only in a plugin built with CVNET_PRINT=1 (target_compile_definitions). The
+// adapter finds the printers on the home network by Bonjour and talks to
+// them (IPP, encrypted if the printer wants it). The plugin makes the page:
+// image/urf, one page to a job.
+//
+//   cvnet_print_find(true, fn, ctx)      a request: then fn has each printer's name
+//   cvnet_print_open(name)               a request: ends 0 when that printer answered: cvnet_print_info()
+//   cvnet_print_job(sheet)               a request that lasts until the printer has the page. Meanwhile,
+//   cvnet_print_data(...) ...            its bytes, while cvnet_job() says CVNET_BUSY
+//   cvnet_print_end()                    that was all of it
+//   cvnet_print_status(job)              a request: how the job goes on
+//
+// A printer keeps its name when its address changes: keep the name. With
+// CVNET_E_ADAPTER, cvnet_job_t's why is CVNET_PRINT_*. cvnet_cancel() stops an
+// open, a job or a status.
+enum {                                  // cvnet_job_t.why
+    CVNET_PRINT_OK, CVNET_PRINT_NO_RADIO, CVNET_PRINT_NOT_ONLINE, CVNET_PRINT_NOT_FOUND, CVNET_PRINT_CONNECT,
+    CVNET_PRINT_TLS, CVNET_PRINT_REFUSED, CVNET_PRINT_TIMEOUT, CVNET_PRINT_CUT, CVNET_PRINT_NOT_AIRPRINT,
+    CVNET_PRINT_PASSWORD, CVNET_PRINT_BUSY, CVNET_PRINT_STOPPED, CVNET_PRINT_MEMORY,
+};
+enum { CVNET_SHEET_LETTER = 1, CVNET_SHEET_A4, CVNET_SHEET_LEGAL };
+enum {                                  // cvnet_printer_t.needs, bits
+    CVNET_NEEDS_PAPER = 1, CVNET_NEEDS_JAM = 2, CVNET_NEEDS_COVER = 4, CVNET_NEEDS_INK = 8, CVNET_NEEDS_START = 16,
+    CVNET_NEEDS_TRAY = 32, CVNET_NEEDS_OTHER = 64,
+};
+#define CVNET_PRINTER_NAME 64           // a name's room: 63 bytes of UTF-8 and a 0
+typedef struct {
+    uint8_t state;                      // 3 idle, 4 printing, 5 stopped
+    bool takes_jobs, tls, grey;         // grey: it takes 8-bit grey, else 24-bit sRGB only
+    uint8_t needs;                      // CVNET_NEEDS_*, 0 nothing
+    uint8_t sheet;                      // the paper it has by default, CVNET_SHEET_*, 0 another
+    uint8_t sheets;                     // what it can take: bit 0 Letter, 1 A4, 2 Legal
+    uint16_t dpi[4];                    // image/urf's resolutions, 0 none
+    int32_t job;                        // the last job's number
+    uint8_t job_state;                  // and state: 3 to 5 not done yet, 6 stopped by the printer, 7 cancelled, 8 failed, 9 printed
+} cvnet_printer_t;
+// Look for printers (fn is called from cvnet_poll(), with each name once or
+// twice), or stop looking.
+int cvnet_print_find(bool on, void (*fn)(void *ctx, const char *name), void *ctx);
+int cvnet_print_open(const char *name);
+void cvnet_print_info(cvnet_printer_t *p);
+int cvnet_print_job(uint8_t sheet);
+// 1: they went, 0: not now, -1: no job, or it is over. len 1 to 1024.
+int cvnet_print_data(const uint8_t *data, uint16_t len);
+int cvnet_print_end(void);              // the same
+int cvnet_print_status(int32_t job);
+#endif
 
 // ---- FujiNet's network device (CVNET_FEAT_FUJI) ------------------------------------
 // The adapter is FujiNet's N: device (PROTOCOL.md, "FujiNet"): a FujiNet

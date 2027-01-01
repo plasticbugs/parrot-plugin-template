@@ -16,8 +16,10 @@
 #      is tried in the kit's models, with the adapter's own model); protocol
 #      2: features, setup's start, events and stop, BOOTSEL, FujiNet
 #      transactions, FUJI RESET and its events, TNFS, TNFS folders, the
-#      Wi-Fi details and power save; built twice, the second with
-#      CVNET_EXT_MEM (the buffers in memory given), and cvnet.c compiled
+#      Wi-Fi details and power save; built four times, the second
+#      with CVNET_EXT_MEM (the buffers in memory given), the third with
+#      CVNET_SEND (Transmit Files' page), the fourth with CVNET_PRINT
+#      (AirPrint printers), and cvnet.c compiled
 #      once more with CVNET_CARD, as a plugin with NET and CARD has it
 #   6. cvlaunch_test: the launch and return blocks (cvlaunch.h), and a return
 #      that asks the menu to start a game (api 3), as menus of each age read it,
@@ -66,10 +68,18 @@ cc -O1 -std=c11 -Wall -Wextra -Wno-missing-field-initializers -fsanitize=address
 cc -O1 -std=c11 -Wall -Wextra -Wno-missing-field-initializers -fsanitize=address,undefined -fno-sanitize-recover=all \
     -I. -Itest/stub -DCVNET_EXT_MEM=1 test/cvnet_test.c cvnet.c -o "$out/cvnet_test_ext"
 "$out/cvnet_test_ext"
+cc -O1 -std=c11 -Wall -Wextra -Wno-missing-field-initializers -fsanitize=address,undefined -fno-sanitize-recover=all \
+    -I. -Itest/stub -DCVNET_SEND=1 test/cvnet_test.c cvnet.c -o "$out/cvnet_test_send"
+"$out/cvnet_test_send"
+cc -O1 -std=c11 -Wall -Wextra -Wno-missing-field-initializers -fsanitize=address,undefined -fno-sanitize-recover=all \
+    -I. -Itest/stub -DCVNET_PRINT=1 test/cvnet_test.c cvnet.c -o "$out/cvnet_test_print"
+"$out/cvnet_test_print"
 # (and cvnet.c as a plugin with NET and CARD builds it, cvnet_get_file()
 # and all: it must compile, with no warnings)
 cc -std=c11 -Wall -Wextra -Werror -Wno-missing-field-initializers -fsyntax-only -I. -Itest/stub -I../sdplayer \
     -DCVNET_CARD=1 -DCVNET_EXT_MEM=1 cvnet.c
+cc -std=c11 -Wall -Wextra -Werror -Wno-missing-field-initializers -fsyntax-only -I. -Itest/stub -I../sdplayer \
+    -DCVNET_CARD=1 -DCVNET_SEND=1 -DCVNET_PRINT=1 cvnet.c
 echo "cvnet.c with CVNET_CARD: builds"
 cc -O1 -std=c11 -Wall -Wextra -Wno-missing-field-initializers -fsanitize=address,undefined -fno-sanitize-recover=all \
     -I. test/cvlaunch_test.c -o "$out/cvlaunch_test"

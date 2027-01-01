@@ -71,7 +71,7 @@ the parked voices make samples.
 
 ## How fast
 
-About 0.8 KB of code. A write is a few adds; a sample a divide.
+About 0.8 KB of code. A write is a few adds, a sample a divide.
 
 ## The smoke test
 

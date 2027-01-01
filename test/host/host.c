@@ -1520,6 +1520,15 @@ bool cvsd_write(uint32_t lba, const uint8_t *buf) {
     return card_fd >= 0 && pwrite(card_fd, buf, 512, (off_t)lba * 512) == 512;
 }
 
+// many sectors in one go (CMD25): a power cut comes between any two of them
+bool cvsd_write_run(uint32_t lba, const uint8_t *buf, uint32_t n) {
+    const uint64_t t0 = now_us;
+    bool ok = n > 0;
+    for (uint32_t i = 0; i < n && ok; i++) ok = cvsd_write(lba + i, buf + 512 * i);
+    now_us = t0 + 3000 + 300 * (uint64_t)n;     // (not a write's 3 ms for each)
+    return ok;
+}
+
 int cvsd_open_launched(fs_t *fs, const cvl_t *b, bool writable, fs_file_t *f) {   // as sdk/cvsd.c
     cvsd_launched_file(b, f);
     if (!b->path[0]) return FS_ENOFILE;

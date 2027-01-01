@@ -149,7 +149,7 @@ Going back to plain lists: the first list after the samples starts
 straight after the last one, not in the vertical blank, and if it runs
 over the NMI the next starts straight after it too. So make the two
 lists after the samples sound only, with an empty blank part
-(`arc_list_after()`); the next one starts at an NMI as a plain list
+(`arc_list_after()`). The next one starts at an NMI as a plain list
 should. `lib/arcade`'s screen does this itself.
 
 How long to make a list: count its commands by the header's costs, from
@@ -231,7 +231,7 @@ picture.
   console's pixels wide yourself, at whatever scale fits, in the
   console's colours, and give it to `nescv_band(e, row, band, 256,
   NULL)` (`NULL`: the bytes are already the console's colours, the
-  faster path); nescv picks two colours a run and keeps its cell cache
+  faster path). nescv picks two colours a run and keeps its cell cache
   as for tiles. The Intellivision's STIC has 160 pixels at 3.58 MHz to
   the TMS9918's 5.37, so each pair of its pixels is three of the
   console's (the first twice): 240 wide at x 8-247, its lines one to
@@ -1479,7 +1479,7 @@ Guard the attribute as `lib/` does, so the same file builds for the Mac
 ```
 
 A CPU core's size depends on what GCC inlines. MAME's cores have a
-function an instruction and an opcode switch that calls them; at `-O3`
+function an instruction and an opcode switch that calls them. At `-O3`
 GCC inlines each into each of its cases, and a CP1610 with 1,024 cases
 came to 139 KB of code, which left the plugin 99 KB over its RAM.
 Marked `__attribute__((noinline, noclone))`, each instruction's function

@@ -1,3 +1,22 @@
+commit 13086eb470e79188678bcbd8d73709b486246c0a
+date   2026-12-27T17:34:06-08:00
+about  SDK: the Parrot Wi-Fi adapter is read 512 bytes at a time
+merged 2026-12-31 by hand: a three-way merge, 0f2ab2d the base
+
+13086eb is the cart's branch usbfast, merged with the cart's main at 07cdffe
+(firmware 1.30). Since 0f2ab2d it brought, under these paths: Transmit
+Files' page in cvnet.c/.h (CVNET_SEND: cvnet_send_start() and the rest) and
+AirPrint printers (CVNET_PRINT: cvnet_print_find() and the rest), both off
+unless a plugin defines them as 1; cvsd_write_run() in cvsd.c/.h; fsro.c/.h's
+fs_replace(), fs_rmdir(), fs_delete_next(), fs_move(), fs_move_fix(),
+fs_find8(), fs_space(), exFAT name hashes for every letter and FAT files of
+more than 256 clusters; test/cvnet_test.c and test/run.sh; TinyUSB's CDC
+host reading the adapter 512 bytes at a time (cdc_host.c,
+tinyusb/VENDORED.md); and firmware 1.27's Phoenix fix, which the kit had
+already, in the same form. cvnet.c/.h, cvsd.c/.h, fsro.c/.h and
+test/cvnet_test.c are the cart's as they are. The kit's own parts below
+were kept.
+
 commit 0f2ab2d00be003d6a395e240455a4ff7ccf9d06a
 date   2026-12-21T09:19:06-08:00
 about  cvlaunch.h: a static assert C++ takes too (CVL_STATIC_ASSERT)

@@ -8,9 +8,8 @@
 #
 # CLUSTER_KB (FAT16 and FAT32) sets the cluster size; without it the tools
 # pick, and a small FAT32 image gets 512-byte clusters. A plugin that makes
-# files (fs_create) wants clusters like a real card's: the file system makes
-# a FAT file in one go of 256 clusters at most (fsro.c's ALLOC_MAX), 128K in
-# 512-byte clusters, 8 MB in a 32 GB card's 32K ones. FAT32 needs 65,525
+# files (fs_create) wants clusters like a real card's: a file in 512-byte
+# clusters takes many more writes. A 32 GB card has 32K ones. FAT32 needs 65,525
 # clusters or more, so 4K clusters need a 260 MB image, 32K ones 2 GB; FAT16
 # 32K clusters fit in 128 MB.
 #
