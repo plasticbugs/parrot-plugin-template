@@ -37,7 +37,7 @@ cs = fs.cs
 NCART = cs.NCART
 
 _step = cs.CPU.step
-def step(self):                            # what the games' loops don't use: ldrh [rn, rm, lsl #1], mla, clz, shifts by a register
+def step(self):                            # what the games' loops don't use: ldrh [rn, rm, lsl #1], mla, clz, ldrd, shifts by a register
     c = self.code.get(self.r[15])
     if c and c[0].split('.')[0] == 'mla' and not self.it:
         d, n, m, a = (self.reg(x) for x in c[1].split(','))
@@ -57,6 +57,11 @@ def step(self):                            # what the games' loops don't use: ld
         a = self.r[self.reg(b[0])] + (self.operand2(b[1:]) if len(b) > 1 else 0) & 0xffffffff
         self.r[self.reg(rt.strip(' ,'))] = self.rd(a & ~3) >> (8 * (a & 2)) & 0xffff
         self.r[15] += c[2]; self.t += 2 * cs.CYCLE; return
+    if c and not self.it and c[0].split('.')[0] == 'ldrd':    # (serve_quiet's start: rt, rt2, [rn, #imm])
+        x = re.match(r'(\w+), (\w+), \[(\w+), #(\d+)\]$', c[1].strip())
+        a = self.r[self.reg(x[3])] + int(x[4])
+        self.r[self.reg(x[1])], self.r[self.reg(x[2])] = self.rd(a), self.rd(a + 4)
+        self.r[15] += c[2]; self.t += 3 * cs.CYCLE; return
     _step(self)
 cs.CPU.step = step
 
@@ -117,7 +122,9 @@ def one(cpu, name):                        # a symbol, or the copy GCC made of i
 def park(elf, ns, n, seed, settle=0, hit=0.0, loop=None, arg=2):
     """the share of the park's reads the handoff's loop takes, and whether it saw the console parked"""
     rng = random.Random(seed)
-    loop = loop or ('serve_handoff' if 'serve_handoff' in cs.CPU(elf, []).sym else 'serve_traced')
+    sym = cs.CPU(elf, []).sym
+    if not loop and 'serve_quiet' in sym: loop = next(k for k in sym if k.startswith('serve_traced'))     # (its full name: the arguments go by it)
+    loop = loop or ('serve_handoff' if 'serve_handoff' in sym else 'serve_traced')
     pins = Pins([0x8024 + k % 4 for k in range(n)], ns, 1200, rng, settle, hit)
     m = Machine(elf, [loop])
     cpu = m.start(one(m.cpu, loop), pins, {0: arg if "constprop" in loop else 0x20100000, 1: arg})      # (cvkernel.c's: the image, HT_Y_RESET)
@@ -135,9 +142,10 @@ def header(elf, ns, n, seed, forced):
     """the share of single $8000 reads that end the bus loop as RESET"""
     rng = random.Random(seed)
     sym = cs.CPU(elf, []).sym
-    new = 'cvf_serve2' in sym
-    m = Machine(elf, ['cvf_serve2'] if new else ['serve', 'on_header'] + (['on_select'] if 'f_ready' in sym else []))
-    entry = one(m.cpu, 'cvf_serve2' if new else 'serve')
+    new, quiet = 'cvf_serve2' in sym, 'serve_quiet' in sym     # (serve_quiet: the movie player's loop, Live TV's)
+    m = Machine(elf, ['cvf_serve2'] if new else ['serve_quiet', 'on_select_q', 'on_header'] if quiet else
+                ['serve', 'on_header'] + (['on_select'] if 'f_ready' in sym else []))
+    entry = one(m.cpu, 'cvf_serve2' if new else 'serve_quiet' if quiet else 'serve')
     traced = {v[0] & ~1 for k, v in sym.items() if k == 'serve_traced' or k.startswith('serve_traced.')}   # (GCC may make two)
     hits = 0
     for _ in range(n):
@@ -150,6 +158,9 @@ def header(elf, ns, n, seed, forced):
             cpu.ram[sv + 4], cpu.ram[sv + 20 - old] = sym['list_ram'][0], sym['fixed_ram'][0]
             if forced: cpu.ram[sv + 36 - old] = 0x80000000                    # UNHDR_ANY
             cpu.r[0] = sv
+        elif quiet:                        # megaserve.h: bm.fixed, bm.pin. Nothing is forced: its way out is one
+            bm = sym['bm'][0]              # opcode, and the kernel starts over and comes to it again until this is seen
+            cpu.ram[bm + 4], cpu.ram[bm + 8] = sym['fixed_buf'][0], sym['pin_buf'][0]
         elif 'win_mask' in sym:            # the kernel's mailbox window: matches nothing
             cpu.ram[sym['win_mask'][0]], cpu.ram[sym['win_val'][0]] = 0, 1 << 31
         calls = 0
@@ -159,7 +170,7 @@ def header(elf, ns, n, seed, forced):
                     calls += 1
                     if calls == 2: hits += 1; break
                     cpu.r[15] = cpu.r[14] & ~1; continue
-                if not new and not traced and calls == 0 and cpu.r[15] == entry: calls = 1
+                if not new and not quiet and not traced and calls == 0 and cpu.r[15] == entry: calls = 1
                 cpu.step()
                 t0 = next((k for k in sym if k == 't_serve'), None)
                 if t0 and not new: cpu.ram[sym[t0][0]] = 0               # (long past the boot)

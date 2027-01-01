@@ -863,7 +863,9 @@ def check_timing(root, elf=None, cvp=None):
     screen = re.search(r"\b(parrotcart_screen|cvkernel_use|parrotcart_lua)\s*\(|midihello\.asm", text)
     if screen:
         check_quiet_screen(root, os.path.join(root, "sdk"), [elf] if elf else ([cvp] if cvp else []) + find_elves(root, cvp))
-    if frames or screen:
+    # a plugin with the movie player's own loop (Live TV): neither kernel, the same way back to the menu
+    player = any("serve_quiet" in (elf_symbols(e) or ()) for e in ([elf] if elf else find_elves(root, cvp)))
+    if frames or screen or player:
         check_phoenix(root, [elf] if elf else find_elves(root, cvp),
                       200 if re.search(r"\bCLOCK\s+200\b", text) else 150)
     bad = []
