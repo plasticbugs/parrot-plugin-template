@@ -142,6 +142,8 @@ clock, so there are 3,579,545 / 333 = 10,749 a second.
    is the end. In the blank part 3 sets a video register and 4 is the Super
    Game Module. The kernel drops the rest of a list at a number it doesn't
    know. `test/kernel_list_check.py` finds that, so run it.
+   The kit's own kernel is different: a 3 in its second part ends the list
+   and takes the next at once (docs/pal.md).
 6. **Fade in, and end at rest.** Before the first list of the stream, the
    volumes are off, which is level 0. YARG brings the level up over 512
    samples. Send 128 when there's nothing to play. To stop, bring it down
