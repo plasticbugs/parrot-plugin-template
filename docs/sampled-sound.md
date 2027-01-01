@@ -99,8 +99,11 @@ samples.
    `src/yargkernel.h`. Give `yargkernel_bin` and `YARGKERNEL_BIN_LEN` to
    `cvf_start()` in place of `gbkernel_bin` and `GBKERNEL_BIN_LEN`.
 3. In CMakeLists.txt: `parrotcart_frames(YOUR_TARGET BACK_TO_BACK)`.
-4. Run `python3 tools/patch-test-models.py test/host/host.c`, so that the
-   tests and the simulator know the stream.
+4. Teach `test/host/host.c` the stream, for the tests and the simulator.
+   `tools/patch-test-models.py` was written for an older kit and stops with
+   an error on this one. Open it and make the same changes by hand: each
+   `r(old, new)` in it is one change, eight in all. The cost struct here has
+   one more field, `now`, so add `pcm` after it.
 5. Copy `build_pcm_list()`, `pcm_sample()`, `pcm_picture()` and `pcm_pump()`
    from its `src/main.c`, and what they use.
 
