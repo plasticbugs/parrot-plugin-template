@@ -70,14 +70,24 @@ def cmake_call(text):
     return re.findall(r'"[^"]*"|\S+', body)
 
 
-KEYS = {"ID", "NAME", "VERSION", "BY", "HOME", "OPENS", "USES", "ICON", "FILE_ICON", "README", "FILE",
-        "CLOCK", "HEAP", "XIP"}     # (cvplugin.cmake's cmake_parse_arguments: keep them the same)
+KEYS = {"ID", "NAME", "VERSION", "BY", "HOME", "OPENS", "USES", "NEEDS", "ICON", "FILE_ICON", "README", "FILE",
+        "CLOCK", "ROOM", "HEAP", "XIP"}     # (cvplugin.cmake's cmake_parse_arguments: keep them the same)
 
 
-def cmake_fields(words):
+def sdk_keys(root):
+    """the keys the plugin's own sdk/ copy of cvplugin.cmake takes, so a key a newer kit adds isn't
+    read as the words of the one before it"""
+    p = os.path.join(root, "sdk", "firmware", "revc", "sdk", "cvplugin.cmake")
+    if not os.path.exists(p):
+        return set()
+    m = re.search(r'cmake_parse_arguments\(P((?:\s+"[A-Z_;]*")+)', open(p, encoding="utf-8").read())
+    return set(re.findall(r"[A-Z_]+", m.group(1))) if m else set()
+
+
+def cmake_fields(words, keys=KEYS):
     f, key = {}, None
     for w in words[1:]:
-        if w in KEYS:
+        if w in keys:
             key = w
             f.setdefault(key, [])
         elif key:
@@ -99,7 +109,7 @@ def check_cmake(root, owner=False):
     if not words:
         fail("CMakeLists.txt has no cvcart_plugin() call")
         return None, None
-    f, target = cmake_fields(words)
+    f, target = cmake_fields(words, KEYS | sdk_keys(root))
     pid = f.get("ID", "")
     if not re.fullmatch(r"[a-z0-9_-]+(\.[a-z0-9_.-]+)+", pid) or len(pid) > 32:
         fail(f"ID {pid!r}: it's developer.pluginname, lower case, digits, . - _, up to 32 characters")
@@ -134,6 +144,8 @@ def check_cmake(root, owner=False):
     check_opens(f.get("OPENS", "").split())
     if "OPENS" in f and "FILE_ICON" not in f:
         warn("OPENS without FILE_ICON: its files get the plain file icon")
+    if "NEEDS" in f:
+        check_needs(f["NEEDS"].split())
     if "README" not in f:
         warn("no README in cvcart_plugin(): the cart's details page will have no text")
     return f, target
@@ -154,6 +166,20 @@ def check_opens(exts):
         warn(f"OPENS {' '.join(exts)} lists one twice (case doesn't count)")
     else:
         ok(f"OPENS {' '.join(exts)}")
+
+
+def check_needs(paths):
+    """NEEDS: up to 4 paths from the card's top folder, each once (mkcvp.py's rules; the build stops on
+    them too)"""
+    bad = [p for p in paths if not p.startswith("/") or len(p) > 47 or "//" in p
+           or p.rsplit("/", 1)[-1] in ("", ".", "..") or any(not 32 <= ord(c) < 127 for c in p)]
+    if not paths or bad:
+        fail(f"NEEDS {' '.join(bad) or 'with no path'}: each is a path from the card's top folder, "
+             "like /BIOS/game.rom, 47 characters at most (ASCII)")
+    elif len(paths) > 4 or len({p.lower() for p in paths}) < len(paths):
+        fail(f"NEEDS {' '.join(paths)}: up to 4 paths, each once")
+    else:
+        ok(f"NEEDS {' '.join(paths)}")
 
 
 def check_icon(path, what):
@@ -306,18 +332,32 @@ def check_trademarks(root, f):
 
 
 # ---- the Build workflow -----------------------------------------------------------------
+def test_names(text):
+    """the tests in a test/run.sh or sim/test.sh: each name given to wanted as a command, outside
+    comments (`if wanted NAME; then`, `if wanted a || wanted b; then`), as the scripts find them"""
+    text = re.sub(r"^[ \t]*#[^\n]*", "", text, flags=re.M)
+    return set(re.findall(r"""(?:^|[;&|{!]|then|do|if)[ \t]*wanted[ \t]+["']?([A-Za-z0-9_-]+)""", text, re.M))
+
+
+def plugin_part(text):
+    """the plugin's part of a test/run.sh or sim/test.sh, which --plugin runs"""
+    m = re.search(r"^# ---- the plugin in src/.*?$(.*?)^# ---- the examples ----", text, re.M | re.S)
+    return m.group(1) if m else ""
+
+
 def wanted_names(path):
-    """the tests a test/run.sh or sim/test.sh has: its `if wanted NAME; then` lines"""
+    """the tests a test/run.sh or sim/test.sh has, and the plugin's own among them"""
     if not os.path.exists(path):
-        return None
-    return set(re.findall(r"^\s*if wanted (\S+); then", open(path, encoding="utf-8", errors="replace").read(), re.M))
+        return None, None
+    text = open(path, encoding="utf-8", errors="replace").read()
+    return test_names(text), test_names(plugin_part(text))
 
 
 def check_workflow(root):
     """the tests .github/workflows/ name must be test/run.sh's (it stops at an unknown one, and the
     Build check is red), and the plugin's tests in sim/test.sh must be test/run.sh's too (a test the
     template wrote that the plugin doesn't have fails there)"""
-    run = wanted_names(os.path.join(root, "test", "run.sh"))
+    run, own = wanted_names(os.path.join(root, "test", "run.sh"))
     if run is None:
         return
     wf = os.path.join(root, ".github", "workflows")
@@ -325,7 +365,13 @@ def check_workflow(root):
     for name in sorted(os.listdir(wf)) if os.path.isdir(wf) else []:
         if name.endswith((".yml", ".yaml")):
             for m in re.finditer(r"(?<![\w/])test/run\.sh((?:[ \t]+[A-Za-z0-9_.-]+)*)", open(os.path.join(wf, name)).read()):
-                called |= {w for w in m.group(1).split() if not w.startswith("-")}    # (--plugin is a switch)
+                called |= set(m.group(1).split())
+    if "--plugin" in called:
+        called.discard("--plugin")
+        if not own:
+            fail("the workflows run test/run.sh --plugin, but test/run.sh's plugin part (after \"# ---- the "
+                 "plugin in src/\") has no tests")
+        called |= own
     missing = sorted(called - run)
     if missing:
         fail(f"the workflows run tests test/run.sh doesn't have: {' '.join(missing)} (it has: {' '.join(sorted(run))})")
@@ -334,10 +380,9 @@ def check_workflow(root):
     sim = os.path.join(root, "sim", "test.sh")
     if os.path.exists(sim):
         text = open(sim, encoding="utf-8", errors="replace").read()
-        m = re.search(r"^# ---- the plugin in src/.*?$(.*?)^# ----", text, re.M | re.S)
-        if m:
-            theirs = set(re.findall(r"^\s*if wanted (\S+); then", m.group(1), re.M))
-            extra = sorted(theirs - run)
+        part = plugin_part(text)
+        if part:
+            extra = sorted(test_names(part) - run)
             if extra:
                 fail(f"sim/test.sh tests the plugin as {' '.join(extra)}, which test/run.sh doesn't have: the "
                      "template's tests, left over? Make sim/test.sh's plugin part match test/run.sh's")

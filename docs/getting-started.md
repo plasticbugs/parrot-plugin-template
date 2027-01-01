@@ -97,9 +97,18 @@ ninja -C build-examples
 The **Plugin Manager** on Home lists everything in `/PLUGINS` with its
 icon, name and version. Press A on a plugin there to see its details:
 the version, developer, ID and the files it opens. `*` shows its README.
-A folder in `/PLUGINS`, such as `/PLUGINS/GAMES`, gets a row on Home
-with the apps in it. The cart's arcade games go in `/PLUGINS/ARCADE`, so
-put an arcade plugin there too.
+A folder in `/PLUGINS` gets a row on Home with the plugins in it,
+named after the folder. The cart's own plugins use these, so put yours
+in the one that fits:
+
+| Folder | What goes in it | Its row on Home |
+|---|---|---|
+| `/PLUGINS` | apps: tools, music, Lua, a game of your own | Apps |
+| `/PLUGINS/ARCADE` | arcade games | ARCADE |
+| `/PLUGINS/SYSTEMS` | other machines: a console's or a computer's emulator | SYSTEMS |
+
+A folder of your own (`/PLUGINS/GAMES`) gets a row too. Home looks one
+folder down, not two.
 
 If your plugin opens files (`OPENS .txt`), it starts when you pick one
 of those files in the card's folders and press A. It's listed in Apps
@@ -168,7 +177,7 @@ same basic shape. `examples/README.md` lists what each example shows, and
 
 ```sh
 sim/run.sh src             # your plugin in a window, with sound and controls
-test/run.sh hello          # your plugin, on a model of the console
+test/run.sh --plugin       # your plugin, on a model of the console
 tools/screenshot.sh shot.png src 3000 "500:joy=up 1000:key=5"
 ```
 

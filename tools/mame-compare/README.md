@@ -49,9 +49,12 @@ beside MAME's with the differences in magenta. `png256.py zoom
 out/model.pix:600 sprite.png 96 120 16 16 8` blows up a part of frame
 600.
 
-`mame-dump.sh` copies the zip into a fresh rompath as `SYSTEM.zip` (more
-`-roms` for a parent or a device's zip, under their own names, or
-`-roms none` for a system with no ROMs, such as `sg1000`). MAME runs
+`mame-dump.sh` copies each `-roms` zip into a fresh rompath under its own
+name, and the first one as `SYSTEM.zip` as well when none of them has
+that name. So the set's zip can have any name when it comes first, and
+when the set is already `SYSTEM.zip` (MAME's `intvecs.zip` with
+`intv.zip` and `intv_ecs.zip`), the order doesn't matter. `-roms none` is
+for a system with no ROMs, such as `sg1000`. MAME runs
 headless every time: `SDL_VIDEODRIVER=dummy`, `-video none -videodriver
 dummy -window -nomaximize -sound none -nothrottle -skip_gameinfo`, and
 `-seconds_to_run` (the frames at the description's fps, plus 30 seconds)
@@ -80,6 +83,15 @@ sound, the time limit and throttle, paths and folders, the config, the
 debugger, autoboot, and recording (`-media fullscreen 1` stops with an
 error). `mame-trace.sh` takes `-media` too and passes it on.
 
+A software list's name can be the VALUE (`-media cart pitfall`, the game
+in MAME's `hash/intv.xml`, with its zip given by `-roms`). MAME finds the
+list in its hash folder, and `-noreadconfig` keeps `mame.ini`'s path
+out, so give the folder with `-hash DIR`. Homebrew's MAME has one at
+`$(brew --prefix)/share/mame/hash`. Without a MAME install that has one,
+`tools/mame-src.sh get hash/intv.xml` puts the list in `$MAME_SRC/hash`.
+Without `-hash`, MAME looks in `hash` in the folder you run from, and a
+name it can't find stops it with "Unable to load image".
+
 `-cfg FILE` puts MAME's cfg file for the system in the run's cfg folder,
 as if its DIP switches had been changed in MAME's menu, so a board can be
 compared with settings other than MAME's defaults. A line a switch:
@@ -98,10 +110,22 @@ Difficulty and Ghost Names are: MAME passes over a line of the wrong
 type without saying so, and the run has MAME's default for it. Dig Dug's `test/dd/compare.sh` makes
 one from `DD_DSW`.
 
+`-cfg DIR` takes a folder instead, and puts each of its `.cfg` files in
+the run's cfg folder under its own name: the system's `SYSTEM.cfg`, and
+`default.cfg` if you have one. A folder with no `.cfg` file in it stops
+the script. A console's controller settings go in the same file: the
+Intellivision plugin's tests set the hand controllers' disc to digital
+this way (`type="CONFIG"` on `:iopt_left_ctrl:handctrl:OPTIONS`).
+`mame-trace.sh` takes `-cfg` too and passes it on, so a trace runs with
+the settings of the compare it follows. Without them its run goes
+another way from the first frame the game reads them.
+
 ## The description
 
 One line each, `#` to the end of a line is a comment, and a part's name
-goes in quotes. Numbers can be hex (`0x4000`).
+goes in quotes. Numbers can be hex (`0x4000`). An `input` line's masks
+are always hex, with `0x` or without, as the script's values are: `40`
+is `0x40`.
 
 | line | what it says |
 |---|---|
@@ -112,7 +136,7 @@ goes in quotes. Numbers can be hex (`0x4000`).
 | `range "name" CPU SPACE FIRST LAST` | bytes read through a CPU's space, as the CPU reads them |
 | `share "name" TAG FIRST LAST` | bytes of a memory share |
 | `regs "name" CPU REG:2 REG:1 ...` | registers by MAME's state names, each 1, 2 or 4 bytes, little-endian |
-| `input NAME PORT MASK ...` | a name for the script: the port's fields with those masks |
+| `input NAME PORT MASK ...` | a name for the script: the port's fields with those masks (hex) |
 | `tap NAME CPU SPACE FIRST LAST` | log every write to these addresses (NAME is one word) |
 | `item "name" TAG ITEM FIRST LAST [BYTES]` | entries FIRST to LAST of a device's save-state item, each BYTES (1, 2, 4 or 8, default 1), little-endian |
 | `palette "name" TAG FIRST LAST [indirect]` | the colours of pens FIRST to LAST of a palette, R G B each (`indirect`: its indirect colours) |
@@ -179,6 +203,40 @@ mc_written_put(&bg, addr, data);          // with every write the tap logs
 mc_written_dump(dump, &bg);               // rebuilt: in the record
 ```
 
+Some machines give Lua no save items at all. MAME 0.288's `intv` has
+the Intellivision's RAM as `0/m_ram8` and `0/m_ram16`, but `intvoice`
+and `intvecs` (the same console with the Intellivoice, and with the ECS)
+list no items on `:`, so an `item` line for them stops. A `range` line
+can't read it either, because it reads bytes: on a bus that is 16 bits
+a word, as the CP1610's, MAME's `read_u8` and `read_range` give each
+word's high byte only. So read such RAM through the bus in a script of
+your own (`-lua`, "Scripts of your own" below), a word at a time at each
+frame's end, and write it to a file beside the dump:
+
+```lua
+-- ramtap.lua: the RAM at $0200-$035F each frame, 2 bytes a word, to RAM_OUT
+local out = assert(io.open(assert(os.getenv("RAM_OUT"), "ramtap.lua: RAM_OUT"), "wb"))
+local space = manager.machine.devices[":maincpu"].spaces["program"]
+local stop = emu.add_machine_stop_notifier(function() out:close() end)
+return { stop = stop, frame = function(n)
+    local t = {}
+    for a = 0x200, 0x35f do
+        local v = space:read_u16(a)
+        t[#t + 1] = string.char(v & 0xff, v >> 8)
+    end
+    out:write(table.concat(t))
+end }
+```
+
+`frame(n)` runs at each frame's end with the dump's records, so the
+file's frame n is the dump's. Returning `stop` keeps the notifier, which
+closes the file when MAME stops. The model writes the same bytes each
+frame, and a few lines of Python compare the two files a frame at a
+time. The Intellivision plugin does this with `test/intv/ramtap.lua`
+and `ramcmp.py`. Read only RAM this way, as with a `range` line: a read
+through the bus goes through the handlers, and one with a side effect
+sends MAME's run another way.
+
 ## The input script and when inputs land
 
 Script lines are `frame name hex`, held from that frame on. The name is
@@ -218,6 +276,20 @@ MAME calls frame_done once at time 0 as well. `dump.lua` doesn't count a
 call before 1 ms, or a second call at the same time. For a run whose
 script doesn't start at power on, `frames_by_time` numbers the frames by
 the machine time instead, as the Robotron tests do.
+
+A frame plugin that runs a machine starts it some TV frames after the
+console starts, after its menu, the card and the files it loads. To
+line the two runs up, have the plugin say which TV frame its machine
+starts in, from `cvf_frames()` (`fprintf(stderr, "game: starts at TV
+frame %u\n", (unsigned)cvf_frames())` in its Mac build), read it from
+the first run, and make the script's words with `tools/pcscript.py
+to-pc MAP SCRIPT --shift N`, N being that frame less one. The machine's
+frame n is then the plugin's TV frame n + N, and an event in the
+script's frame n reaches it in TV frame n + N + 1, as MAME's game reads
+it in frame n+1. The Intellivision plugin's `test/intv/plugin-compare.sh`
+does this with its own `mkcart.py`. A plugin that skips or repeats a
+frame of the machine (to catch up after a slow one) drifts from that
+point, so log the TV frame at each skip too.
 
 `mame_compare.h` reads the same script for the model. `mc_script_load`
 returns 0 when it has the events (and for a NULL path, with none) and -1
@@ -284,7 +356,15 @@ cycles before each, as above, instead of adding N cycles a frame.
   VBLANK before, not the one frame n has just drawn. (A snapshot,
   `-snapname` or `video:snapshot()`, gives frame n's.)
 
-  So the model writes its picture a frame late. A model that draws a
+  A driver that draws the picture into a buffer of its own at an
+  interrupt, which `screen_update` only copies to the screen's bitmap
+  (MAME's `intv`: the STIC's picture is made at its interrupt), puts
+  another frame between: frame n's `pixels()` is the picture made at the
+  interrupt before frame n-1, two frames behind the machine. Read the
+  driver's `screen_update` to see which it is, and check by comparing a
+  frame where the picture changes.
+
+  So the model writes its picture a frame late (two, for such a driver). A model that draws a
   line at a time as the beam goes, and ends its frame at the VBLANK as
   MAME does, has just finished frame n's picture when it writes the
   record: it keeps two pictures, and writes the one before. A model that
@@ -326,7 +406,8 @@ A model that runs a frame plugin's machine, and its mirror
 (`lib/tms9918`'s `mirror_frame()`), makes the lists the plugin would send
 the console. Written to `lists.bin`, as `test/host/host.c` writes a
 plugin's, `tools/mame-replay.sh` plays them to the SDK's real frame
-kernel in MAME, and `tools/listlevel.py` says how loud they are. So the
+kernel in MAME, `tools/listlevel.py` says how loud they are, and
+`tools/listflips.py` how many new pictures they show each second. So the
 console's side is checked over the same frames as the machine's.
 `mame_compare.h` writes the records:
 
@@ -388,6 +469,32 @@ part's (the sub CPU's $0000 is the main CPU's $4000 on Mappy).
   `manager.machine.devices` has no colours.
 - A device's `items` table takes a while to build, so `dump.lua` looks an
   item up once and reads it through `emu.item` every frame.
+
+## Scripts of your own
+
+`-lua FILE` runs a Lua script of yours in the same MAME, once, after
+`dump.lua` has set up and before the first frame. Again for more, in
+turn. Use it for what MAME's driver doesn't do as the real board does,
+or a button the game needs held from power on:
+
+```lua
+-- cartreset.lua: Cartridge Reset pressed at frame 2, let go at 4
+local field = manager.machine.ioport.ports[":RESET"].fields["Cartridge Reset"]
+return { frame = function(n)
+  if n == 2 then field:set_value(1) end
+  if n == 4 then field:set_value(0) end
+end }
+```
+
+A script that returns a table with `frame(n)` has it called at each
+frame's end, after the input script's events for frame n, so it lands
+as they do (the game sees it in frame n+1) and is numbered as the dump
+is. A tap a script installs (a bank switch on reads of addresses MAME
+doesn't decode) must be kept, or it stops working a while later
+("Things the scripts take care of"). `dump.lua` keeps what each script
+returns, so a tap in the returned table is kept: `return { tap =
+space:install_read_tap(...) }`. `mame-trace.sh` takes `-lua` and passes
+it on.
 
 For the sound itself, `-wav` records MAME's and `tools/wavlevel.py`
 compares the loudness. A tap on the sound chip's registers compares what
@@ -511,6 +618,11 @@ It checks that:
   `-media` with 14 options that would change how MAME runs (`fullscreen`,
   `window`, `video`, `seconds_to_run`, `rompath`, `debug`, ...).
   `mame-trace.sh -media` passes them on, headless
+- `mame-dump.sh -cfg` puts a file in MAME's cfg folder as the system's,
+  or a folder's `.cfg` files under their own names, and stops on a folder
+  with none. `mame-trace.sh -cfg` does the same in each of its runs, from
+  a relative path with a space in a name, and stops on a cfg that isn't
+  there
 
 ## How it was proven
 

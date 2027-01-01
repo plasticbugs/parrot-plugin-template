@@ -7,16 +7,30 @@ cart's is scaled onto MAME's and taken away. Standard library only.
 
   tools/samplecmp.py mame.wav cart.s16
   tools/samplecmp.py mame.wav model.f32@48000 --at 6000
+  tools/samplecmp.py mame.wav cart.s16 --channels sum
   tools/samplecmp.py --self-test
 
 Each FILE is one of:
   NAME.wav          16-bit PCM or 32-bit float, any rate, any channels
-                    (MAME's -wavwrite; channels are averaged)
+                    (MAME's -wavwrite; channels are averaged, or as
+                    --channels says)
   NAME.s16[@RATE]   raw int16, little-endian, one channel; RATE defaults to
                     the cart's sample rate (lib/arcade: 100 samples every
                     60,359 console cycles, about 5,930.6 a second)
   NAME.f32@RATE     raw float32, little-endian, one channel (a model's own
                     output, or MAME's sound hook)
+
+A WAV with more than one channel becomes one by --channels: mean (the
+default) averages them, sum adds them, and a number takes that channel
+alone, 0 the first. MAME 0.288's -wavwrite gives each speaker its own
+channels, unmixed, in the order mame -listxml SYSTEM lists the speakers.
+A stereo game's left and right carry one sound, and the mean is its
+level. A machine with speakers of different sounds plays their sum:
+MAME's intvoice has the Intellivision's AY-3-8914 on channel 0 and the
+Intellivoice's SP0256 on channel 1, so the mix the cart plays is --channels
+sum, and the voice alone --channels 1. A mean there is the mix at half
+its level (the gain comes out half, the correlation the same). A mono WAV
+is read as it is.
 
 The two are compared at the lower of their rates (or --at): the faster one
 is averaged over each of the slower one's samples, as the cart's samples are
@@ -59,7 +73,9 @@ class Stream:
         self.x = x if full == 1.0 else array.array("d", (v / full for v in x))
 
 
-def read_wav(path):
+def read_wav(path, channels="mean"):
+    """channels: "mean", "sum", or a channel's number (an int) for one
+    alone; a mono file is read as it is"""
     with open(path, "rb") as f:
         d = f.read()
     if d[:4] != b"RIFF" or d[8:12] != b"WAVE":
@@ -89,6 +105,14 @@ def read_wav(path):
     clip = None
     if ends:
         clip = bytearray(len(a) // ch)
+    name = path
+    if ch > 1 and isinstance(channels, int):
+        if not 0 <= channels < ch:
+            raise SystemExit(f"samplecmp: {path} has channels 0 to {ch - 1}, not {channels}")
+        a = a[channels:len(a) // ch * ch:ch]
+        name, ch = f"{path} (channel {channels} of {ch})", 1
+    elif ch > 1:
+        name = f"{path} ({ch} channels {'summed' if channels == 'sum' else 'averaged'})"
     if ch == 1:
         x = array.array("d", a)
         if ends:
@@ -96,13 +120,14 @@ def read_wav(path):
                 if v in ends:
                     clip[k] = 1
     else:
+        div = 1 if channels == "sum" else ch
         x = array.array("d", bytes(8 * (len(a) // ch)))
         for k in range(len(a) // ch):
             s = a[k * ch:(k + 1) * ch]
-            x[k] = sum(s) / ch
+            x[k] = sum(s) / div
             if ends and any(v in ends for v in s):
                 clip[k] = 1
-    return Stream(path, float(rate), x, full, clip)
+    return Stream(name, float(rate), x, full, clip)
 
 
 def read_raw(spec):
@@ -128,12 +153,21 @@ def read_raw(spec):
     return Stream(path, rate, array.array("d", a), full, clip)
 
 
-def read(spec):
+def read(spec, channels="mean"):
     if os.path.splitext(spec.partition("@")[0])[1].lower() == ".wav":
         if "@" in spec:
             raise SystemExit("samplecmp: a WAV file has its rate in it")
-        return read_wav(spec)
+        return read_wav(spec, channels)
     return read_raw(spec)
+
+
+def channels_arg(v):
+    """--channels: mean, sum, or a channel's number"""
+    if v in ("mean", "sum"):
+        return v
+    if v.isdigit():
+        return int(v)
+    raise argparse.ArgumentTypeError(f"mean, sum or a channel's number from 0, not {v!r}")
 
 
 class Boxer:
@@ -426,6 +460,49 @@ def self_test():
         # the clipped samples are left out
         ms = read(wav)
         check(ms.clip is not None and sum(ms.clip) > 0, "no clipped samples found in the WAV")
+        # a WAV with a speaker a channel, as MAME's intvoice: tones on channel 0, a
+        # voice on 1. The cart plays the two summed, 3 samples late, 0.7 times as loud
+        hz2, n2 = 24000, 24000 * 5
+        tones = [0.2 * math.sin(2 * math.pi * 330 * k / hz2) + 0.1 * math.sin(2 * math.pi * 1250 * k / hz2) for k in range(n2)]
+        voice = [0.25 * math.sin(2 * math.pi * 700 * k / hz2) * (0.5 + 0.5 * math.sin(2 * math.pi * 3 * k / hz2)) + 0.02 * noise()
+                 for k in range(n2)]
+        stereo = os.path.join(d, "speakers.wav")
+        pcm2 = array.array("h", (int(round(v * 32767)) for pair in zip(tones, voice) for v in pair))
+        if sys.byteorder != "little":
+            pcm2.byteswap()
+        with open(stereo, "wb") as f:
+            f.write(b"RIFF" + struct.pack("<I", 36 + 2 * len(pcm2)) + b"WAVE")
+            f.write(b"fmt " + struct.pack("<IHHIIHH", 16, 1, 2, hz2, 4 * hz2, 4, 16))
+            f.write(b"data" + struct.pack("<I", 2 * len(pcm2)) + pcm2.tobytes())
+
+        def at_cart_rate(x):
+            out, j, edge, step2 = [], 0, hz2 / CART_HZ, hz2 / CART_HZ
+            while edge <= len(x):
+                e = int(edge)
+                out.append(math.fsum(x[j:e]) / (e - j))
+                j, edge = e, edge + step2
+            return [0.0] * late + out[:-late]
+        mix = raw("mix.s16", (0.7 * v * 32767 for v in at_cart_rate([a + b for a, b in zip(tones, voice)])))
+        alone = raw("voice.s16", (0.7 * v * 32767 for v in at_cart_rate(voice)))
+        lag, corr, gain, _, _ = compare(read(stereo, "sum"), read(mix), out=quiet)
+        check(lag == late and corr > 0.999 and abs(gain - 1 / 0.7) < 0.01,
+              f"two speakers summed: lag {lag}, correlation {corr:.4f}, gain {gain:.4f}, not {1 / 0.7:.4f}")
+        lag, corr, gain, _, _ = compare(read(stereo), read(mix), out=quiet)
+        check(lag == late and corr > 0.999 and abs(gain - 0.5 / 0.7) < 0.01,
+              f"two speakers averaged: lag {lag}, correlation {corr:.4f}, gain {gain:.4f}, not {0.5 / 0.7:.4f}")
+        lag, corr, gain, _, _ = compare(read(stereo, 1), read(alone), out=quiet)
+        check(lag == late and corr > 0.999 and abs(gain - 1 / 0.7) < 0.01,
+              f"channel 1 alone: lag {lag}, correlation {corr:.4f}, gain {gain:.4f}")
+        _, corr, _, _, _ = compare(read(stereo, 0), read(alone), out=quiet)
+        check(abs(corr) < 0.2, f"channel 0 against the voice alone: correlation {corr:.3f}")
+        check(read(stereo, 1).name.endswith("(channel 1 of 2)") and read(stereo, "sum").name.endswith("(2 channels summed)"),
+              "the WAV's name says which channels")
+        try:
+            read(stereo, 2)
+            check(False, "channel 2 of a 2-channel WAV was read")
+        except SystemExit as e:
+            check("channels 0 to 1" in str(e), f"channel 2 of 2: {e}")
+        check(read(wav, 1).name == wav, "a mono WAV with --channels 1 isn't read as it is")
     if fails:
         for f in fails:
             print("samplecmp self-test: FAIL:", f)
@@ -447,14 +524,16 @@ def main():
     ap.add_argument("--min-corr", type=float, help="exit 1 if the correlation is under this")
     ap.add_argument("--silence", type=float, default=-80.0, metavar="DBFS",
                     help="a run under this RMS after the high-pass is silent (default -80)")
+    ap.add_argument("--channels", type=channels_arg, default="mean", metavar="MODE",
+                    help="a WAV's channels as one: mean (default), sum, or a channel's number from 0")
     ap.add_argument("--self-test", action="store_true", help="check this tool on made-up sound, and exit")
     a = ap.parse_args()
     if a.self_test:
         return self_test()
     if not a.mame or not a.cart:
         ap.error("MAME's file and the cart's")
-    _, corr, _, _, silent = compare(read(a.mame), read(a.cart), a.at, a.hp, a.skip, tuple(a.window) if a.window else None, a.max_lag,
-                                    silence=a.silence)
+    _, corr, _, _, silent = compare(read(a.mame, a.channels), read(a.cart, a.channels), a.at, a.hp, a.skip,
+                                    tuple(a.window) if a.window else None, a.max_lag, silence=a.silence)
     return verdict(corr, silent, a.min_corr)
 
 

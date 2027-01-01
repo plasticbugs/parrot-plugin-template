@@ -24,6 +24,7 @@ tools/loudness.sh src 30 "300:key=1 400:key="   # how loud: OK or FAIL next to c
 python3 tools/wavlevel.py cart.wav plugin.wav   # how loud, next to a cartridge you recorded
 python3 tools/listlevel.py lists.bin             # how loud, without MAME's BIOS
 python3 tools/mksamples.py song.wav -o song.bin  # a recording for the cart: read docs/sampled-sound.md first
+python3 tools/listflips.py lists.bin             # new pictures, in all and each second
 python3 tools/armcount/armcount.py bench.elf    # fast enough on the cart's M33 (docs/testing.md)
 python3 .claude/skills/parrot-cart-plugin/scripts/check-release.py         # before a release
 ```

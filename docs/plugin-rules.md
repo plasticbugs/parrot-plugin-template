@@ -172,7 +172,10 @@ the file in its launch block (`examples/open-file`).
 - `FILE_ICON` is the icon those files get in the menu (`docs/icons.md`).
 - A plugin with no extensions runs on its own. The menu lists it on
   Home with the other apps (in Apps, or in the group of the folder it's
-  in, such as `/PLUGINS/GAMES`), and A starts it. An older menu starts
+  in, such as `/PLUGINS/ARCADE`), and A starts it. The cart's own
+  plugins are loose in `/PLUGINS` (Apps), in `/PLUGINS/ARCADE` (arcade
+  games) or in `/PLUGINS/SYSTEMS` (other machines' emulators), and a
+  plugin's README says which (`docs/getting-started.md`). An older menu starts
   every plugin from its Plugins page instead.
 - A plugin with extensions starts only with one of its files, unless it
   also has `USES standalone`. Then it is listed with the apps too and can

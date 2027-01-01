@@ -118,7 +118,10 @@ tools/new-plugin.py --name "Star Sweeper" --by "Ann Lee" --id annlee.starsweeper
   any plugin (it runs, RESET gets back to the menu, the card stays
   clean). They're named after the `.CVP` (`SWEEPER.CVP`: `sweeper`,
   `sweeper-usb`, `sweeper-card`). Add your plugin's own expectations to
-  them as you go.
+  them as you go. The Build workflow runs `test/run.sh --plugin`, the
+  tests in the plugin's part of `test/run.sh` under any name, so tests
+  you replace them with need no change there; change `sim/test.sh`'s
+  part to match (`docs/testing.md`).
 - `--git` runs `git init` (unless the folder is a repository already)
   and commits the new plugin, so the user's first change has something
   to diff against. It uses their git name and email (`git config
@@ -184,7 +187,8 @@ ninja -C build        # the last line names the .CVP, its version and its size
 `test/run.sh NAME` runs the plugin against models of the console, the
 card and USB, then plays what it sent to the real Z80 kernel in MAME and
 compares pictures pixel for pixel (`docs/testing.md`). A plugin made by
-`new-plugin.py` already has its block in `test/run.sh`. Without MAME,
+`new-plugin.py` already has its block in `test/run.sh`, and
+`test/run.sh --plugin` runs all of the plugin's. Without MAME,
 `NO_MAME=1 test/run.sh NAME` runs the rest. If you run MAME yourself,
 keep it headless the way `tools/mame-replay.sh` does. The MAME step
 needs the ColecoVision BIOS, `coleco.zip`, which the kit can't include.
@@ -195,7 +199,10 @@ When it works in the simulator, give the user `sim/run.sh src` (or
 `sim/lua.sh src/main.lua --run`) to play it themselves with the keyboard
 or a pad, and the `.CVP` to copy into `/PLUGINS` on the card. An arcade
 game goes in `/PLUGINS/ARCADE`, where the cart's other arcade plugins
-are, so they share the ARCADE row on Home. To hand over a build, lay it
+are, so they share the ARCADE row on Home, and an emulator of another
+console or computer goes in `/PLUGINS/SYSTEMS`. Anything else (a tool,
+a game of its own) stays loose in `/PLUGINS`, in Apps. Say which in the
+README. To hand over a build, lay it
 out like the card in a folder of its own: `PLUGINS/ARCADE/GAME.CVP`, the
 files it reads in its `HOME` folder if the user gave you theirs, a
 `SHA256SUMS`, and a short text of what to copy and what to try.
@@ -298,9 +305,9 @@ won't forgive. Each one has a reason.
 
 ## Pictures and sound
 
-- The visible area is about 240 of the 256 pixels across on most TVs,
-  so keep text and controls at least 8 pixels from the left and right
-  edges.
+- A TV may hide up to about 15 of the 256 pixels at each side (none of
+  the 192 lines), so keep text and controls at least 16 pixels from the
+  left and right edges (`references/porting.md`, "The picture").
 - `cvs_line()` and `canvas_text()` use an 8x8 font (`font8.h`) that has
   upper case, digits and some punctuation, ASCII 32 to 95. These aren't
   in it and draw as `?`: `" $ % ; < = > @ [ \ ] ^`. Write `'` for a

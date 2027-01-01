@@ -140,6 +140,18 @@ with runs of the picture between them to fill the time. `lib/arcade`
 builds such lists for an arcade plugin, with the picture and the DAC
 (its README).
 
+A back-to-back list may write registers in its blank part: a register
+is safe wherever the beam is, and costs 114 cycles. Its first sample
+then waits for them (`arc_pcm_list_regs()`). A register write shows from
+the line the beam is on, so a change can tear one TV frame.
+
+Going back to plain lists: the first list after the samples starts
+straight after the last one, not in the vertical blank, and if it runs
+over the NMI the next starts straight after it too. So make the two
+lists after the samples sound only, with an empty blank part
+(`arc_list_after()`); the next one starts at an NMI as a plain list
+should. `lib/arcade`'s screen does this itself.
+
 How long to make a list: count its commands by the header's costs, from
 its first command. MAME 0.288 runs a sound byte a cycle faster than the
 header counts, and the kernel takes 459 cycles between back-to-back
@@ -213,6 +225,33 @@ picture.
   as the emulator draws, or only the columns that changed
   (`nescv_band_cols()`), and build it with `NESCV_FAST_KEYS`. It's LGPL
   2.1, so a plugin that uses it credits it and links to its source.
+- **Another chip's pixels at another width**: a machine whose video
+  chip's pixels are wider or narrower than the TMS9918's can still go
+  through `lib/nescv`, as a bitmap. Make each band of 8 lines 256 of the
+  console's pixels wide yourself, at whatever scale fits, in the
+  console's colours, and give it to `nescv_band(e, row, band, 256,
+  NULL)` (`NULL`: the bytes are already the console's colours, the
+  faster path); nescv picks two colours a run and keeps its cell cache
+  as for tiles. The Intellivision's STIC has 160 pixels at 3.58 MHz to
+  the TMS9918's 5.37, so each pair of its pixels is three of the
+  console's (the first twice): 240 wide at x 8-247, its lines one to
+  one, with the border's colour in the 8 columns at each side. Where
+  the two grids meet unevenly, a cell holds parts of two of the chip's
+  tiles, so it repeats less often than the chip's own tiles do and the
+  cache gets fewer hits: watch `e->stats.uploads` and `hits` on a busy
+  screen.
+- **The TV's edges**: nothing in the kit measures how much of the
+  picture a TV hides, so these are the broadcast numbers. The console's
+  256 pixels take 47.7 us of a line's 52.6 us of picture (its pixel is
+  5.37 MHz), with a border of about 13 pixels on each side. A set that
+  shows the "action safe" 90% hides 5% at each side: about 14 pixels,
+  all border, so nothing of the 256 is lost. A set that shows only the
+  "title safe" 80% hides 10%, which takes about 15 of the 256 at each
+  side. Top to bottom, the border (27 lines above, 24 below) covers
+  even that. So keep text, scores and anything to read at least 16
+  pixels from the left and right edges (x 16-239), and let a play field
+  run to the edges, where an old set may cut a few pixels. Check on a
+  real TV.
 - **Height**: games draw 224 to 288 lines and the TV shows 192. Scaling
   the whole picture by 3/4 often fits it with nothing cut off, and the
   SDK does it: `cvscale34()` in `cvscale.h`, built into every frame
@@ -443,10 +482,15 @@ their READMEs have the code a board needs.
 - **The sound.** `lib/ay2sn` turns the machine's chips into the frame's
   SN76489 bytes: an MSX's AY and SCC, or what a ColecoVision game writes
   to its SN76489 with the Super Game Module's AY on top, on the one chip
-  the console has. It works once a frame, so samples played through the
-  volume registers (speech, drums) are lost. For those, the sample path
-  above ("The sound") needs lists back to back, which `mirror_frame()`
-  doesn't make yet.
+  the console has, and an Intellivision's AY-3-8914 (`ay2sn_8914()`). It
+  works once a frame, so samples played through the volume registers
+  (speech, drums) are lost. `lib/volpcm` follows those volumes and makes
+  them samples, and `lib/sp0256` is a speech card's chip. Either plays in
+  lists back to back (above, "Lists back to back"), with the picture
+  between the samples: `mirror_pcm_list()` (`tms9918/mirrorpcm.h`) while
+  they play, then two `arc_list_after()` lists, then `mirror_frame()`
+  again. A list with samples carries about a third of a plain list's
+  video RAM. `lib/nescv` does the same with `-DNESCV_PCM`.
 - **MAME's drivers**, at 0.288 (`tools/mame-src.sh get PATH`):
   - `src/mame/coleco/coleco.cpp`: the BIOS at `0000`-`1FFF`, 1K of RAM
     at `6000` mirrored to `7FFF`, the cartridge from `8000`; ports `80`
@@ -911,7 +955,8 @@ an `item` for a member), so a difference shows the frame it starts.
   compare the part before the first colon (`grep -v '^--'
   trace-maincpu.txt | cut -d: -f1`), from the frame the compare says
   first differs. The first different line is the bug. `-dasm TAG FIRST
-  LAST` adds MAME's disassembly of that CPU.
+  LAST` adds MAME's disassembly of that CPU. Give it the compare's
+  `-media`, `-lua` and `-cfg` too, or its run goes another way.
 - **Compare**: `tools/mame-compare` (its README). A description file
   names the CPUs' registers, the memory ranges and shares to dump at
   each VBLANK, the inputs a script can press, and the addresses whose
@@ -970,12 +1015,16 @@ MAME's own tools have pitfalls:
 | `focus TAG` doesn't change the CPU `dasm` reads. It makes the debugger ignore every other CPU, so their traces stop | never use `focus`; give `dasm` its CPU: `dasm FILE,ADDR,LENGTH,1,:audiocpu` |
 | The debugger reads numbers as hex, and a bare one can be a register (`A`, `BC`) | write `0x10` or `#16` |
 | `screen:pixels()` in frame n's `frame_done` is the picture drawn in frame n-1, not the one frame n just drew (the screen swaps its two bitmaps at the VBLANK) | write the model's picture a frame late: keep two, and write the one before (`tools/mame-compare/README.md`, "The files") |
+| A driver that makes its picture in a buffer of its own at an interrupt, which `screen_update` only copies (MAME's `intv`), is a frame further behind: frame n's `pixels()` is the picture from the interrupt before frame n-1 | write the model's picture two frames late (`tools/mame-compare/README.md`, "The files") |
 | `screen:pixels()` looks the bitmap's pens up in the palette as it is when it's called, so frame n's picture is frame n-1's pens in frame n's colours | compare a model's picture made the same way: the last bitmap's pens through the palette as it is now |
 | MAME's ColecoVision frame is 59,736.0056 Z80 cycles, so after 180 frames or so a model running 59,736 a frame is a cycle early | work out frame_done (the VBLANK) and F in attoseconds as MAME does (`tools/mame-compare/README.md`, "Frame timing") |
 | A ROT180 or ROT90 game's `.pix` pictures are the bitmap before MAME turns it | `pix2png.py` and `png256.py` turn them by `mame.rot`; `mc_pix_rot()` writes one for a model's `.pix`, and `--rot` overrides |
 | The MCS-48's Lua state has no PSW | read it from the debugger's trace, or leave it out of the dump |
 | An input set in frame n's `frame_done` is first read in frame n+1 | apply frame n's events after the model runs frame n (`mame_compare.h`); `frames_by_time` numbers frames by machine time when the script starts late |
 | With `-debug`, `frame_done` runs once more, at time 0, before the first frame | don't count it (`dump.lua` doesn't) |
+| A software list's name as the medium (`-media cart pitfall`) needs MAME's `hash/` folder, and `-noreadconfig` keeps `mame.ini`'s path out, so MAME says "Unable to load image" | `mame-dump.sh -hash DIR` (Homebrew's `$(brew --prefix)/share/mame/hash`, or `tools/mame-src.sh get hash/LIST.xml`) |
+| A board needs something MAME's driver lacks (a 4 MB MegaCart's banks, Cartridge Reset at power on) | a Lua script of your own, `mame-dump.sh -lua FILE`: its `frame(n)` runs at each frame's end in step with the dump (`tools/mame-compare/README.md`, "Scripts of your own") |
+| The plugin's machine starts some TV frames after the console, so the plugin's frames and MAME's don't line up | the plugin prints the TV frame its machine starts in (`cvf_frames()`), and `tools/pcscript.py --shift` moves the script's words by it (`tools/mame-compare/README.md`, "The input script") |
 | An `-autoboot_script` runs again on a soft reset | guard its setup with a global (`if not _G.done then _G.done = true ... end`); `dump.lua` does |
 | Not every address space or share has `read_range` | use it where there is one (the same bytes as `read_u8`), and `read_u8` otherwise, as `dump.lua` does |
 | MAME stops in the middle of an instruction at a frame's end, so two dumps can differ for one frame | fail a compare only when a difference lasts two frames or more |
@@ -983,6 +1032,7 @@ MAME's own tools have pitfalls:
 | A Lua tap (`install_write_tap`) or frame notifier (`emu.add_machine_frame_notifier`) held only in a local stops after a while, at no particular frame (in Popeye: after 205 writes, or 101 frames). MAME removes it when Lua's collector takes the object it returned | keep every tap and subscription in a global table. `emu.register_frame_done` keeps its own function. `dump.lua` does both |
 | `manager.machine.devices[":palette"]` has no colours | the palette is `manager.machine.palettes[":palette"]` (`pen_color`, `indirect_color`, `entries`). Dump it with a `palette` line |
 | Scroll, flip, the palette bank, and RAM the CPU writes through a handler (Popeye's `m_background_ram`) are the driver's members, not memory shares, so a `share` or `range` line can't dump them | dump them with `item "name" : m_member FIRST LAST [BYTES]`, after listing the names with `devices[":"].items` and `emu.item(i).size` and `.count`. For RAM nothing can read back, add a `rebuilt` line from a `tap` (or `compare.py --rebuild`), with `mc_written_t` in the model (`tools/mame-compare/README.md`) |
+| Some machines give Lua no save items (MAME's `intvoice` and `intvecs` list none, where `intv` has `m_ram8` and `m_ram16`), and a `range` line on a bus 16 bits a word (the CP1610's) reads each word's high byte only | read the RAM with `read_u16` in a script of your own (`mame-dump.sh -lua`), in its `frame(n)`, into a file beside the dump, and compare the model's with it (`tools/mame-compare/README.md`, "State that isn't in a memory share") |
 
 To look at pictures, `tools/png256.py side OUT.png mame.png plugin.png`
 puts two side by side with a third panel marking where they differ,
@@ -1130,7 +1180,10 @@ mame.wav cart.s16`, where `mame.wav` is MAME's `-wavwrite` and
 gives both levels, the lag, the correlation and how far the difference
 is under MAME's. Popeye's are 0.977 and 13.4 dB. Two runs silent all
 through, such as an attract mode, count as a match. If only one is
-silent, it fails.
+silent, it fails. It averages a WAV's channels. MAME gives each speaker
+its own, so for a machine with a speaker for each sound (`intvoice`:
+the Intellivision on channel 0, the Intellivoice on 1) give
+`--channels sum` for the mix, or `--channels 1` for the voice alone.
 
 A Namco board's wavetable chip (the 3-voice WSG of Pac-Man and Galaga,
 Mappy's 15XX, Rolling Thunder's CUS30) is `lib/wsg`. Give it each
@@ -1424,6 +1477,18 @@ Guard the attribute as `lib/` does, so the same file builds for the Mac
 #define GAME_HOT
 #endif
 ```
+
+A CPU core's size depends on what GCC inlines. MAME's cores have a
+function an instruction and an opcode switch that calls them; at `-O3`
+GCC inlines each into each of its cases, and a CP1610 with 1,024 cases
+came to 139 KB of code, which left the plugin 99 KB over its RAM.
+Marked `__attribute__((noinline, noclone))`, each instruction's function
+is there once, and the switch calls it with its registers: the core
+came to 27 KB, and as the CPU is a small part of each frame's time the
+speed didn't show (`lib/cp1610` has it as a macro, `CP1610_INLINE`).
+`arm-none-eabi-nm -S --size-sort` on the ELF shows a core grown this
+way: one huge function (the opcode switch) and few small ones. A hot
+instruction or two can keep `inline` when armcount says they matter.
 
 A CPU core written as a template, which the board's `.c` file includes
 with its own macros (as `lib/z80/z80.c` and `lib/mb88/mb88.c` are), is

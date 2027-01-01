@@ -193,7 +193,8 @@ static inline unsigned mc_apply(unsigned held, unsigned masks, unsigned v) {
 // ---- lists.bin: a frame plugin's lists, from a model that runs the plugin's
 // own machine and mirror (lib/tms9918's mirror_frame) a frame at a time, for
 // tools/mame-replay.sh (the lists played to the SDK's real frame kernel in
-// MAME: the console's picture and sound) and tools/listlevel.py (how loud).
+// MAME: the console's picture and sound), tools/listlevel.py (how loud) and
+// tools/listflips.py (new pictures a second).
 // A record a list, as test/host/host.c writes them: 'F' (the frame
 // kernel's), 1 if the plugin has CONTROLLER2 (the replay then answers the
 // kernel's reads of controller 2), 0 (the screen kernel's sequence), the list's length

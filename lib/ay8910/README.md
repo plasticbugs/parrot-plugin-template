@@ -438,7 +438,8 @@ tools/samplecmp.py mame.wav model.f32@48000 --at 12000  # a model's own output, 
 tools/samplecmp.py --self-test
 ```
 
-It reads WAV files (16-bit or float, channels averaged), raw `int16`
+It reads WAV files (16-bit or float, channels averaged, added with
+`--channels sum`, or one alone with `--channels N`), raw `int16`
 (`.s16`, at the cart's rate unless `@RATE` says) and raw `float32`
 (`.f32@RATE`). It averages the faster one over each of the slower one's
 samples, takes both through a 20 Hz high-pass, finds how late the cart
