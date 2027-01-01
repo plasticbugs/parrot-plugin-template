@@ -1634,7 +1634,7 @@ def readme_lua(p, cart):
             "```sh", "cmake -B build -G Ninja \\", "  -DPICO_SDK_PATH=$HOME/pico-sdk", "ninja -C build", "```", "",
             f"- `sim/lua.sh src` plays it in a window, with sound and controls, and a separate card folder "
             f"(`build-sim/`, with `{p.home}` in it)",
-            f"- `test/run.sh {' '.join(p.ci_tests())}` plays it on a model of the console, with a card and without "
+            "- `test/run.sh --plugin` plays it on a model of the console, with a card and without "
             "one, and `sim/test.sh` does the same in the simulator (docs/testing.md)",
             "- docs/getting-started.md: installing the tools, and using the card",
             "- docs/release-checklist.md: what to check before you tag a release", ""]
