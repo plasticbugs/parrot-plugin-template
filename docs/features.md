@@ -32,6 +32,8 @@ The new plugin leaves out the kit's `examples/`, unless you add
 | `MIDI_TIMED` | nothing (MIDI sent on time, with `MIDI_IN` or `MIDI_OUT`) | | |
 | `PSRAM` | nothing (it's the cart's 8 MB PSRAM) | | psram |
 | `CARD` | nothing (it's the SD card, for files and saves) | | |
+| `NET` | a Parrot Wi-Fi adapter: a Raspberry Pi Pico 2 W running `PARROTWIFI.UF2` | host | usb-host |
+| `PICO_UF2` | a Raspberry Pi Pico 2 in its USB bootloader, to put a firmware on it | host | usb-host |
 
 `tools/new-plugin.py --name "Feature Test" --by You --features all`
 makes a plugin with every feature turned on and every input shown on the
@@ -41,7 +43,7 @@ TV. It's a quick way to try a pad, a hub or a keyboard on the console.
 
 The cart's USB port works as either a host or a device.
 
-- As a host, it's for `PADS`, `KEYBOARD`, `MOUSE` and `MIDI_IN`. The
+- As a host, it's for `PADS`, `KEYBOARD`, `MOUSE`, `MIDI_IN`, `NET` and `PICO_UF2`. The
   cart can't power what's plugged in, so put a powered USB hub between
   the devices and the cart. A hub can take several devices at once, such
   as two pads, a keyboard, a mouse and a MIDI keyboard together. The SDK
@@ -373,6 +375,201 @@ whose exit function runs past its time. A plugin made by
 `tools/new-plugin.py` with saves writes its save at the start and in its
 `save_on_exit()`.
 
+### Wi-Fi: `NET`
+
+`NET` gets files from the internet through a Parrot Wi-Fi adapter: a
+Raspberry Pi Pico 2 W running `PARROTWIFI.UF2` (the parrot-wifi
+repository), plugged into the powered hub. The adapter joins the Wi-Fi,
+does the HTTPS and checks the certificates. It keeps the network's
+password in its own flash, never on the card. With `CARD` too,
+`cvnet_get_file()` downloads into a file on the card.
+
+```cmake
+cvcart_features(myplugin NET CARD)
+```
+
+```c
+#include "cvnet.h"
+
+cvusb_start();
+for (;;) {
+    cvusb_task();
+    cvnet_poll();                       // every pass: the adapter's answers
+    if (!cvnet_adapter()) ...           // "Plug in the Wi-Fi adapter."
+    cvnet_wifi_t w;
+    cvnet_wifi(&w);                     // w.state: CVNET_WIFI_ONLINE, ...; w.ssid, w.saved
+    cvnet_scan();                       // then cvnet_scan_list(nets, max)
+    cvnet_join(ssid, password, true);   // true: the adapter saves it
+    cvnet_get(url, fn, ctx, max);       // the body to fn, a piece at a time
+    cvnet_get_file(url, &fs, "/PLUGINS", "X.CVP.PART", size, sha256);
+    cvnet_job_t job;
+    int r = cvnet_job(&job);            // CVNET_BUSY, then 0 or a CVNET_E_ code
+    cvnet_words(r, &job);               // plain words for the screen
+}
+```
+
+- One request runs at a time. Each call returns at once, and
+  `cvnet_job()` says when the request has ended and how. `job.got` and
+  `job.length` give a download's progress.
+- `cvnet_get_file()` makes the file at its full size first, writes the
+  body into it, then reads it back from the card and checks its SHA-256
+  against the body's and the one you give it. If anything fails, it
+  deletes the file. So download to a name of its own, and put the file
+  in place only after it succeeded. On FAT16 and FAT32 the card's file
+  system makes a file of 256 clusters at most (1 MB with 4K clusters,
+  8 MB with the 32K clusters most cards have). A bigger file fails with
+  `CVNET_E_FULL`. exFAT has no such limit.
+- The adapter sends a body only as fast as the plugin takes it, so a slow
+  card loses nothing.
+- If the adapter is pulled out, the request ends with `CVNET_E_LOST`, and
+  `cvnet_adapter()` is true again when it's back.
+- The adapter follows redirects (never from https to http) and checks
+  certificates against the roots built into it. It has no clock, so a
+  certificate that expired before the adapter's firmware was built is
+  refused, and the start dates aren't checked.
+
+The Updates app (parrot-plugin-updates) uses all of it: the Wi-Fi setup
+screen, the registry, and downloads that survive a pulled cable or a
+power cut.
+
+Parrot Wi-Fi 0.2.0 and later speak protocol 2, which `cvnet.c` asks for
+(an older adapter gets protocol 1, and the calls below end with
+`CVNET_E_OLD`):
+
+```c
+cvnet_adapter_features();               // CVNET_FEAT_SETUP, CVNET_FEAT_BOOTSEL, CVNET_FEAT_NO_RADIO
+cvnet_setup_start();                    // the adapter's own Wi-Fi network, for a phone
+cvnet_setup_t su;
+cvnet_setup(&su);                       // su.network, su.password: show them, and a QR code
+                                        // su.phase: WAITING, PHONE, PAGE, JOINING, ONLINE, FAILED
+cvnet_setup_stop();
+cvnet_bootsel();                        // the adapter restarts in its USB bootloader
+```
+
+- Setup mode is how a person picks the network from a phone. The phone
+  joins the adapter's network (the QR code `WIFI:T:WPA;S:<network>;P:<password>;;`
+  does it), its sign-in page opens, and the person picks the network and
+  types its password there. That password goes to the adapter and
+  nowhere else. The plugin follows along with `cvnet_setup()`. Setup
+  stops 10 seconds after the adapter is online.
+- Most phones open the page by themselves. An iPhone that joined from
+  its camera doesn't: iOS shows it once the Wi-Fi page in Settings is
+  opened. So in phase `PHONE` show the page's address,
+  `http://<su.page>/`, as a second QR code, and say to tap the network
+  in the phone's Wi-Fi settings.
+- `CVNET_FEAT_NO_RADIO`: the Pico is a Pico 2, not a Pico 2 W. Say that
+  a Pico 2 W is needed.
+
+#### FujiNet and TNFS
+
+From Parrot Wi-Fi 0.2.1 the adapter is also FujiNet's network device and
+reads TNFS servers (`CVNET_FEAT_FUJI`, `CVNET_FEAT_TNFS`). A lobby can
+fetch FujiNet games to the card and have the menu start one, and an
+emulator can be a FujiNet for the machine it runs.
+
+```c
+if (cvnet_adapter_features() & CVNET_FEAT_TNFS) ...      // else "The adapter needs an update."
+cvnet_stat("tnfs://apps.irata.online/fujiblast/coleco/fujiblst.col");
+cvnet_stat_t st;
+cvnet_stat_result(&st);                 // after cvnet_job() == 0: st.size, st.modified
+cvnet_get_file(url, &fs, "/FujiNet/ColecoVision", "fujiblst.new", st.size, NULL);   // the folder made first (fs_mkdir)
+cvak_write(&fs, sec, CVAK_LOBBY_CREATOR, CVAK_LOBBY_APP, CVAK_KEY_NAME, name, n);    // cvappkey.h: an app key
+cvk_menu_start("/FujiNet/ColecoVision/fujiblst.col", "Couldn't start FujiBlast");    // the menu starts it (firmware 1.26)
+cvnet_fuji(&t, data, sizeof data);      // one transaction for N1-N8 ($71-$78), then cvnet_fuji_answer()
+```
+
+- A TNFS server that says no ends the request with `CVNET_E_ADAPTER`,
+  `job.why` = `CVNET_GET_TNFS` and `job.http` = its TNFS error (2: no
+  such file).
+- App keys are files, `/FujiNet/Settings/CCCCAAKK.key`. The cart's
+  ColecoVision player reads and writes the same ones for the games.
+- The player's name, the lobby's key (`CVAK_KEY_NAME`), is 2 to 8
+  letters A-Z and digits 0-9, as FujiNet's game lobby READMEs say
+  (fujinet-lobby: "2-8 letters or digits"). `lib/textline` types one in.
+
+From Parrot Wi-Fi 0.2.2 a plugin can list a TNFS server's folder, read
+the Wi-Fi's details and turn the radio's power save off:
+
+```c
+if (cvnet_adapter_features() & CVNET_FEAT_TNFS_DIR) ...
+cvnet_dir_open("tnfs://apps.irata.online/fujiblast/");   // then cvnet_job() == 0
+cvnet_dir_t d;
+cvnet_dir_opened(&d);                   // d.extended (sorted, folders first), d.count (0xFFFF: not known)
+cvnet_dir_read(buf, sizeof buf, 16);    // up to 16 entries into buf (CVNET_DIR_BUF_MIN or more), then cvnet_job()
+cvnet_dirent_t e;
+while (cvnet_dir_next(&e)) ...          // e.name, e.size, e.modified, e.flags & CVNET_DIR_FOLDER
+cvnet_dir_end();                        // that batch was the last: else cvnet_dir_read() again
+cvnet_dir_close();
+static cvnet_wifi_info_t i;
+cvnet_wifi_info(&i);                    // a request: once cvnet_job() == 0, i.known, then i.ip, i.gateway, i.dns, i.bssid
+cvnet_power_save(false);                // CVNET_FEAT_POWER: the radio awake, for a game's quick answers
+```
+
+- One folder is open at a time, and a new `cvnet_dir_open()` closes the
+  old. Close it when you're done.
+- Until the adapter is online, `cvnet_wifi_info()` says `known` false:
+  show "not known yet", not zeros. `i.mac` is the Pico's own, always.
+- Power save off draws more current from the hub, and lasts until the
+  plugin ends (the next one starts with it on). Leave it on for
+  downloads. It matters for a game sending a packet every frame: with it
+  on, a round trip takes 20 to 150 ms.
+
+#### Where a plugin may write
+
+A plugin with `NET` writes in its own folder (its `HOME`) and in
+FujiNet's folders, and nowhere else on the card:
+
+- `/FujiNet/Settings`: app keys (`cvappkey.h`)
+- `/FujiNet/ColecoVision`: ColecoVision games it fetches
+- `/FujiNet/<system>`, the system's name as the menu shows its folder,
+  such as `/FujiNet/Atari 800`: another system's games, for its emulator
+
+Fetch to a name of its own and rename it into place once it's whole, so
+a pulled cable leaves no half a game under the game's name.
+- `cvk_menu_start()` (`cvf_menu_start()` for a frame plugin) returns false
+  with a menu older than 1.26: `cvl_menu_starts(CVL_BLOCK)` tells you
+  first, so you can say the firmware needs an update.
+- The SDK README's "FujiNet" section
+  (`sdk/firmware/revc/sdk/README.md`) has the whole of it: the limits, the
+  errors, the folders, and how an emulator passes its machine's
+  transactions on. `test/fujinet` runs all of it on the models, with a
+  TNFS server and a card image (`docs/testing.md`).
+
+### A Pico's firmware: `PICO_UF2`
+
+`PICO_UF2` writes a UF2 to a Raspberry Pi Pico 2 in its USB bootloader
+on the hub, with no computer. It is how Online Updater makes a new Pico
+2 W into a Wi-Fi adapter, and updates one after `cvnet_bootsel()`.
+
+```cmake
+cvcart_features(myplugin PICO_UF2 NET CARD)
+```
+
+```c
+#include "cvpico.h"
+
+cvpico_poll();                          // every pass
+if (cvpico_state() == CVPICO_READY)     // a Pico 2's bootloader, checked
+    cvpico_write(nblocks, reader, ctx); // reader(ctx, first, count, buf): the UF2's blocks
+cvpico_written();                       // blocks written so far
+cvpico_words(cvpico_state());           // plain words for the screen
+```
+
+- Nothing else is written to. The drive must be Raspberry Pi's RP2350
+  bootloader (2E8A:000F) and its INFO_UF2.TXT must say RP2350. An RP2040
+  Pico is left alone (`CVPICO_RP2040`).
+- Only Raspberry Pi's bootloaders are set up as drives at all. A USB
+  stick or a hub's card reader isn't touched: a card reader can stay
+  "not ready" for ever, and the cart's USB sets up one device at a time,
+  so nothing after it on the hub would ever be found.
+- `cvpico_usb_list()` lists the devices on the hub (VID:PID, port, set up
+  or not), for a diagnostic page.
+- Each block is checked to be a UF2 block for an RP2350 before it goes.
+  A reader can return false to stop (hold back the last block if the
+  file's SHA-256 didn't match: the Pico only restarts when it has them all).
+- `CVPICO_LOST`: the Pico was pulled out partway. It stays in its
+  bootloader, so plug it in again, `cvpico_again()`, and write again.
+
 ## What it costs
 
 A plugin runs from the cart's RAM, which is about 500 KB, so its code
@@ -389,6 +586,9 @@ uses RAM too. Here's what each feature adds to a plugin with no features
 | `MIDI_OUT` | 11.7K | 6.9K |
 | `PADS MIDI_OUT` | 42.0K | 14.0K |
 | all five USB features | 46.0K | 15.2K |
+| `NET` | 24.7K | 14.6K |
+| `NET`, added to `PADS` | 8.5K | 11.3K |
+| `NET CARD`, added to `CARD` | 25.8K | 15.3K |
 
 Most of that is the USB host code, which the host features share, so
 each one after the first adds only a few KB. The SDK builds its USB code
@@ -412,15 +612,30 @@ model of the console and the USB port. It reads `cvcart_features()` from
 | `mouse=40,20,1,1` | a mouse, with dx, dy, buttons and wheel |
 | `midiin=90,3C,64` | MIDI coming in |
 | `computer=0`, `computer=ask` | no computer on the port, or one that asks its user first |
+| `net=off`, `net=on` | the Wi-Fi adapter pulled out, and plugged in again |
+| `pico=boot`, `pico=wrong`, `pico=rp2040`, `pico=off` | a Pico in its USB bootloader (`PICO_UF2`), a drive that isn't one, an RP2040, or none |
+| `stick=on`, `stick=off` | a USB stick, which is left alone (never set up as a drive) |
+
+For `NET`, a model of the adapter stands in for it (`test/wifi`, its
+README says how): `PC_NET=net.sock` connects the console's model to it.
+Its Wi-Fi networks are pretend ones, and it fetches from your computer,
+only from 127.0.0.1 unless you allow a host. `--map` points a site's URLs
+at a local copy of it.
 
 The simulator (docs/simulator.md) reads `cvcart_features()` too, and
 gives the plugin your computer's game pads, keyboard, mouse and MIDI
-ports.
+ports, and the adapter's model with `PC_NET`.
 
 The model can't check real devices, a real hub or a real computer, so
 try those on a console.
 
 ## Not here yet
+
+- More than one Wi-Fi adapter, or uploads over HTTP (`NET` fetches;
+  FujiNet's units send and receive).
+- A clock: the adapter doesn't know the time yet.
+- UDP to and from the plugin itself, for a network game. FujiNet's
+  units carry UDP for the machine an emulator runs.
 
 - Keyboards and mice in report protocol. They're read in the simpler
   boot protocol, so a keyboard's media keys and a mouse's extra buttons

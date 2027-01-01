@@ -93,7 +93,7 @@ jobs:
 
       - name: The models alone, for the simulator's pictures to match
         if: runner.os != 'Windows'
-        run: NO_MAME=1 test/run.sh --plugin screen sound usb-gamepad usb-keyboard-mouse usb-midi-out frames samples back-to-back two-controllers psram vdp usb midi-timed font timers leave vendor
+        run: NO_MAME=1 test/run.sh --plugin screen sound usb-gamepad usb-keyboard-mouse usb-midi-out frames samples back-to-back two-controllers psram vdp usb midi-timed net fujinet font timers leave vendor
 
       - name: The simulator, headless
         run: |

@@ -17,6 +17,11 @@
 //                  PC_LIGHT_OFF=1: the menu's Light setting is off. The block is
 //                  CVL_BLOCK too (include/host_cvl.h), for cvl_light_off(CVL_BLOCK)
 //   the inputs     PC_SCRIPT, below
+//   Wi-Fi (NET)    PC_NET=PATH: a Parrot Wi-Fi adapter, as test/wifi's model
+//                  of it listening on the Unix socket PATH ("NET" below)
+//   a Pico's UF2   PC_PICO=boot|wrong|rp2040, PC_STICK=1, PC_NET_AFTER=PATH:
+//   (PICO_UF2)     drives on the hub ("PICO_UF2" below)
+//   power cuts     PC_CUT_WRITES=N: the power goes off after N card writes
 //
 // The clock moves on 100 us with each time_us_32() call and by what a sleep
 // or the card takes; the pico-sdk's alarms and repeating timers run on it
@@ -24,7 +29,9 @@
 //
 // It ends at PC_END milliseconds, as if RESET had been pressed, or when the
 // script holds both fire buttons and * (joy=fire+fire2 key=*), or a USB
-// pad's Select and Start (pad=minus+plus), for 2 seconds (cvhome.h). The
+// pad's Select and Start (pad=minus+plus), for 2 seconds (cvhome.h), or a
+// frame after cvk_menu_start() or cvf_menu_start() (the log names the game
+// the menu would start). The
 // plugin's exit function (cvk_on_exit, cvf_on_exit) runs then, as on the
 // cart, with its time on this clock: past it, the watchdog's reboot cuts it
 // off and the run fails. Then the screen
@@ -66,6 +73,9 @@
 //                      port is a host, from the computer when it is a device
 //   computer=0|1|ask   the USB port as a device: a computer is listening (1 from the start);
 //                      ask: one is there and asking its user, and never takes the cart
+//   net=off|on         the Wi-Fi adapter unplugged, and plugged in again (NET, with PC_NET)
+//   pico=boot|wrong|rp2040|off   a Pico in its USB bootloader plugged in, or pulled out (PICO_UF2)
+//   stick=on|off       a USB stick plugged in, or pulled out (PICO_UF2)
 //   snap=NAME          PC_OUT/NAME.png now
 //   simkey=... simpad=... and the other sim* words: the simulator's own (sim/input.c)
 // Each word is done at its millisecond, on the plugin's next SDK call after
@@ -115,6 +125,13 @@
 #include <signal.h>
 #include <unistd.h>
 #include <zlib.h>
+#include <errno.h>
+#ifndef _WIN32
+#include <poll.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <time.h>
+#endif
 
 #include "pico/stdlib.h"
 
@@ -130,6 +147,9 @@
 #include "cvtv.h"
 #include "cvusb.h"
 #include "cvusb_midi.h"
+#include "cvnet_pvt.h"
+#include "cvpico.h"
+#include "cvpico_pvt.h"
 #if CVUSB_MIDI_TIMED
 #include "cvmidiq.h"
 #endif
@@ -166,6 +186,7 @@ static int fails;
 static uint64_t t_task;        // the last cvk_task()/cvf_task(): see polled()
 static bool home_off;           // cvk_home(false) / cvf_home(false)
 static const char *end_why;     // the controllers' way back to the menu, if that ended it
+static uint64_t menu_start_at;   // cvk_menu_start()/cvf_menu_start(): when the console went home (0: not asked)
 static bool task_failed;
 static void console_step(void);
 
@@ -305,6 +326,349 @@ bool cancel_repeating_timer(repeating_timer_t *timer) {
     const bool was = timer_cancel(timer->alarm_id);
     timer->alarm_id = 0;
     return was;
+}
+
+// ---- NET: the Parrot Wi-Fi adapter (cvnet.h) ----------------------------------------
+// The SDK's cvnet.c runs here as it does on the cart. The adapter's USB
+// serial port (cvnet_pvt.h; cvusb_net.c on the cart) is a connection to a
+// model of the adapter: PC_NET=PATH, the Unix socket that test/wifi's
+// parrotwifi-model --socket PATH listens on (test/wifi/README.md). Without
+// PC_NET, or for a plugin without NET, no adapter is plugged in. In the
+// script, net=off unplugs it and net=on plugs it in again (a new
+// connection, as a replug is a new USB device to the cart).
+// The adapter's model works on this computer's clock, the console's model
+// on its own: while cvnet.c waits for an answer, a read waits up to 50 ms
+// (5 in the simulator) for one, and the console's clock moves on by as long
+// as it waited, so the cart's time limits mean what they do on the cart.
+#ifdef SIM_HOOKS
+#define NET_WAIT_MS 5
+#else
+#define NET_WAIT_MS 50
+#endif
+#ifndef MSG_NOSIGNAL
+#define MSG_NOSIGNAL 0
+#endif
+static int net_fd = -1;
+static uint32_t net_id, net_mounts;
+static bool net_unplugged, net_said;
+static bool net_bootsel;                // the plugin sent BOOTSEL: a hang-up now is the adapter restarting
+static bool pico_restarted;             // the bootloader had the whole UF2: PC_NET_AFTER's adapter
+static void pico_plug(const char *kind);
+
+static void net_close(const char *why) {
+    if (net_fd < 0) return;
+    close(net_fd);
+    net_fd = -1;
+    net_id = 0;
+    logline("net: %s", why);
+}
+
+#ifndef _WIN32
+static uint64_t real_us(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000u + (uint64_t)ts.tv_nsec / 1000u;
+}
+#endif
+
+static void net_plug(void) {
+#ifndef _WIN32
+    const char *path = getenv("PC_NET");
+    if (pico_restarted && getenv("PC_NET_AFTER") && *getenv("PC_NET_AFTER")) path = getenv("PC_NET_AFTER");
+    if (!CVUSB_NET || net_fd >= 0 || net_unplugged || !path || !*path) return;
+    struct sockaddr_un a;
+    memset(&a, 0, sizeof a);
+    a.sun_family = AF_UNIX;
+    if (strlen(path) >= sizeof a.sun_path) { fprintf(stderr, "PC_NET: %s is too long for a socket's path\n", path); exit(2); }
+    strcpy(a.sun_path, path);
+    const int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (fd < 0 || connect(fd, (struct sockaddr *)&a, sizeof a) < 0) {
+        if (fd >= 0) close(fd);
+        if (!net_said) logline("net: no adapter's model at PC_NET (%s)", path);
+        net_said = true;
+        return;
+    }
+#ifdef SO_NOSIGPIPE
+    const int one = 1;
+    setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one);
+#endif
+    fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
+    net_fd = fd;
+    net_id = ++net_mounts;
+    logline("net: the Wi-Fi adapter is plugged in");
+#endif
+}
+
+uint32_t cvnet_port_id(void) {
+    net_plug();
+    return net_id;
+}
+
+#ifndef _WIN32
+// PC_REALTIME=1: the console's clock goes no faster than this computer's, for
+// a test that acts from outside while the plugin waits on its own (a phone on
+// the adapter's setup page, test/wifi). Without it the model runs as fast as
+// it can, except while cvnet.c waits for an answer.
+static void realtime(void) {
+    static int on = -1;
+    static uint64_t real0, model0;
+    if (on < 0) {
+        on = getenv("PC_REALTIME") && atoi(getenv("PC_REALTIME"));
+        real0 = real_us();
+        model0 = now_us;
+    }
+    if (!on) return;
+    const uint64_t real = real_us() - real0, model = now_us - model0;
+    if (model > real + 1000) usleep((useconds_t)(model - real));
+}
+#endif
+
+int cvnet_port_read(uint8_t *buf, int max, bool waiting) {
+#ifndef _WIN32
+    realtime();
+    for (int pass = 0; net_fd >= 0 && max > 0; pass++) {
+        const ssize_t n = recv(net_fd, buf, (size_t)max, 0);
+        if (n > 0) return (int)n;
+        if (n == 0 && net_bootsel) {
+            // BOOTSEL: the adapter restarts in its USB bootloader, and is that drive now
+            net_close("the adapter restarted in its USB bootloader");
+            net_bootsel = false;
+            net_unplugged = true;       // (the model's socket would take the old adapter back)
+            pico_plug("boot");
+            return 0;
+        }
+        if (n == 0) { net_close("the adapter's model hung up: unplugged"); return 0; }
+        if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) { net_close("the adapter's connection failed: unplugged"); return 0; }
+        if (!waiting || pass) return 0;
+        struct pollfd p = {net_fd, POLLIN, 0};
+        const uint64_t t0 = real_us();
+        poll(&p, 1, NET_WAIT_MS);
+        clock_to(now_us + (real_us() - t0));
+    }
+#else
+    (void)buf, (void)max, (void)waiting;
+#endif
+    return 0;
+}
+
+uint32_t cvnet_port_room(void) { return net_fd >= 0 ? 4096 : 0; }
+
+bool cvnet_port_write(const uint8_t *buf, uint32_t n) {
+#ifndef _WIN32
+    if (n == 15 && buf[0] == 0xA5 && buf[1] == 0x0B && buf[3] == 8 && !memcmp(buf + 5, "BOOTSEL!", 8)) net_bootsel = true;
+    while (net_fd >= 0 && n) {
+        const ssize_t k = send(net_fd, buf, n, MSG_NOSIGNAL);
+        if (k > 0) { buf += k; n -= (uint32_t)k; continue; }
+        if (k < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) {
+            struct pollfd p = {net_fd, POLLOUT, 0};
+            poll(&p, 1, 100);
+            continue;
+        }
+        net_close("the adapter's connection failed: unplugged");
+    }
+    return net_fd >= 0;
+#else
+    (void)buf, (void)n;
+    return false;
+#endif
+}
+
+// ---- PICO_UF2: drives on the hub (cvpico.h) ----------------------------------------
+// The SDK's cvpico.c runs here as on the cart. The drives (cvpico_pvt.h;
+// cvusb_pico.c on the cart) are models:
+//   PC_PICO=boot     a Pico 2 in its USB bootloader (2E8A:000F, a small FAT16
+//                    whose INFO_UF2.TXT says RP2350) is on the hub from the
+//                    start; wrong: a 2E8A:000F drive whose INFO_UF2.TXT
+//                    doesn't say RP2350; rp2040: an older Pico's bootloader
+//                    (2E8A:0003)
+//   PC_STICK=1       a USB stick too (0781:5583). As on the cart (cvusb_pico.c's
+//                    tuh_msc_claim_cb), only Raspberry Pi's bootloaders are set
+//                    up as drives: the stick is left alone, never listed to
+//                    cvpico.c, and counted as refused. A write to it fails the
+//                    run; the log's last lines say how often it was read and
+//                    written
+//   pico=... stick=...   the script's words for the same, and off
+// The bootloader takes a UF2 block written to any sector, as the RP2350's
+// does, a millisecond a block. When it has every block of the image (their
+// numBlocks), it restarts: the drive goes, PC_OUT/pico.uf2 holds what was
+// written (every block, in the order it came), and the Wi-Fi adapter comes
+// in its place: PC_NET_AFTER's model (a newer firmware, or the first one)
+// if set, else PC_NET's. With NET, when the plugin has sent BOOTSEL (with
+// its magic) and the adapter's model hangs up, the adapter has restarted in
+// its bootloader: that drive comes by itself.
+enum { DRV_PICO, DRV_STICK, DRV_N };
+static struct {
+    bool in;
+    uint32_t id;
+    uint16_t vid, pid;
+    const char *info;
+    unsigned reads, writes;
+    uint32_t got, need;                 // the image's blocks taken, of its numBlocks
+    uint8_t seen[1024];                 // which (up to 8192 blocks)
+} drv[DRV_N];
+static uint32_t drv_mounts, drv_umounts, drv_refused;
+static FILE *pico_out;
+static bool drv_taken(int d) { return drv[d].vid == 0x2E8A && (drv[d].pid == 0x000F || drv[d].pid == 0x0003); }
+static struct { bool on; int d; bool write; uint32_t lba; uint8_t *buf; uint16_t count; uint64_t due; int8_t result; } xfer;
+#define DRV_BLOCKS 262144u              // 128 MB, as the RP2350's bootloader says
+#define FAT_ROOT (1 + 2 * 0x81)
+#define FAT_DATA (FAT_ROOT + 32)
+
+static void drv_out(int d, const char *why) {
+    if (!drv[d].in) return;
+    drv[d].in = false;
+    if (drv_taken(d)) drv_umounts++;
+    if (xfer.on && xfer.d == d) xfer.on = false, xfer.result = -1;
+    if (d == DRV_PICO && pico_out) { fclose(pico_out); pico_out = NULL; }
+    logline("pico: %s", why);
+}
+
+static void pico_plug(const char *kind) {
+    drv_out(DRV_PICO, "the Pico was pulled out");
+    if (!strcmp(kind, "off")) return;
+    const bool boot = !strcmp(kind, "boot"), rp2040 = !strcmp(kind, "rp2040");
+    if (!boot && !rp2040 && strcmp(kind, "wrong")) { fprintf(stderr, "PC_PICO / pico=%s? It's boot, wrong, rp2040 or off\n", kind); exit(2); }
+    memset(&drv[DRV_PICO], 0, sizeof drv[DRV_PICO]);
+    drv[DRV_PICO].in = true;
+    drv[DRV_PICO].id = ++drv_mounts;
+    drv[DRV_PICO].vid = 0x2E8A;
+    drv[DRV_PICO].pid = rp2040 ? 0x0003 : 0x000F;
+    drv[DRV_PICO].info = boot ? "UF2 Bootloader v1.0\r\nModel: Raspberry Pi RP2350\r\nBoard-ID: RP2350\r\n"
+                         : rp2040 ? "UF2 Bootloader v3.0\r\nModel: Raspberry Pi RP2\r\nBoard-ID: RPI-RP2\r\n"
+                                  : "UF2 Bootloader v1.0\r\nModel: Some Other Board\r\n";
+    logline("pico: %s plugged in", boot ? "a Pico 2 in its USB bootloader" : rp2040 ? "an RP2040 Pico in its USB bootloader"
+                                                                                  : "a drive 2E8A:000F that isn't a Pico 2");
+}
+
+static void stick_plug(bool in) {
+    if (!in) { drv_out(DRV_STICK, "the USB stick was pulled out"); return; }
+    if (drv[DRV_STICK].in) return;
+    const unsigned r = drv[DRV_STICK].reads, w = drv[DRV_STICK].writes;
+    memset(&drv[DRV_STICK], 0, sizeof drv[DRV_STICK]);
+    drv[DRV_STICK].in = true;
+    drv[DRV_STICK].id = ++drv_mounts;
+    drv[DRV_STICK].vid = 0x0781;
+    drv[DRV_STICK].pid = 0x5583;
+    drv[DRV_STICK].info = "";
+    drv[DRV_STICK].reads = r;
+    drv[DRV_STICK].writes = w;
+    drv_refused++;
+    logline("pico: a USB stick plugged in (left alone: not a Raspberry Pi bootloader)");
+}
+
+static void drives_start(void) {
+    static bool done;
+    if (done) return;
+    done = true;
+    if (!CVUSB_PICO_UF2) return;
+    if (getenv("PC_PICO") && *getenv("PC_PICO")) pico_plug(getenv("PC_PICO"));
+    if (getenv("PC_STICK") && atoi(getenv("PC_STICK"))) stick_plug(true);
+}
+
+static void put16le(uint8_t *b, uint16_t v) { b[0] = (uint8_t)v, b[1] = (uint8_t)(v >> 8); }
+static void put32le(uint8_t *b, uint32_t v) { put16le(b, (uint16_t)v), put16le(b + 2, (uint16_t)(v >> 16)); }
+static uint32_t get32le(const uint8_t *b) { return b[0] | (uint32_t)b[1] << 8 | (uint32_t)b[2] << 16 | (uint32_t)b[3] << 24; }
+
+// the bootloader's FAT16 (1 reserved sector, 2 FATs of 0x81, 512 root entries, 8 sectors a cluster)
+static void fat_sector(int d, uint32_t lba, uint8_t *b) {
+    memset(b, 0, 512);
+    if (d != DRV_PICO) return;          // (a stick's sectors: zeros)
+    if (lba == 0) {
+        b[0] = 0xEB, b[1] = 0x3C, b[2] = 0x90;
+        memcpy(b + 3, "UF2 UF2 ", 8);
+        put16le(b + 11, 512), b[13] = 8, put16le(b + 14, 1), b[16] = 2, put16le(b + 17, 512);
+        b[21] = 0xF8, put16le(b + 22, 0x81), put32le(b + 32, DRV_BLOCKS);
+        b[510] = 0x55, b[511] = 0xAA;
+    } else if (lba == FAT_ROOT) {
+        memcpy(b, "RP2350     ", 11), b[11] = 0x08;
+        memcpy(b + 32, "INDEX   HTM", 11), b[43] = 0x01, put16le(b + 58, 2), put32le(b + 60, 160);
+        memcpy(b + 64, "INFO_UF2TXT", 11), b[75] = 0x01, put16le(b + 90, 3), put32le(b + 92, (uint32_t)strlen(drv[d].info));
+    } else if (lba == FAT_DATA + 8) {
+        memcpy(b, drv[d].info, strlen(drv[d].info));
+    }
+}
+
+static void pico_take(const uint8_t *b) {
+    if (!pico_out) {
+        char path[1024];
+        snprintf(path, sizeof path, "%s/pico.uf2", out_dir);
+        pico_out = fopen(path, "wb");
+    }
+    if (pico_out) fwrite(b, 1, 512, pico_out);
+    if (get32le(b) != 0x0A324655u || get32le(b + 4) != 0x9E5D5157u || get32le(b + 508) != 0x0AB16F30u) return;
+    if (get32le(b + 28) == 0xE48BFF57u) return;         // the absolute block (RP2350-E10): its own "file"
+    const uint32_t no = get32le(b + 20), of = get32le(b + 24);
+    if (!of || no >= of || no >= 8 * sizeof drv[0].seen) return;
+    drv[DRV_PICO].need = of;
+    if (!(drv[DRV_PICO].seen[no / 8] & (1u << (no % 8)))) {
+        drv[DRV_PICO].seen[no / 8] |= (uint8_t)(1u << (no % 8));
+        drv[DRV_PICO].got++;
+    }
+}
+
+int cvpico_port_list(cvpico_dev_t *devs, int max) {
+    drives_start();
+    int k = 0;
+    for (int d = 0; d < DRV_N && k < max; d++)
+        if (drv[d].in && drv_taken(d)) devs[k++] = (cvpico_dev_t){drv[d].id, drv[d].vid, drv[d].pid, DRV_BLOCKS};
+    return k;
+}
+
+// the diagnostic page's list: a hub (9) with the drives on ports 1 and 2 and the adapter on 3
+int cvpico_usb_list(cvpico_usbdev_t *d, int max, cvpico_usbinfo_t *info) {
+    drives_start();
+    int k = 0;
+    if (k < max) d[k++] = (cvpico_usbdev_t){9, 0, 0, 1, 0x05E3, 0x0610};
+    for (int i = 0; i < DRV_N && k < max; i++)
+        if (drv[i].in) d[k++] = (cvpico_usbdev_t){(uint8_t)(1 + i), 9, (uint8_t)(1 + i), 1, drv[i].vid, drv[i].pid};
+    if (net_id && k < max) d[k++] = (cvpico_usbdev_t){3, 9, 3, 1, 0x2E8A, 0x10FF};
+    if (info) *info = (cvpico_usbinfo_t){drv_mounts - drv_refused, drv_umounts, drv_refused,
+                                         drv_refused ? 0x0781 : 0, drv_refused ? 0x5583 : 0};
+    return k;
+}
+
+static bool drv_ask(bool write, uint32_t id, uint32_t lba, const uint8_t *buf, uint16_t count) {
+    if (xfer.on || !count || count > 8) return false;
+    for (int d = 0; d < DRV_N; d++) {
+        if (!drv[d].in || drv[d].id != id) continue;
+        if (lba + count > DRV_BLOCKS) return false;
+        if (write && (drv[d].vid != 0x2E8A || drv[d].pid != 0x000F)) {     // as cvusb_pico.c refuses it
+            logline("pico: a write to %04X:%04X refused", drv[d].vid, drv[d].pid);
+            return false;
+        }
+        xfer.on = true, xfer.d = d, xfer.write = write, xfer.lba = lba, xfer.buf = (uint8_t *)buf, xfer.count = count;
+        xfer.due = now_us + (write ? 1000u * count : 1000u);
+        xfer.result = 0;
+        return true;
+    }
+    return false;
+}
+bool cvpico_port_read(uint32_t id, uint32_t lba, uint8_t *buf, uint16_t count) { return drv_ask(false, id, lba, buf, count); }
+bool cvpico_port_write(uint32_t id, uint32_t lba, const uint8_t *buf, uint16_t count) { return drv_ask(true, id, lba, buf, count); }
+
+int cvpico_port_done(void) {
+    if (!xfer.on) return xfer.result;
+    if (now_us < xfer.due) return 0;
+    const int d = xfer.d;
+    xfer.on = false;
+    if (!drv[d].in) return xfer.result = -1;
+    if (xfer.write) {
+        drv[d].writes++;
+        if (d == DRV_STICK) fail("something wrote to the USB stick");
+        for (int i = 0; i < xfer.count; i++) pico_take(xfer.buf + 512 * i);
+        if (d == DRV_PICO && drv[d].need && drv[d].got == drv[d].need) {
+            logline("pico: the bootloader has all %u blocks of the image: it restarts", (unsigned)drv[d].need);
+            drv_out(DRV_PICO, "the Pico left its bootloader");
+            pico_restarted = true;
+            net_unplugged = false;
+            net_said = false;
+            if (net_fd >= 0) net_close("unplugged (the Pico's restart)");
+        }
+    } else {
+        drv[d].reads++;
+        for (int i = 0; i < xfer.count; i++) fat_sector(d, xfer.lba + (uint32_t)i, xfer.buf + 512 * i);
+    }
+    return xfer.result = 1;
 }
 
 // ---- the inputs ------------------------------------------------------------------
@@ -476,6 +840,17 @@ static void event(const char *what, const char *v) {
     } else if (!strcmp(what, "midiin")) usb_midi_in(v);
     else if (!strcmp(what, "computer")) { computer_asks = !strcmp(v, "ask"); computer = !computer_asks && atoi(v) != 0; }
     else if (!strcmp(what, "snap")) snapshot(v);
+    else if (!strcmp(what, "net") && (!strcmp(v, "off") || !strcmp(v, "on"))) {
+        if (!CVUSB_NET) { fprintf(stderr, "PC_SCRIPT: net=%s, but the plugin has no NET (cvcart_features)\n", v); exit(2); }
+        net_unplugged = !strcmp(v, "off");
+        if (net_unplugged) net_close("unplugged (the script)");
+    }
+    else if (!strcmp(what, "pico") || !strcmp(what, "stick")) {
+        if (!CVUSB_PICO_UF2) { fprintf(stderr, "PC_SCRIPT: %s=%s, but the plugin has no PICO_UF2 (cvcart_features)\n", what, v); exit(2); }
+        drives_start();
+        if (what[0] == 'p') pico_plug(v);
+        else stick_plug(!strcmp(v, "on"));
+    }
     else if (SIM_EVENT(what, v)) {}
     else { fprintf(stderr, "PC_SCRIPT: what is \"%s=%s\"?\n", what, v); exit(2); }
 }
@@ -972,6 +1347,25 @@ void cvf_note_now(void) {}
 void cvf_on_exit(void (*fn)(void)) { f_exit = fn; }
 void cvk_on_exit(void (*fn)(void)) { k_exit = fn; }
 
+// a game for the menu to start (cvlaunch.h's api 3), as sdk/cvkernel.c and
+// cvframes.c ask for it: the request in the return block, then the console
+// sent home as the controllers' way back sends it. The run ends a frame
+// later, when the console would be parked, and the log says what the menu
+// would start. False, as on the cart, with no launch block (PC_NO_LAUNCH),
+// or a path that can't be one.
+bool cvk_menu_start(const char *path, const char *why) {
+    cvl_t *b = CVL_BLOCK;
+    if (!cvl_ok(b) || !cvl_menu_starts(b) || !cvl_return_start(b, path, why)) {
+        logline("cvk_menu_start(\"%s\"): false", path ? path : "(null)");
+        return false;
+    }
+    cvk_note(why);
+    if (!menu_start_at) menu_start_at = now_us | 1;
+    logline("cvk_menu_start(\"%s\"): the console goes back to the menu", path);
+    return true;
+}
+bool cvf_menu_start(const char *path, const char *why) { return cvk_menu_start(path, why); }
+
 // the exit function, on the way back to the menu, as the cart runs it: with
 // the watchdog set to its time (CVK_EXIT_MS, CVF_EXIT_MS) on the models'
 // clock. If the time runs out first, the cart reboots into the menu where it
@@ -1105,9 +1499,23 @@ bool cvsd_read(uint32_t lba, uint8_t *buf) {
     return card_fd >= 0 && pread(card_fd, buf, 512, (off_t)lba * 512) == 512;
 }
 
+// PC_CUT_WRITES=N: the power goes off after the card's first N writes: the
+// next one doesn't happen, and the run stops there (exit 3), as a cart
+// switched off at that moment. For trying a plugin's writes against power
+// cuts at every point (test/run.sh's net test does every N).
+static long cut_writes = -2;            // -2: not read yet, -1: none
+
 bool cvsd_write(uint32_t lba, const uint8_t *buf) {
     now_us += 3000;
     exit_watchdog();                    // (a write the watchdog cuts off doesn't happen)
+    if (cut_writes == -2) cut_writes = getenv("PC_CUT_WRITES") ? atol(getenv("PC_CUT_WRITES")) : -1;
+    if (cut_writes >= 0 && sd_info.wr_sectors >= (uint32_t)cut_writes) {
+        logline("power cut: the card's write %u (sector %u) didn't happen", (unsigned)sd_info.wr_sectors + 1, (unsigned)lba);
+        fflush(log_file);
+        printf("power cut after %ld card writes\n", cut_writes);
+        fflush(stdout);
+        _exit(3);
+    }
     sd_info.wr_sectors++;
     return card_fd >= 0 && pwrite(card_fd, buf, 512, (off_t)lba * 512) == 512;
 }
@@ -1533,6 +1941,8 @@ static void finish(void) {
     if (done) return;
     done = true;
     if (end_why) logline("%s held for 2 s", end_why);
+    if (CVUSB_PICO_UF2 && (drv[DRV_STICK].in || drv[DRV_STICK].reads || drv[DRV_STICK].writes))
+        logline("pico: the USB stick was read %u times and written %u times", drv[DRV_STICK].reads, drv[DRV_STICK].writes);
     if (k_on) k_frame();                // a list still out runs
     if (f_on && !(tv_pal && f_b2b && f_next >= 0)) f_frame();
     if (f_on && tv_pal && f_b2b && f_list.waiting) f_starts((uint64_t)f_next + 1);  // (the one list still out, no more)
@@ -1540,8 +1950,12 @@ static void finish(void) {
         logline("%u lists back to back, %u to %u T each by MAME's costs, %u run again (%u of them lists of samples)", f_b2b_lists,
                 f_b2b_min, f_b2b_max, f_reruns, f_reruns_long);
     const bool returned = exit_run(k_exit, CVK_EXIT_MS, "cvk_on_exit") && exit_run(f_exit, CVF_EXIT_MS, "cvf_on_exit");
-    if (returned) logline("%s: back to the menu, its bottom line \"%s\"", end_why ? "the controllers" : "RESET", note);
-    else logline("%s: back to the menu where it was, with no note (the watchdog)", end_why ? "the controllers" : "RESET");
+    const char *how = menu_start_at ? "cvk_menu_start" : end_why ? "the controllers" : "RESET";
+    const char *start = cvl_start_path(CVL_BLOCK);
+    if (returned && menu_start_at && start)
+        logline("%s: back to the menu, which starts \"%s\" (if it can't, its bottom line \"%s\")", how, start, note);
+    else if (returned) logline("%s: back to the menu, its bottom line \"%s\"", how, note);
+    else logline("%s: back to the menu where it was, with no note (the watchdog)", how);
     if (k_on && cvs_seen && memcmp(k_vram, cvs_seen->vdp.vram, VRAM_SIZE)) fail("the console's VRAM isn't what the SDK thinks it is");
     if (clash_updates > CLASH_SHOWN)
         fail("and %u more screen updates drew three colours in an 8-pixel run (%u updates, %u runs in all)",
@@ -1593,6 +2007,7 @@ static void console_step(void) {
     if (f_on && f_b2b && tv_pal && f_ticks)     // (the time in this frame, in T)
         f_starts(f_nmi + (now_us - (next_frame - FRAME_US)) * FRAME_T / FRAME_US);
     script_step(now_us);
+    if (menu_start_at && now_us - menu_start_at >= FRAME_US) finish();   // (the console parked: the NMI's restart)
     if (now_us >= end_us) finish();
 }
 

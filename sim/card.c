@@ -647,6 +647,19 @@ static int original(uint32_t clus, const char *rel) {
     return -1;
 }
 
+// an original file with this path, by name: one deleted on the card and a
+// new one made with its name (a file replaced by a rename, as an update
+// puts a new version in place). -1 if none
+static int same_path(const char *rel) {
+    char a[1024];
+    for (int i = 0; i < C.nn; i++) {
+        if (C.n[i].dir) continue;
+        ascii_path(C.n[i].rel, a, sizeof a);
+        if (!SDL_strcasecmp(a, rel)) return i;
+    }
+    return -1;
+}
+
 static bool touched(const node_t *e) {      // a sector of it held in memory
     const uint32_t first = PART_LBA + clus_rel(e->first_clus);
     for (uint32_t k = 0; k < e->nclus * C.spc; k++)
@@ -733,10 +746,12 @@ static bool walk(const fs_file_t *dir, const char *prefix, int depth) {
             if (!walk(&e, rel, depth + 1)) ok = false;
             continue;
         }
-        const int i = original(e.first_clus, rel);
+        int i = original(e.first_clus, rel);
         if (i >= 0) {
             C.n[i].seen = true;
             if (C.n[i].size == e.size && !touched(&C.n[i])) continue;   // as it was (or written already)
+        } else if ((i = same_path(rel)) >= 0) {
+            C.n[i].seen = true;             // a new file in the place of one deleted: over it, not deleted after
         }
         save_file(i, rel, &e);
     }

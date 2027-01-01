@@ -10,6 +10,12 @@
 //                                 open (or none), and where the menu was
 //   the plugin, going back        CVL_RETURN: the same block, with a note
 //                                 for the menu's bottom line (or none)
+//   ...or asking for a game       CVL_RETURN with CVL_R_START (firmware
+//                                 1.26, api 3): the menu starts the file in
+//                                 path with the cart's ColecoVision player
+//                                 (a FujiNet client in FujiNet mode), and
+//                                 comes back to where the plugin was started
+//                                 from when the game ends (cvl_return_start)
 //
 // The menu reads it once, at boot, and clears it. A plugin that reboots into
 // the menu without writing CVL_RETURN leaves CVL_LAUNCH there, which brings
@@ -35,6 +41,15 @@
 // once the table there checks out (magic, format and CRC-32: cvpt_check).
 // Older plugins read neither api nor these bytes.
 //
+// Starting a game (firmware 1.26, api 3): a plugin that fetched a game (the
+// Game Lobby: a FujiNet client) goes back with cvl_return_start(), and the
+// menu starts it as if A were pressed on it in its folder, but only with
+// the cart's ColecoVision player. A menu older than api 3 doesn't know the
+// byte (`ret`, a padding byte before): it goes back as it always has, with
+// the note, so a plugin asks cvl_menu_starts() first and says the firmware
+// needs updating if not. The block's size and every other field are as
+// they were, so older plugins and menus read it as before.
+//
 // Portable C, header-only: the firmware, the plugins and the host tests use it.
 #pragma once
 #include <stdbool.h>
@@ -42,12 +57,20 @@
 #include <stdint.h>
 #include <string.h>
 
+// (a C++ file can include this too: static_assert is C++'s _Static_assert)
+#ifdef __cplusplus
+#define CVL_STATIC_ASSERT(c, why) static_assert(c, why)
+#else
+#define CVL_STATIC_ASSERT(c, why) _Static_assert(c, why)
+#endif
+
 #define CVL_ADDR    0x2007EC00u
 #define CVL_SIZE    0x400u
 #define CVL_LAUNCH  0x314C5643u            // "CVL1"
 #define CVL_RETURN  0x31525643u            // "CVR1"
-#define CVL_API     2                      // 1: before the pad table's place (CVT_OFF)
+#define CVL_API     3                      // 1: before the pad table's place (CVT_OFF); 2: before CVL_R_START
 #define CVL_API_PADS 2
+#define CVL_API_START 3
 
 // where the menu comes back to: the card's folder back_dir; Home; the
 // Plugin Manager (back_dir its folder, "/PLUGINS/GAMES"); a group on Home
@@ -75,11 +98,19 @@ typedef struct {
     char back_dir[256];                    // the folder ("" the root); see CVL_BACK_*
     char note[33];                         // CVL_RETURN: the menu's bottom line, once ("" for none)
     uint8_t flags;                         // CVL_F_* (1.18; older menus leave 0)
-    uint8_t pad[2];
+    uint8_t ret;                           // CVL_RETURN: what the menu does next, CVL_R_* (1.26; 0 before)
+    uint8_t pad;
     uint32_t crc;                          // CRC-32 of all before it
 } cvl_t;
-_Static_assert(sizeof(cvl_t) <= CVL_SIZE, "the block fits its 1K");
-_Static_assert(offsetof(cvl_t, crc) % 4 == 0, "the CRC is a word");
+CVL_STATIC_ASSERT(sizeof(cvl_t) <= CVL_SIZE, "the block fits its 1K");
+CVL_STATIC_ASSERT(sizeof(cvl_t) == 624 && offsetof(cvl_t, path) == 68 && offsetof(cvl_t, note) == 580 &&
+               offsetof(cvl_t, flags) == 613 && offsetof(cvl_t, crc) == 616, "the block as every firmware and plugin has it");
+
+enum {                                     // cvl_t.ret
+    CVL_R_BACK = 0,                        // back where the menu was (the note on its bottom line)
+    CVL_R_START = 1,                       // start path's game with the cart's ColecoVision player, then back
+};
+CVL_STATIC_ASSERT(offsetof(cvl_t, crc) % 4 == 0, "the CRC is a word");
 
 // CVL_CRC: the CRC the functions below use. cvl_crc unless a file defines
 // its own before it includes this: sdk/cvneed.c's is one function built
@@ -127,9 +158,9 @@ typedef struct {
     char paths[CVN_PATHS];                 // n paths, "/MAME/dkong.zip", one after another, each with its 0
     uint32_t crc;                          // CRC-32 of all before it
 } cvn_t;
-_Static_assert(sizeof(cvl_t) <= CVN_OFF, "the launch block ends before the needs block");
-_Static_assert(CVN_OFF + sizeof(cvn_t) <= CVL_SIZE, "the needs block fits the 1K");
-_Static_assert(offsetof(cvn_t, crc) % 4 == 0, "the CRC is a word");
+CVL_STATIC_ASSERT(sizeof(cvl_t) <= CVN_OFF, "the launch block ends before the needs block");
+CVL_STATIC_ASSERT(CVN_OFF + sizeof(cvn_t) <= CVL_SIZE, "the needs block fits the 1K");
+CVL_STATIC_ASSERT(offsetof(cvn_t, crc) % 4 == 0, "the CRC is a word");
 
 static inline void cvn_seal(cvn_t *n) {
     n->size = sizeof *n;
@@ -163,8 +194,8 @@ typedef struct {
     uint32_t at;                           // the table's offset in flash (from its start) | its format << 24
     uint32_t crc;                          // its CRC-32, as its header has it
 } cvt_t;
-_Static_assert(CVN_OFF + sizeof(cvn_t) <= CVT_OFF, "the needs block ends before the pad table's place");
-_Static_assert(CVT_OFF + sizeof(cvt_t) == CVL_SIZE, "the pad table's place ends the 1K");
+CVL_STATIC_ASSERT(CVN_OFF + sizeof(cvn_t) <= CVT_OFF, "the needs block ends before the pad table's place");
+CVL_STATIC_ASSERT(CVT_OFF + sizeof(cvt_t) == CVL_SIZE, "the pad table's place ends the 1K");
 
 // the pad table's flash offset for the launch block b, or 0 (an older menu,
 // no table, a block that isn't one); *format and *crc what it says of it
@@ -179,9 +210,55 @@ static inline uint32_t cvt_of(const cvl_t *b, const cvt_t *t, uint8_t *format, u
 // note for the menu (NULL: none). Then the plugin reboots into the menu.
 static inline void cvl_return(cvl_t *b, const char *note) {
     b->magic = CVL_RETURN;
+    b->ret = CVL_R_BACK;
     memset(b->note, 0, sizeof b->note);
     if (note) strncpy(b->note, note, sizeof b->note - 1);
     cvl_seal(b);
+}
+
+// A plugin, going back with a game for the menu to start (api 3): path
+// ("/FujiNet/ColecoVision/fujiblst.col", from the card's root, 255 bytes at
+// most) is started with the cart's ColecoVision player, a FujiNet client in
+// FujiNet mode; when it ends (RESET), the menu comes back to where the
+// plugin was started from. note (NULL: none) is the bottom line if the menu
+// can't start it. False, and the block untouched, for a path that can't be
+// one. Then the plugin reboots into the menu, as with cvl_return(). The
+// menu starts only a file it lists as a ColecoVision game, with the bar on it.
+static inline bool cvl_return_start(cvl_t *b, const char *path, const char *note) {
+    const size_t n = path ? strlen(path) : 0;
+    if (n < 2 || n >= sizeof b->path || path[0] != '/' || path[n - 1] == '/') return false;
+    memset(b->path, 0, sizeof b->path);
+    memcpy(b->path, path, n);
+    b->file_size = 0;                      // (the menu finds the file itself)
+    b->file_clus = 0;
+    b->file_contig = 0;
+    b->ret = CVL_R_START;
+    b->magic = CVL_RETURN;
+    memset(b->note, 0, sizeof b->note);
+    if (note) strncpy(b->note, note, sizeof b->note - 1);
+    cvl_seal(b);
+    return true;
+}
+
+// The block as a plugin leaves it, at its last moment (cvkernel.c,
+// cvframes.c): a return with the note (NULL: none), unless it holds a game
+// to start (cvl_return_start) and the console is parked for the menu, when
+// it is kept as it is. (The console off, or not parked in time: a plain
+// return, so the menu starts nothing on its own at the next power-on.)
+static inline void cvl_leave(cvl_t *b, const char *note, bool parked) {
+    if (!cvl_ok(b)) return;
+    if (parked && b->magic == CVL_RETURN && b->ret == CVL_R_START && b->path[0] == '/') return;
+    cvl_return(b, note);
+}
+
+// Can the menu that started the plugin start a game for it (api 3, firmware 1.26)?
+static inline bool cvl_menu_starts(const cvl_t *b) {
+    return (b->magic == CVL_LAUNCH || b->magic == CVL_RETURN) && b->api >= CVL_API_START;
+}
+
+// The menu, at boot: the game a plugin's return asks it to start, or NULL
+static inline const char *cvl_start_path(const cvl_t *b) {
+    return cvl_ok(b) && b->magic == CVL_RETURN && b->ret == CVL_R_START && b->path[0] == '/' ? b->path : NULL;
 }
 
 // flags: the menu's settings for the plugin (firmware 1.18)

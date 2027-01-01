@@ -8,7 +8,7 @@
 # the one above it for src/) are the CVUSB_* switches of everything built
 # here: test/host/plugin.cmake reads them (so needs CMake), for the
 # simulator too, with the defines that change what a plugin does
-# (plugin.cmake's PLUGIN_SHARED_DEFINES: lib/dips's DIPS_NO_CREATE) wherever
+# (plugin.cmake's PLUGIN_SHARED_DEFINES: lib/dips's DIPS_NO_CREATE, fsro.c's FSRO_WSCRATCH) wherever
 # the CMakeLists.txt gives them. The SDK's optional parts (swzip.c, which a plugin adds to
 # its CMake sources, and cvfont.c and cvedit.c, which cvfont_use() and
 # cvedit_use() add) are linked in when the plugin calls them.
@@ -147,7 +147,10 @@ rm -f "$obj"/*.lib.o
 # shellcheck disable=SC2086
 cc $flags -c "$kit/test/host/host.c" -o "$obj/host.o.lib"
 # shellcheck disable=SC2086
-for f in "$kit/test/host/tms9918.c" "$sdk/midihello/vdp.c" "$sdk/sdplayer/fsro.c" "$sdk/sdk/cvusb_keys.c" "$sdk/sdk/cvusb_midi.c" "$sdk/sdk/cvmidiq.c" "$sdk/sdk/cvscale.c"; do
+# (NET: the SDK's cvnet.c as it is, with its own SHA-256 in place of the
+# RP2350's; the adapter's serial port is host.c's. PICO_UF2: cvpico.c as it
+# is; the drives on the hub are host.c's)
+for f in "$kit/test/host/tms9918.c" "$sdk/midihello/vdp.c" "$sdk/sdplayer/fsro.c" "$sdk/sdk/cvusb_keys.c" "$sdk/sdk/cvusb_midi.c" "$sdk/sdk/cvmidiq.c" "$sdk/sdk/cvscale.c" "$sdk/sdk/cvnet.c" "$sdk/sdk/cvpico.c"; do
     cc $flags -c "$f" -o "$obj/$(basename "$f" .c).o.lib"
 done
 # shellcheck disable=SC2086

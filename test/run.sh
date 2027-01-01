@@ -97,7 +97,7 @@ tv_all=${PC_TV:-}
 run() {
     run_one "$@"
     if [ -n "$tv_all" ]; then PC_TV=$tv_all; else unset PC_TV; fi
-    unset PC_SCRIPT PC_END PC_CARD PC_OPEN PC_ID PC_NO_PSRAM PC_NO_LAUNCH PC_LIGHT_OFF PC_BACK_TO_BACK PC_B2B_T PC_B2B_PSG PC_B2B_END PC_NEED0 PC_NEED1 PC_NEED2 PC_NEED3 PC_MAME_SECONDS PC_CLASH_OK
+    unset PC_SCRIPT PC_END PC_CARD PC_OPEN PC_ID PC_NO_PSRAM PC_NO_LAUNCH PC_LIGHT_OFF PC_BACK_TO_BACK PC_B2B_T PC_B2B_PSG PC_B2B_END PC_NEED0 PC_NEED1 PC_NEED2 PC_NEED3 PC_MAME_SECONDS PC_CLASH_OK PC_PICO PC_STICK PC_NET_AFTER
 }
 
 run_one() {
@@ -280,6 +280,72 @@ card_get() (
         MTOOLS_SKIP_CHECK=1 mcopy -n -i "$img@@$(part_offset "$img")" "::$2" "$3" 2>/dev/null
     fi
 )
+
+# a full card: card_fill NAME fills card-NAME.cdr's free space with
+# /FILLER.BIN, so the plugin's next file or folder finds no room
+# (cvnet_get_file()'s CVNET_E_FULL, fsro's FS_EFULL). Make the folders the
+# plugin needs with card() first: a new folder needs room too. On a Mac
+# through hdiutil, on Linux (or NO_HDIUTIL=1) through mtools: FAT16 and
+# FAT32 in an MBR there. It says how much room is left (a few K at most,
+# where macOS keeps some back)
+card_fill() { fill_card "$@" || status=1; }
+fill_card() (
+    img=$out/card-$1.cdr
+    if [ $have_hdiutil = 1 ]; then
+        mnt=$out/mnt-$1
+        mkdir -p "$mnt"
+        hdiutil attach -quiet -nobrowse -mountpoint "$mnt" "$img" || { echo "  FAIL: card_fill: hdiutil attach"; exit 1; }
+        dd if=/dev/zero of="$mnt/FILLER.BIN" bs=4096 2>/dev/null || true    # (till the card is full: then it stops)
+        sync
+        left=$(df -k "$mnt" | awk 'NR == 2 {print $4 * 1024}')
+        detach "$mnt"
+    else
+        off=$(part_offset "$img")
+        free() { MTOOLS_SKIP_CHECK=1 mdir -i "$img@@$off" ::/ 2>/dev/null | sed -n 's/ bytes free.*//p' | tr -dc 0-9; }
+        n=$(free)
+        [ -n "$n" ] || { echo "  FAIL: card_fill: mtools can't read card-$1.cdr"; exit 1; }
+        # (the filler's directory entry can take a cluster of its own: a
+        # 32K step down at a time till it fits)
+        while [ "$n" -gt 0 ]; do
+            dd if=/dev/zero of="$out/filler-$1.bin" bs=512 count=$((n / 512)) 2>/dev/null
+            MTOOLS_SKIP_CHECK=1 mcopy -o -i "$img@@$off" "$out/filler-$1.bin" ::/FILLER.BIN 2>/dev/null && break
+            n=$((n > 32768 ? n - 32768 : 0))
+        done
+        rm -f "$out/filler-$1.bin"
+        left=$(free)
+    fi
+    echo "  card-$1.cdr filled: ${left:-?} bytes free"
+)
+
+# wifi_start NAME [OPTIONS]: a Parrot Wi-Fi adapter for a plugin with NET,
+# the adapter's model (test/wifi/README.md: OPTIONS are its own, such as
+# --online ParrotNet to start online) listening on $wifi_sock, its log in
+# $out/NAME-wifi.log. Give the run PC_NET=$wifi_sock. Runs work in $out
+# till wifi_stop, as a socket's path must be short. False, and the test
+# failed, when the model doesn't build
+wifi_start() {
+    if [ -z "${wifi_model:-}" ]; then
+        wifi_model=$("$kit/test/wifi/build.sh" "$out/wifi-model/parrotwifi-model" 2>/dev/null) || wifi_model=
+    fi
+    if [ -z "$wifi_model" ]; then
+        echo "$1"; echo "  FAIL: test/wifi/build.sh didn't build the adapter's model"; status=1; return 1
+    fi
+    wifi_name=$1; shift
+    wifi_here=$(pwd)
+    cd "$out"
+    wifi_sock=wifi.sock
+    rm -f "$wifi_sock"
+    "$wifi_model" --socket "$wifi_sock" --join-ms 30 --log "$wifi_name-wifi.log" "$@" >/dev/null 2>&1 &
+    wifi_pid=$!
+    i=0; while [ ! -S "$wifi_sock" ] && [ $i -lt 100 ]; do i=$((i + 1)); sleep 0.05; done
+}
+wifi_stop() {
+    kill "$wifi_pid" 2>/dev/null || true
+    wait "$wifi_pid" 2>/dev/null || true
+    rm -f "$out/$wifi_sock"
+    unset PC_NET
+    cd "$wifi_here"
+}
 
 # card_fsck, then the save file's bytes: 512 of them, starting with MAGIC,
 # a run count at byte 8 (card_check NAME FS RUNS [/PATH/OF.SAV MAGIC]:
@@ -785,6 +851,130 @@ if wanted midi-timed; then
         awk '$2 == "midi" { if (n++ && ($1 - last < 48 || $1 - last > 52)) bad = 1; last = $1 } END { exit !(n == 16 && !bad) }' "$out/$o/log.txt" ||
             { echo "  FAIL: $o: the 16 messages aren't 50 ms apart ($out/$o/log.txt)"; status=1; }
     done
+fi
+# Wi-Fi through a Parrot Wi-Fi adapter (cvnet.h; test/net/main.c says what
+# it does): the adapter's model (test/wifi) on a socket, the plugin joins its
+# network and fetches a file from a server on 127.0.0.1, and then one that
+# isn't there. No other network: the model only connects to 127.0.0.1
+if wanted net; then
+    model=$("$kit/test/wifi/build.sh" "$out/wifi-model/parrotwifi-model" 2>/dev/null) || model=
+    if [ -z "$model" ]; then
+        echo "net"; echo "  FAIL: test/wifi/build.sh didn't build the adapter's model"; status=1
+    else
+        www=$out/net-www; rm -rf "$www"; mkdir -p "$www/net"
+        python3 -I -c 'import sys; open(sys.argv[1], "wb").write(bytes(i % 256 for i in range(3000)))' "$www/net/test.bin"
+        rm -f "$out/net-port"
+        python3 -I -c '
+import functools, http.server, sys
+h = functools.partial(http.server.SimpleHTTPRequestHandler, directory=sys.argv[1])
+h.func.log_message = lambda *a: None
+s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), h)
+open(sys.argv[2], "w").write(str(s.server_port))
+s.serve_forever()' "$www" "$out/net-port" &
+        www_pid=$!
+        i=0; while [ ! -s "$out/net-port" ] && [ $i -lt 100 ]; do i=$((i + 1)); sleep 0.1; done
+        here=$(pwd)
+        cd "$out"                       # (a socket's path must be short: net.sock here)
+        rm -f net.sock
+        "$model" --socket net.sock --join-ms 30 --log net-model.log \
+            --map "https://test.invalid/=http://127.0.0.1:$(cat net-port)/" >/dev/null 2>&1 &
+        model_pid=$!
+        i=0; while [ ! -S net.sock ] && [ $i -lt 100 ]; do i=$((i + 1)); sleep 0.05; done
+        PC_NET=net.sock PC_END=6000 run net "$kit/test/net" 'note "net: 3000 bytes, sum 375876, 404"' \
+            'net: the Wi-Fi adapter is plugged in'
+        unset PC_NET
+        kill $model_pid $www_pid 2>/dev/null || true
+        wait $model_pid $www_pid 2>/dev/null || true
+        cd "$here"
+    fi
+fi
+# FujiNet through the adapter (cvnet.h's FUJI and TNFS; test/fujinet/main.c
+# says what it does), on the adapter's model, with a TNFS server
+# (test/wifi/tnfsserv.py) and an HTTP server on 127.0.0.1 and a FAT32 card:
+# TNFS STAT and a game fetched to the card, the TNFS folder listed (with
+# OPENDIRX, as the server's log shows), the Wi-Fi details, power save off
+# and on (the model's log), unit N1 over HTTP, the lobby's app key for the
+# player's name, and cvk_menu_start() with the game. Then the card: fsck,
+# the game's bytes, the key's. And the game fetched to a full card
+# (card_fill): CVNET_E_FULL, and nothing left behind
+if wanted fujinet; then
+    model=$("$kit/test/wifi/build.sh" "$out/wifi-model/parrotwifi-model" 2>/dev/null) || model=
+    if [ -z "$model" ]; then
+        echo "fujinet"; echo "  FAIL: test/wifi/build.sh didn't build the adapter's model"; status=1
+    else
+        www=$out/fn-www; rm -rf "$www"; mkdir -p "$www/net"
+        python3 -I -c 'import sys; open(sys.argv[1], "wb").write(bytes(i % 256 for i in range(3000)))' "$www/net/test.bin"
+        tnfs=$out/fn-tnfs; rm -rf "$tnfs"; mkdir -p "$tnfs/fujinet"
+        python3 -I -c 'import sys; open(sys.argv[1], "wb").write(bytes((i * 7 + (i >> 9)) & 255 for i in range(20000)))' "$tnfs/fujinet/game.col"
+        mkdir -p "$tnfs/fujinet/more"; printf 0123456789 > "$tnfs/fujinet/b.rom"
+        printf x > "$tnfs/fujinet/.hidden"; printf x > "$tnfs/fujinet/more/c.rom"
+        rm -f "$out/fn-http-port" "$out/fn-tnfs-port" "$out/fn-tnfs.log"
+        python3 -I -c '
+import functools, http.server, sys
+h = functools.partial(http.server.SimpleHTTPRequestHandler, directory=sys.argv[1])
+h.func.log_message = lambda *a: None
+s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), h)
+open(sys.argv[2], "w").write(str(s.server_port))
+s.serve_forever()' "$www" "$out/fn-http-port" &
+        www_pid=$!
+        python3 -I "$kit/test/wifi/tnfsserv.py" "$tnfs" "$out/fn-tnfs-port" --log "$out/fn-tnfs.log" &
+        tnfs_pid=$!
+        i=0; while { [ ! -s "$out/fn-http-port" ] || [ ! -s "$out/fn-tnfs-port" ]; } && [ $i -lt 100 ]; do i=$((i + 1)); sleep 0.1; done
+        printf 'tnfs://127.0.0.1:%s/\nhttp://127.0.0.1:%s/\n' "$(cat "$out/fn-tnfs-port")" "$(cat "$out/fn-http-port")" > "$out/fn-servers.txt"
+        card "MS-DOS FAT32:MBRSPUD:fujinet" "$out/fn-servers.txt=/FujiNet/test-servers.txt" >/dev/null || status=1
+        here=$(pwd)
+        cd "$out"                       # (a socket's path must be short: fn.sock here)
+        rm -f fn.sock
+        "$model" --socket fn.sock --join-ms 30 --log fn-model.log >/dev/null 2>&1 &
+        model_pid=$!
+        i=0; while [ ! -S fn.sock ] && [ $i -lt 100 ]; do i=$((i + 1)); sleep 0.05; done
+        PC_NET=fn.sock PC_CARD=$out/card-fujinet.cdr PC_END=15000 run fujinet "$kit/test/fujinet" \
+            'cvk_menu_start\("/FujiNet/ColecoVision/game.col"\): the console goes back to the menu' \
+            'back to the menu, which starts "/FujiNet/ColecoVision/game.col" \(if it can.t, its bottom line "20000 2 3000 375876 PARROT 3 1"\)'
+        unset PC_NET
+        # a full card (card_fill): the game doesn't fit, CVNET_E_FULL (-11)
+        card "MS-DOS FAT32:MBRSPUD:fnfull" "$out/fn-servers.txt=/FujiNet/test-servers.txt" /FujiNet/ColecoVision >/dev/null || status=1
+        card_fill fnfull
+        PC_NET=fn.sock PC_CARD=$out/card-fnfull.cdr PC_END=6000 run fujinet-full "$kit/test/fujinet" 'note "fn: get_file: -11"'
+        unset PC_NET
+        kill $model_pid $www_pid $tnfs_pid 2>/dev/null || true
+        wait $model_pid $www_pid $tnfs_pid 2>/dev/null || true
+        cd "$here"
+        card_fsck fujinet "MS-DOS FAT32"
+        card_fsck fnfull "MS-DOS FAT32"
+        if card_get fnfull /FujiNet/ColecoVision/game.col "$out/fn-full.col" 2>/dev/null; then
+            echo "  FAIL: the full card has a game.col"; status=1
+        else echo "  the full card: no game.col left behind"; fi
+        if card_get fujinet /FujiNet/ColecoVision/game.col "$out/fn-game.col" && cmp -s "$out/fn-game.col" "$tnfs/fujinet/game.col"; then
+            echo "  the card has the game from TNFS, byte for byte"
+        else echo "  FAIL: /FujiNet/ColecoVision/game.col on the card isn't the TNFS server's"; status=1; fi
+        if card_get fujinet /FujiNet/Settings/00010100.key "$out/fn-name.key" && [ "$(cat "$out/fn-name.key")" = PARROT ]; then
+            echo "  /FujiNet/Settings/00010100.key: PARROT"
+        else echo "  FAIL: the name's app key on the card isn't PARROT"; status=1; fi
+        if grep -q "^OPENDIRX '' /fujinet 0" "$out/fn-tnfs.log" && grep -q "^READDIRX 0" "$out/fn-tnfs.log" &&
+           grep -q "^CLOSEDIR" "$out/fn-tnfs.log"; then
+            echo "  the TNFS server's log: OPENDIRX, READDIRX, CLOSEDIR"
+        else echo "  FAIL: the TNFS server's log (fn-tnfs.log) has no extended listing"; status=1; fi
+        if grep -q "power save off" "$out/fn-model.log" && grep -q "power save on" "$out/fn-model.log"; then
+            echo "  the model's log: power save off, then on"
+        else echo "  FAIL: the model's log (fn-model.log) has no power save off and on"; status=1; fi
+    fi
+fi
+# a UF2 onto a Pico 2 in its USB bootloader (cvpico.h; test/pico/main.c says
+# what it does), on the models' drives: all of it with a USB stick on the hub
+# that nothing may touch, the Pico pulled out halfway and plugged in again,
+# and an RP2040's bootloader and a drive that isn't a Pico 2, left alone
+if wanted pico; then
+    PC_PICO=boot PC_STICK=1 PC_END=3000 run pico "$kit/test/pico" 'note "pico: DONE 601"' \
+        'the bootloader has all 600 blocks of the image' 'the USB stick was read 0 times and written 0 times'
+    if [ -f "$out/pico/pico.uf2" ] && [ "$(wc -c < "$out/pico/pico.uf2")" -eq $((601 * 512)) ]; then
+        echo "  pico.uf2: the 601 blocks the bootloader was given"
+    else echo "  FAIL: $out/pico/pico.uf2 isn't 601 blocks"; status=1; fi
+    PC_PICO=boot PC_SCRIPT="300:pico=off 600:pico=boot" PC_END=4000 run pico-pulled "$kit/test/pico" \
+        'note "pico: LOST DONE 601"' 'the Pico was pulled out'
+    PC_PICO=wrong PC_STICK=1 PC_END=1500 run pico-wrong "$kit/test/pico" 'note "pico: NOT_RP2350"' \
+        '!the bootloader has' 'written 0 times'
+    PC_PICO=rp2040 PC_END=1500 run pico-rp2040 "$kit/test/pico" 'note "pico: RP2040"' '!the bootloader has'
 fi
 # the SDK's font and text editor (cvfont.c, cvedit.c), which the models
 # link when a plugin calls them (test/font/main.c): every character, and an

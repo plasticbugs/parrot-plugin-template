@@ -17,6 +17,7 @@
 //   MIDI either way     cvusb_midi.c, the packets
 //   MIDI_TIMED          here, with cvmidiq.c's queue: MIDI sent at its stamp
 //                       plus a lead, from the timer (the SCUMM plugin's tick)
+//   NET                 cvusb_net.c (the adapter's serial port) and cvnet.c
 //
 // As a host, everything that touches TinyUSB runs in one context: a timer's
 // interrupt every millisecond on the core that called cvusb_start(), as
@@ -42,6 +43,12 @@
 #endif
 #if CVUSB_MIDI_TIMED && CVUSB_MIDI
 #include "cvmidiq.h"
+#endif
+#if CVUSB_NET
+#include "cvnet_pvt.h"
+#endif
+#if CVUSB_PICO_UF2
+#include "cvpico_pvt.h"
 #endif
 
 #if !CVUSB_HOST_FEATURES && !CVUSB_MIDI_OUT
@@ -391,6 +398,12 @@ static void host_task(void) {
 #if CVUSB_MIDI_TIMED
     host_midi_out(time_us_32());
 #endif
+#endif
+#if CVUSB_NET
+    cvusb_net_pump();
+#endif
+#if CVUSB_PICO_UF2
+    cvusb_pico_pump();
 #endif
     const uint32_t us = time_us_32() - t0;
     if (us > task_max_us) task_max_us = us;

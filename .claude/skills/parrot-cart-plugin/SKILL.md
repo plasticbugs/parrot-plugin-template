@@ -82,7 +82,9 @@ tools/new-plugin.py --name "Star Sweeper" --by "Ann Lee" --id annlee.starsweeper
   them), so say so. `--out DIR` makes a new folder and leaves the kit as
   it is.
 - `--screen text` or `frames`. `--features` takes `pads, keyboard, mouse,
-  midi-in, midi-out, psram, saves` (or `all`, `none`). `--controller2`
+  midi-in, midi-out, psram, saves, net` (or `all`, `none`). `saves` is
+  `CARD` (`card` works too), and `net` is Wi-Fi (`NET`, `docs/features.md`,
+  "Wi-Fi"), with a `-net` test on the adapter's model. `--controller2`
   (frames only) reads the console's second controller too.
 - `--file` is the `.CVP`'s name, up to 8 letters and digits. Without it
   the name is made from `--name` ("Donkey Kong Junior" is `DKJUNIOR`);
@@ -283,6 +285,29 @@ won't forgive. Each one has a reason.
   firmware 1.17 or later for it. A game that only ever takes one
   controller can build with `PADS ONE_PAD`: one pad slot, about 0.7 KB
   less RAM (`docs/features.md`).
+- **Wi-Fi goes through a Parrot Wi-Fi adapter** (a Pico 2 W on the hub,
+  `NET`, `cvnet.h`). Call `cvnet_poll()` every pass, one request at a
+  time, and show `cvnet_words()` for what went wrong. Download to a file
+  of its own with `cvnet_get_file()`, which checks the SHA-256, and only
+  then put it in place, so a pulled cable or a power cut never costs the
+  old file. On FAT a file is 256 clusters at most (`FS_EFULL` past that).
+  The adapter keeps the Wi-Fi password, never the card. Test it on the
+  adapter's model (`test/wifi`, `PC_NET`), with `PC_CUT_WRITES` for power
+  cuts (`docs/testing.md`).
+- **FujiNet goes through the same adapter** (Parrot Wi-Fi 0.2.1 and
+  later): `cvnet_fuji()` for FujiNet's network units N1-N8, `tnfs://` URLs
+  for `cvnet_stat()` and `cvnet_get_file()`, app keys with `cvappkey.h`,
+  and `cvk_menu_start()` to have the menu start a ColecoVision game the
+  plugin fetched. Check `cvnet_adapter_features()` for `CVNET_FEAT_FUJI`
+  and `CVNET_FEAT_TNFS` first (an older adapter answers `CVNET_E_OLD`).
+  Parrot Wi-Fi 0.2.2 adds TNFS folder listings (`cvnet_dir_open()`,
+  `CVNET_FEAT_TNFS_DIR`), the Wi-Fi details (`cvnet_wifi_info()`) and
+  power save off for games (`cvnet_power_save()`). A plugin writes only in
+  its home folder and in `/FujiNet/Settings`, `/FujiNet/ColecoVision` and
+  `/FujiNet/<system>`. The player's name is 2 to 8 of A-Z and 0-9
+  (`lib/textline` types one in). The SDK README's "FujiNet" section has
+  the rules and the folders, and `test/fujinet` is a working run of all of it
+  on the models.
 - **Leave the LED to the SDK.** The menu's Light setting can turn the
   cart's LED off, and `cvk_start()` / `cvf_start()` then keep it dark. A
   plugin that drives the LED (GP25) itself checks
@@ -365,7 +390,7 @@ them, so don't go looking for them when the kit already shows the way.
 | tools, building, the first run on a cart | `docs/getting-started.md` |
 | the chip, memory, the two kernels, budgets | `docs/hardware.md` |
 | ID, version, size, HOME, OPENS, USES, what a plugin must do | `docs/plugin-rules.md` |
-| USB pads, keyboard, mouse, MIDI (and MIDI on time, `MIDI_TIMED`), PSRAM, saves | `docs/features.md` |
+| USB pads, keyboard, mouse, MIDI (and MIDI on time, `MIDI_TIMED`), Wi-Fi (`NET`), PSRAM, saves | `docs/features.md` |
 | the simulator, its keys and options | `docs/simulator.md` |
 | tests, how loud, and what only a console shows | `docs/testing.md` |
 | Lua: the API, speed, memory, scripts as apps | `docs/lua.md`, and the `parrot-cart-lua` skill |
@@ -373,7 +398,7 @@ them, so don't go looking for them when the kit already shows the way.
 | icons, screenshots | `docs/icons.md`, `docs/screenshots.md` |
 | releasing and the plugins site | `docs/release-checklist.md` |
 | one small working plugin per topic | `examples/` (screen, sound, usb-gamepad, usb-keyboard-mouse, usb-midi-out, sd-card, open-file, frames, samples, two-controllers, psram). `new-plugin.py` leaves them out of a new plugin's folder unless given `--examples`; the kit has them |
-| a plugin for each test: every USB feature, MIDI on time, the font and text editor, timers, the exit function, the VDP, lists back to back | `test/usb`, `test/midi-timed`, `test/font`, `test/timers`, `test/leave`, `test/vdp`, `test/b2b` |
+| a plugin for each test: every USB feature, MIDI on time, Wi-Fi, FujiNet and TNFS, a Pico's UF2, the font and text editor, timers, the exit function, the VDP, lists back to back | `test/usb`, `test/midi-timed`, `test/net` and `test/fujinet` (with the adapter's model in `test/wifi`), `test/pico`, `test/font`, `test/timers`, `test/leave`, `test/vdp`, `test/b2b` |
 | the SDK's calls | `sdk/firmware/revc/sdk/README.md` and its headers |
 | more worked examples, not needed to build a plugin: full plugins with source (NES, Game Boy, Master System, PC Engine, Vectrex, SCUMM, Lua, Text Editor) | `https://github.com/plasticbugs/parrot-plugin-*` |
 | arcade games with source (Donkey Kong, Pac-Man, Ms. Pac-Man, Q*bert, Time Pilot, Mr. Do!, Pole Position, Cloak & Dagger, Dragon's Lair, and the vector games Star Wars and The Empire Strikes Back, with speech) | `https://github.com/plasticbugs/parrot-plugin-dkong` and so on (`-pacman`, `-mspacman`, `-qbert`, `-timeplt`, `-mrdo`, `-polepos`, `-cloak`, `-dlair`, `-starwars`, `-esb`). Time Pilot's and Mr. Do!'s have their MAME tests |

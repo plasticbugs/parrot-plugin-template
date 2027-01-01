@@ -280,6 +280,21 @@ message's time on the same clock, so a headless test can check MIDI
 timing to the millisecond. As on the cart, SysEx doesn't reach the
 plugin.
 
+**Wi-Fi** (`NET`). On the cart, a Parrot Wi-Fi adapter plugs into the
+hub. In the simulator, its model does (`test/wifi`, whose README says
+how): start it on a socket, and give the simulator the socket's path in
+`PC_NET`. Its Wi-Fi networks are pretend ones, and it fetches from your
+computer, only from 127.0.0.1 unless you allow a host.
+
+```sh
+test/wifi/build.sh                                  # prints where it built it
+$TMPDIR/parrotcart-wifi/parrotwifi-model --socket net.sock --allow example.com &
+PC_NET=net.sock sim/run.sh src --card ~/sdcard
+```
+
+A script's `net=off` and `net=on` pull the adapter out and plug it in
+again.
+
 ## 5. The SD card
 
 `--card FOLDER` turns a folder on your computer into the plugin's SD
@@ -291,7 +306,10 @@ What the plugin writes is copied back to the folder when the session
 ends, which happens when you press RESET or Esc, or close the window. A
 save file the plugin makes (`fs_create()`, then `fs_write_sec()`) shows
 up as a new file in the folder, and a file it changes is changed there
-too. Please don't change the folder while the simulator runs, since the
+too. A file it deletes is deleted, and one it renames is renamed. A file
+deleted and another put in its place under its name (an update that
+renames its download over the old version) ends up as the new one.
+Please don't change the folder while the simulator runs, since the
 plugin's changes are written back to it at the end.
 
 A few notes about the folder:

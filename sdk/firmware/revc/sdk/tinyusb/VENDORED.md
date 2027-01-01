@@ -113,6 +113,32 @@ Changed, each marked `cvcart`:
   report every 32 ms at rest as well, so a press or a release lost on the
   way is made good by the next report. A pad that doesn't stalls it, as it
   did for 0. Keyboards and mice keep 0.
+- `src/class/msc/msc_host.c` and `msc_host.h` (PICO_UF2's drives): a drive
+  is set up only if `tuh_msc_claim_cb()` says so (weak, true by default;
+  `../cvusb_pico.c` takes only Raspberry Pi's bootloaders), and TEST UNIT
+  READY is tried at most `CFG_TUH_MSC_TUR_TRIES` (20) times while a drive
+  is set up, then the drive is left unmounted and the enumeration goes on
+  (upstream's "TODO limit number of retries"). Online Updater 0.2.0 found
+  neither the Wi-Fi adapter nor a Pico's bootloader through an Anker hub
+  with an SD slot (a card reader behind its hub): the reader answered "not
+  ready" to every TEST UNIT READY, which TinyUSB sends to LUN 0 only (a
+  card in the slot didn't help), REQUEST SENSE succeeded, and TinyUSB asked
+  again for ever. usbh enumerates one device at a time and holds every
+  other attach till the one being set up ends, so nothing after the reader
+  was ever set up. `../test/msc_test.c` has it.
+- `src/class/cdc/cdc_host.c`: `cdch_process_set_config()` is
+  `TU_ATTR_UNUSED`. Only the serial drivers (FTDI, CP210X, CH34X, PL2303)
+  call it, and NET (the Parrot Wi-Fi adapter, CDC-ACM) has none of them, so
+  GCC warned that it is defined but not used. No code changes.
 - `src/portable/raspberrypi/rp2040/hcd_rp2040.c`: `CFG_TUH_RP2_IRQ_HOOK`,
   if the configuration defines it, sees each interrupt's status before it is
   handled (Pad Test counts the errors with it). Nothing otherwise.
+
+## Our own patch: the CDC host's reads
+
+`src/class/cdc/cdc_host.c` opens the port with reads of one packet (64
+bytes), whatever `CFG_TUH_CDC_RX_EPSIZE` says. `cvusb.c` runs the host's task
+once a millisecond, so the Parrot Wi-Fi adapter was read at 64,000 bytes a
+second at most (63 KB/s measured with Live TV, 2026-12-27; a Mac reads the
+same adapter at 356 KB/s). The read side is opened with
+`CFG_TUH_CDC_RX_EPSIZE` (512) instead. A short packet still ends a read.

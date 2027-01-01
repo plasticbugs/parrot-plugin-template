@@ -102,6 +102,13 @@ second NES emulator, give it the same home as that plugin (`HOME` in its
 doesn't matter when the menu compares homes. When two plugins with one
 home open the same type, the menu asks which one to use.
 
+A plugin writes in its home folder, next to the file it was started
+with (its save), and nowhere else. A plugin with `NET` may also write in
+FujiNet's folders: `/FujiNet/Settings` (app keys), `/FujiNet/ColecoVision`
+(the games it fetches) and `/FujiNet/<system>`, such as
+`/FujiNet/Atari 800`, for another system's games (docs/features.md,
+"Where a plugin may write").
+
 ## Files it needs
 
 `NEEDS /ARCADE/dkong.zip` names a file the plugin can't start without,

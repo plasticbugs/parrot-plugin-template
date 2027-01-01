@@ -17,7 +17,8 @@
 #
 # The names: hello screen sound usb-gamepad usb-keyboard-mouse usb-midi-out
 # sd-card open-file frames samples two-controllers psram lua clash-ok vdp
-# usb midi-timed font timers leave vendor. Pictures and logs: build-sim/test/.
+# usb midi-timed font timers leave vendor wscratch. Pictures and logs:
+# build-sim/test/.
 set -e
 # (on Windows, in Git Bash or MSYS2: C:/... paths throughout, and the shell
 # told not to turn the card's "/NOTES/..." into a path on this computer)
@@ -386,6 +387,19 @@ if wanted vendor; then
         [ -f "$o/here.png" ] && [ -f "$o/again/log.txt" ] && echo "  --shot and --out: where the caller asked" ||
             fail "a relative --shot or --out didn't land in $o"
     fi
+fi
+# a plugin whose CMakeLists.txt builds fsro.c with FSRO_WSCRATCH (the
+# writer's scratch its own, fs_set_scratch): the simulator builds the SDK's
+# fsro.c the same way, or it doesn't link. test/fujinet with a card folder
+# and no adapter makes /FujiNet/ColecoVision, then waits for the adapter
+if wanted wscratch; then
+    tree "$out/card-ws"
+    mkdir -p "$out/card-ws/FujiNet"
+    printf 'tnfs://127.0.0.1:1/\nhttp://127.0.0.1:1/\n' > "$out/card-ws/FujiNet/test-servers.txt"
+    run wscratch "$kit/test/fujinet" --card "$out/card-ws" --ms 1500
+    expect 'note "fn: no adapter"'
+    [ -n "$skip" ] || [ -d "$out/card-ws/FujiNet/ColecoVision" ] && echo "  the folder: /FujiNet/ColecoVision made" ||
+        fail "no /FujiNet/ColecoVision in the card folder"
 fi
 
 [ $compared = 0 ] && echo "(no test/host pictures to compare with: test/run.sh hasn't run here)"

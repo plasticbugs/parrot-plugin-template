@@ -10,6 +10,7 @@ to the plugin's sources, or include it where its README says.
 | `tms9918_rgb.h` | the console's 16 colours as RGB, for previews | MIT |
 | `scalen/` | a picture scaled from N columns or lines to M, keeping thin strokes; half size, half-size sprites and a score line kept at full size, for pictures bigger than the screen | MIT |
 | `dial/` | an arcade dial or spinner from the stick, a pad or a mouse | MIT |
+| `textline/` | one line of text typed in (a player's name, a server): the stick steps through the letters, the keypad types digits, a USB keyboard types (header only: `textline.h`) | MIT |
 | `z80/` | the Z80 as MAME 0.288 runs it, one copy for any number of CPUs | BSD 3-Clause (MAME) |
 | `z80lite/` | a small, fast Z80 that runs whole instructions, for a sound CPU or when RAM is short | MIT |
 | `sched/` | MAME 0.288's scheduler: CPUs, timers and input lines in MAME's order | BSD 3-Clause (MAME) |

@@ -202,6 +202,13 @@ card "MS-DOS FAT32:MBRSPUD:game" "$out/game.rom=/GAMES/Game one.rom" /SAVES
 PC_CARD=$out/card-game.cdr PC_OPEN="/GAMES/Game one.rom" PC_END=3000 run game "$kit/src" 'note "Game one"'
 ```
 
+`card_fill NAME` then fills `card-NAME.cdr`'s free space, for a test of
+a full card: the plugin's next file finds no room (`FS_EFULL`,
+`cvnet_get_file()`'s `CVNET_E_FULL`). Make the folders it needs with
+`card` first, since a new folder needs room too. It works on a Mac
+(`hdiutil`) and on Linux (`mtools`, FAT16 and FAT32 in an MBR), and
+`test/run.sh`'s `fujinet` run uses it.
+
 `PC_NEED0=/PATH` (then `PC_NEED1` and so on) gives a plugin with `NEEDS`
 the files it needs, as the cart's menu would after finding them, for
 `cvsd_need()`. Without them `cvsd_need()` returns NULL, as under a menu
@@ -253,6 +260,67 @@ writes (FAT32, MBR) run on Linux too, and GitHub's runners run them. A
 test of an exFAT or GPT card says it's skipped there. `NO_HDIUTIL=1`
 takes the Linux way on a Mac (`brew install dosfstools mtools`). The
 simulator takes a folder as the card on any system.
+
+A plugin that makes files (`fs_create()`, `cvnet_get_file()`) wants a
+card image with clusters like a real card's. On FAT16 and FAT32 the
+card's file system makes a file of 256 clusters at most, and without a
+cluster size the tools give a small FAT32 image 512-byte clusters, so
+files over 128K fail with `FS_EFULL`. A sixth argument sets the cluster
+size in KB: `tools/mkcard.sh card card.img fat16 mbr 64 8` makes 8K
+clusters. FAT32 needs 65,525 clusters or more, so for big clusters on a
+small image use FAT16 (32K clusters fit in 128 MB).
+
+`PC_CUT_WRITES=N` cuts the power after the card's first N writes: the run
+stops there, says so, and exits with 3, and the card image has what was
+written until then. Run the plugin again on that image to see what it
+makes of it at the next start. A plugin that replaces files on the card
+can be checked this way after each write in turn, as the Updates app's
+`test/e2e/test.sh power` does.
+
+`PC_NET=PATH` plugs in a Parrot Wi-Fi adapter for a plugin with `NET`:
+the console's model connects to the adapter's model listening on the
+Unix socket PATH (`test/wifi/README.md`). `net=off` and `net=on` in the
+script pull it out and plug it in again. The model's clock and the
+adapter's aren't the same: the console's model runs faster than real
+time, except while `cvnet.c` waits for the adapter, so give the adapter's
+model `--join-ms 30` or so for a join that takes a moment in the
+console's time. The model's FujiNet units and TNFS reach 127.0.0.1 only:
+`test/wifi/tnfsserv.py` serves a folder over TNFS there (`--log FILE`
+writes a line for each request, for a test to check, and `--plain` is a
+server without OPENDIRX), and `test/run.sh`'s `fujinet` run shows a
+plugin using both, with a card image (`test/fujinet/main.c`): a game's
+STAT and fetch, a folder listing, the Wi-Fi details and power save.
+
+In `test/run.sh`, `wifi_start NAME [OPTIONS]` starts the adapter's model
+for you, with the model's own options (`--online ParrotNet` starts
+online, `--latency-ms`, `--loss-pct` and `--power-save-ms` make the
+network slow and lossy for UDP), and `wifi_stop` ends it:
+
+```sh
+if wifi_start mygame-net --online ParrotNet --latency-ms 40; then
+    PC_NET=$wifi_sock PC_END=3000 run mygame-net "$kit/src" 'net: the Wi-Fi adapter is plugged in'
+    wifi_stop
+fi
+```
+
+`tools/new-plugin.py` with `net` writes a run like this one. A plugin that calls `cvk_menu_start()` ends its
+run a frame later, and the log names the game the menu would start.
+
+`PC_PICO=boot` plugs in a Pico 2 in its USB bootloader for a plugin with
+`PICO_UF2` (`wrong`: a 2E8A:000F drive that isn't one; `rp2040`: an older
+Pico's), and `PC_STICK=1` a USB stick, left alone as on the cart (only
+Raspberry Pi's bootloaders are set up as drives): a write to it fails the
+run. When
+the bootloader has the whole UF2 it restarts: `PC_OUT/pico.uf2` holds the
+blocks it was given, and the Wi-Fi adapter at `PC_NET_AFTER` (or
+`PC_NET`) comes in its place. A plugin's BOOTSEL makes the adapter's
+model hang up, and the bootloader comes then (`test/wifi/README.md`).
+`pico=...` and `stick=on|off` in the script plug them in and out.
+
+`PC_REALTIME=1` keeps the console's clock no faster than the computer's.
+A test that does something from outside while the plugin waits, such as
+a phone on the adapter's setup page (`test/wifi`, `--setup-port`), needs
+it: otherwise the model runs ahead as fast as it can.
 
 ### What Linux finds that a Mac doesn't
 
