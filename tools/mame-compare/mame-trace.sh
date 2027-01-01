@@ -4,7 +4,7 @@
 # run mame-dump.sh would make (the same input script and frames), and MAME's
 # disassembly of what's asked. README.md "Traces" has the files.
 #
-#   -roms ZIP          as mame-dump.sh (again for a parent or a device's zip)
+#   -roms ZIP          as mame-dump.sh (again for a parent or a device's zip; "none")
 #   -from F            start the traces at frame F's end (default 0: power on)
 #   -frames N          the last frame traced (default F + 10)
 #   -cpu TAG[=REG:SIZE,...]
@@ -42,7 +42,10 @@ nl='
 roms=; from=0; frames=; cpus=; nocpu=; dasm=; script=; loops=; secs=; media=
 while [ $# -gt 0 ]; do
     case $1 in
-    -roms) [ $# -ge 2 ] && [ -f "$2" ] || die "-roms needs a zip"; roms="$roms -roms $(abs "$2")"; shift 2 ;;
+    -roms) [ $# -ge 2 ] || die "-roms needs a zip"
+        if [ "$2" = none ]; then roms="$roms -roms none"
+        else [ -f "$2" ] || die "-roms needs a zip"; roms="$roms -roms $(abs "$2")"; fi
+        shift 2 ;;
     -from) from=$2; shift 2 ;;
     -frames) frames=$2; shift 2 ;;
     -cpu) [ $# -ge 2 ] || die "-cpu needs a tag"

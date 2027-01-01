@@ -50,7 +50,8 @@ out/model.pix:600 sprite.png 96 120 16 16 8` blows up a part of frame
 600.
 
 `mame-dump.sh` copies the zip into a fresh rompath as `SYSTEM.zip` (more
-`-roms` for a parent or a device's zip, under their own names). MAME runs
+`-roms` for a parent or a device's zip, under their own names, or
+`-roms none` for a system with no ROMs, such as `sg1000`). MAME runs
 headless every time: `SDL_VIDEODRIVER=dummy`, `-video none -videodriver
 dummy -window -nomaximize -sound none -nothrottle -skip_gameinfo`, and
 `-seconds_to_run` (the frames at the description's fps, plus 30 seconds)
