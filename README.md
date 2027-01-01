@@ -116,5 +116,6 @@ More help is in these docs:
 - docs/sampled-sound.md: recordings (music, speech, effects) without hiss
   or buzz
 - docs/simulator.md: running your plugin in a window on your computer
+- docs/pal.md: PAL consoles, what changes and what your plugin needs
 - docs/testing.md: testing with and without a console
 - sdk/firmware/revc/sdk/README.md: the SDK reference

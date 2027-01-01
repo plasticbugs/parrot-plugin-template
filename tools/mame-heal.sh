@@ -48,11 +48,12 @@ case $(head -c 2 "$lists" | tail -c 1 | od -An -tu1 | tr -d ' ') in
     2) define="-DCONTROLLER2 -DDIALS" ;;
 esac
 (cd "$out/kernel" && sjasmplus --nologo $define "$kit/sdk/gbcv/kernel/gbkernel.asm" >/dev/null 2>&1)
-secs=$((n / 60 + 60))
+secs=$((n / 50 + 60))
+. "$kit/tools/mame/bios.sh"                  # (mame_system: PC_TV=pal is MAME's PAL machine)
 
 mame_run() {        # mame_run DIR [VAR=VALUE ...]
     dir=$1; shift
-    env "$@" PC_LISTS="$lists" OUT="$dir" SDL_VIDEODRIVER=dummy mame coleco ${MAME_ROMPATH:+-rompath "$MAME_ROMPATH"} \
+    env "$@" PC_LISTS="$lists" OUT="$dir" SDL_VIDEODRIVER=dummy mame $mame_system ${MAME_ROMPATH:+-rompath "$MAME_ROMPATH"} \
         -cart "$out/kernel/gbkernel.bin" \
         -video none -videodriver dummy -window -nomaximize -sound none \
         -nothrottle -frameskip 0 -skip_gameinfo -seconds_to_run "$secs" \
@@ -63,7 +64,6 @@ rm -f "$out/clean/vram.bin" "$out/hit/vram.bin"
 mame_run "$out/clean"
 mame_run "$out/hit" HEAL_HIT="$hit" HEAL_RERUN="$((hit - 300)),$hit,3"
 if [ ! -f "$out/clean/vram.bin" ] || [ ! -f "$out/hit/vram.bin" ]; then
-    . "$kit/tools/mame/bios.sh"
     if bios_check; then echo "mame-heal: MAME left no video RAM (it has the BIOS: what it printed above says why)" >&2
     else printf 'mame-heal: %s\n' "$bios_why" >&2; fi
     exit 1

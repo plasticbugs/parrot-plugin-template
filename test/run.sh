@@ -67,6 +67,8 @@ fi
 # (parrotcart_frames(TARGET BACK_TO_BACK)), or PC_BACK_TO_BACK=1 here: the
 # model and the MAME step then check that the console goes straight from
 # one list into the next, instead of failing lists longer than a frame.
+# PC_TV=pal, for one run or the whole script, is a PAL console (docs/pal.md):
+# the models' TV frame and MAME's machine, which needs colecop.zip as well.
 # MAME plays the lists for as long as the run took in the model, so its
 # limit is the run's PC_END and a minute more (120 s at the least).
 # PC_MAME_SECONDS=N sets it for a run that needs more.
@@ -75,9 +77,11 @@ fi
 # (a Lua game's lines(), say). The model's other rules still fail the run,
 # and so do a sanitizer's report and a crash. Give it only to the runs
 # that need it.
+tv_all=${PC_TV:-}
 run() {
     run_one "$@"
-    unset PC_SCRIPT PC_END PC_CARD PC_OPEN PC_ID PC_NO_PSRAM PC_NO_LAUNCH PC_LIGHT_OFF PC_BACK_TO_BACK PC_B2B_T PC_B2B_PSG PC_NEED0 PC_NEED1 PC_NEED2 PC_NEED3 PC_MAME_SECONDS PC_CLASH_OK
+    if [ -n "$tv_all" ]; then PC_TV=$tv_all; else unset PC_TV; fi
+    unset PC_SCRIPT PC_END PC_CARD PC_OPEN PC_ID PC_NO_PSRAM PC_NO_LAUNCH PC_LIGHT_OFF PC_BACK_TO_BACK PC_B2B_T PC_B2B_PSG PC_B2B_END PC_NEED0 PC_NEED1 PC_NEED2 PC_NEED3 PC_MAME_SECONDS PC_CLASH_OK
 }
 
 run_one() {
@@ -97,7 +101,7 @@ run_one() {
     set +f; IFS=' 	'"$nl"
     if [ $built = 0 ]; then
         echo "  the Mac build FAILED:"; sed 's/^/    /' "$o/build.log" | head -20; status=1
-        unset PC_SCRIPT PC_OPEN PC_CARD PC_NO_PSRAM PC_END PC_BACK_TO_BACK PC_B2B_T PC_B2B_PSG PC_NEED0 PC_NEED1 PC_NEED2 PC_NEED3 PC_CLASH_OK; return 0
+        unset PC_SCRIPT PC_OPEN PC_CARD PC_NO_PSRAM PC_END PC_BACK_TO_BACK PC_B2B_T PC_B2B_PSG PC_B2B_END PC_NEED0 PC_NEED1 PC_NEED2 PC_NEED3 PC_CLASH_OK; return 0
     fi
     if grep -v '^ld: warning' "$o/build.log" | grep -q 'warning:'; then echo "  FAIL: warnings:"; grep 'warning:' "$o/build.log" | sed 's/^/    /' | head; status=1; fi
     if [ -n "${PC_CLASH_OK:-}" ]; then
@@ -118,7 +122,7 @@ run_one() {
     mame_s=$(( ${PC_END:-3000} / 1000 + 60 )); [ $mame_s -lt 120 ] && mame_s=120
     mame_s=${PC_MAME_SECONDS:-$mame_s}
     # (sh keeps a function's VAR=value prefixes set after it: not into the next run)
-    unset PC_SCRIPT PC_OPEN PC_CARD PC_NO_PSRAM PC_END PC_BACK_TO_BACK PC_B2B_T PC_B2B_PSG PC_NEED0 PC_NEED1 PC_NEED2 PC_NEED3 PC_CLASH_OK
+    unset PC_SCRIPT PC_OPEN PC_CARD PC_NO_PSRAM PC_END PC_BACK_TO_BACK PC_B2B_T PC_B2B_PSG PC_B2B_END PC_NEED0 PC_NEED1 PC_NEED2 PC_NEED3 PC_CLASH_OK
     log_check "$o/log.txt" "$@" || status=1
     python3 -I "$kit/tools/png256.py" check "$o/screen.png" >/dev/null || { echo "  FAIL: screen.png isn't a 256x192 screenshot"; status=1; }
     if [ $have_mame = 1 ]; then
@@ -321,6 +325,7 @@ b2b_fails() {
             echo "  MAME: $(grep -o '[0-9]* of them followed by a wait' "$o/mame.log")"
         else echo "  FAIL in MAME: no wait seen"; tail -3 "$o/mame.log" | sed 's/^/    /'; status=1; fi
     fi
+    unset PC_B2B_END
 }
 
 # ---- the plugin in src/ (tools/new-plugin.py rewrites this part) ----
@@ -423,11 +428,34 @@ if wanted back-to-back; then
     # sound bytes a list (b2b-psg-*), MAME runs it 510 cycles under the
     # header's count: 59,700 is then short, and the model must say so as
     # MAME does; 59,900 is long enough in both
-    PC_BACK_TO_BACK=1 PC_END=500 run b2b-long "$kit/test/b2b" '30 lists back to back'
+    # (on a PAL console the ones that must pass end with 3)
+    e= && [ "$tv_all" = pal ] && e=3
+    PC_B2B_END=$e PC_BACK_TO_BACK=1 PC_END=500 run b2b-long "$kit/test/b2b" '30 lists back to back'
     b2b_fails b2b-short 59200 0 'less than a frame: the console waits'
-    b2b_fails b2b-blank 59700 1 'video RAM in its blank part'
+    PC_B2B_END=$e b2b_fails b2b-blank 59700 1 'video RAM in its blank part'
     b2b_fails b2b-psg-short 59700 0 'less than a frame: the console waits' 5
-    PC_BACK_TO_BACK=1 PC_END=500 PC_B2B_T=59900 PC_B2B_PSG=5 run b2b-psg-long "$kit/test/b2b" '30 lists back to back'
+    PC_B2B_END=$e PC_BACK_TO_BACK=1 PC_END=500 PC_B2B_T=59900 PC_B2B_PSG=5 run b2b-psg-long "$kit/test/b2b" '30 lists back to back'
+fi
+# a PAL console (PC_TV=pal: docs/pal.md): plain lists, one a frame; lists
+# back to back, which must end with 3 (with 0 the model fails them and MAME
+# sees a gap after each one); the TV's frame as the SDK measures it, and an
+# emulator's frames paced by it (test/tv)
+if wanted pal; then
+    pal_mame=$have_mame
+    if [ $have_mame = 1 ] && ! (PC_TV=pal; . "$kit/tools/mame/bios.sh"; bios_check); then
+        have_mame=0
+        echo "(no MAME step for the PAL console: it has a BIOS of its own, colecop.zip. docs/pal.md)"
+    fi
+    PC_TV=pal PC_END=5000 PC_SCRIPT="1000:snap=early 2000:joy=left 2100:joy= 3000:joy=up 3100:joy=" \
+        run pal-frames "$kit/examples/frames" 'psg 8E 0F 92 A0 00 BF C0 00 DF FF' 'back to the menu'
+    PC_TV=pal PC_END=3000 PC_SCRIPT="300:key=6 500:key= 1500:joy=fire 1600:joy=" \
+        run pal-samples "$kit/examples/samples" 'psg 90 BB D8 81 00 A1 00 C1 00 FF' 'lists back to back, .* 0 run again'
+    PC_TV=pal PC_B2B_END=3 PC_BACK_TO_BACK=1 PC_END=500 run pal-b2b "$kit/test/b2b" '30 lists back to back.* 0 run again'
+    PC_TV=pal b2b_fails pal-b2b-waits 59700 0 'ends with 0: a PAL console waits'
+    if [ -n "$tv_all" ]; then PC_TV=$tv_all; else unset PC_TV; fi
+    PC_TV=pal PC_END=5000 run pal-tv "$kit/test/tv" 'the TV: PAL, 71364 T' 'note "PAL: 19[0-9] lists 2(38|39|40) frames, 2"'
+    PC_TV=ntsc PC_END=5000 run ntsc-tv "$kit/test/tv" 'the TV: NTSC, 59736 T' 'note "NTSC: 23[0-9] lists 23[0-9] frames, 1"'
+    have_mame=$pal_mame
 fi
 if wanted release-check; then
     # check-release.py's bus loop check: the call to parrotcart_frames()
@@ -756,7 +784,7 @@ if wanted leave; then
             sjasmplus --nologo "$kit/sdk/firmware/revc/midihello/handoff.asm" >/dev/null 2>&1)
         for how in reset combo; do
             LEAVE_KERNEL=$m/mhkernel.bin LEAVE_HANDOFF=$m/handoff.bin LEAVE_HOW=$how LEAVE_GAP=4 \
-                SDL_VIDEODRIVER=dummy mame coleco ${MAME_ROMPATH:+-rompath "$MAME_ROMPATH"} -cart "$m/mhkernel.bin" \
+                SDL_VIDEODRIVER=dummy mame $mame_system ${MAME_ROMPATH:+-rompath "$MAME_ROMPATH"} -cart "$m/mhkernel.bin" \
                 -video none -videodriver dummy -window -nomaximize -sound none \
                 -nothrottle -skip_gameinfo -seconds_to_run 30 \
                 -cfg_directory "$m/cfg" -nvram_directory "$m/nvram" \

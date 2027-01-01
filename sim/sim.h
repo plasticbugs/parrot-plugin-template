@@ -32,6 +32,7 @@ typedef struct {
     bool strict;                        // stop at the first rule broken
     bool mute;
     bool tv;                            // the TV's shape: border, 4:3
+    bool pal;                           // --pal: a PAL console, 50 frames a second
     int scale;                          // window: pixels a console pixel
     int64_t end_us;                     // the run ends here (-1: never)
     const char *script;                 // host.c's PC_SCRIPT language

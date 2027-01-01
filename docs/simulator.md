@@ -82,6 +82,7 @@ most:
 | `--midi-in NAME`, `--midi-out NAME` | chooses which MIDI ports the plugin uses (section 4) |
 | `--tv` | shows the TV's shape, with a border and a 4:3 picture |
 | `--scale N` | sets how many window pixels each console pixel takes (default 3) |
+| `--pal` | a PAL console, 50 TV frames a second ([pal.md](pal.md)) |
 | `--mute` | turns the sound off |
 | `--strict` | stops at the first rule the plugin breaks (section 6) |
 | `--shots DIR` | sets where F12 saves screenshots |

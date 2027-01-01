@@ -9,6 +9,8 @@
 //   PC_B2B_PSG=K the list's sound as 100 writes of K bytes each, spread out as
 //                samples are, instead of one of 10. With K=5 (510 sound
 //                bytes), 59,700 is short in MAME and 59,900 is long enough
+//   PC_B2B_END=3 the lists end with 3, the next at once, not with 0: then
+//                none waits, on a PAL console (PC_TV=pal) either
 #include <stdlib.h>
 #include <string.h>
 
@@ -75,7 +77,7 @@ int main(void) {
         }
     }
     FILL(want - 52);
-    list[len++] = 0;
+    list[len++] = getenv("PC_B2B_END") && atoi(getenv("PC_B2B_END")) == 3 ? 3 : 0;
     uint32_t seen = 0;
     bool pending = true;
     for (;;) {

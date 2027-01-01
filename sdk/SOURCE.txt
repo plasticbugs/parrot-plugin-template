@@ -103,3 +103,9 @@ also, from elsewhere:
       the dials of the Super Action Controller and the steering wheel. Not
       in the cart's repository yet: put it there before the next
       tools/update-sdk.sh
+  gbcv/kernel/gbkernel.asm, firmware/revc/sdk/cvframes.c/.h, cvtv.h,
+  cvpace.h, test/cvtv_test.c, test/cvframes_sim.py, test/run.sh and
+  README.md
+      the kit's own: PAL consoles. A list's end 3 (the next list at once),
+      cvf_tv_t() and an emulator's pace. Not in the cart's repository yet:
+      put it there before the next tools/update-sdk.sh

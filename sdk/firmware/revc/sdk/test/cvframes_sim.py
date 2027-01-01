@@ -99,7 +99,7 @@ def made_up_lists(n, rng):
                 if s < 99:
                     if rng.random() < 0.2: run(rng.randrange(1, 3))
                     run(rng.randrange(8, 13))
-            l.append(0)
+            l.append(3 if k % 8 == 3 else 0)   # (3: the next at once, whatever the TV's frame)
         else:                              # a plain one: the blank's part, then the display's
             if rng.random() < 0.5:
                 nb = rng.randrange(1, 12)
@@ -146,7 +146,7 @@ class Kernel:
         self.prng = None if idle else random.Random(seed + 2000)   # the controllers' (their own)
         self.ram = bytearray(0x400)
         self.a = self.b = self.c = self.d = self.e = self.h = self.l = 0
-        self.z = False
+        self.z = self.s = False
         img = bytes(image[:0x1000])
         self.frame_at = 0x8000 + img.index(bytes([0x21, 0x00, 0x70, 0x3a, 0x01, 0x70, 0xbe, 0x28]))   # LD HL,FRAMES: LD A,(SEEN): CP (HL): JR Z
         self.nmi_at = img[0x22] | img[0x23] << 8
@@ -274,12 +274,12 @@ class Kernel:
             bus.idle(int((self.next_vbl - bus.t - 150e3) / T))
             return
         op = self.m1()
-        if op == 0xf5: bus.idle(1); self.wr(self.sp - 1 & 0xffff, self.a); self.wr(self.sp - 2 & 0xffff, 0x40 if self.z else 0); self.sp = self.sp - 2 & 0xffff
-        elif op == 0xf1: self.z = bool(self.rd(self.sp) & 0x40); self.a = self.rd(self.sp + 1 & 0xffff); self.sp = self.sp + 2 & 0xffff
+        if op == 0xf5: bus.idle(1); self.wr(self.sp - 1 & 0xffff, self.a); self.wr(self.sp - 2 & 0xffff, (0x80 if self.s else 0) | (0x40 if self.z else 0)); self.sp = self.sp - 2 & 0xffff
+        elif op == 0xf1: f = self.rd(self.sp); self.s, self.z = bool(f & 0x80), bool(f & 0x40); self.a = self.rd(self.sp + 1 & 0xffff); self.sp = self.sp + 2 & 0xffff
         elif op == 0x3a: a = self.imm(); a |= self.imm() << 8; self.a = self.rd(a)
         elif op == 0x32: a = self.imm(); a |= self.imm() << 8; self.wr(a, self.a)
         elif op == 0x3c: self.a = self.a + 1 & 255; self.z = self.a == 0
-        elif op == 0x3d: self.a = self.a - 1 & 255; self.z = self.a == 0
+        elif op == 0x3d: self.a = self.a - 1 & 255; self.z = self.a == 0; self.s = self.a > 127
         elif op == 0x21: self.l = self.imm(); self.h = self.imm()
         elif op == 0xbe: self.z = self.a == self.rd(self.hl())
         elif op in (0x28, 0x20):
@@ -323,6 +323,7 @@ class Kernel:
             op2 = self.m1()
             if op2 not in (0x67, 0x6f): raise NotImplementedError('CB %02X at $%04X' % (op2, self.pc - 2))
             self.z = not self.a >> (4 if op2 == 0x67 else 5) & 1        # bit 4,a; bit 5,a
+        elif op == 0xfa: a = self.imm(); a |= self.imm() << 8; self.pc = a if self.s else self.pc   # jp m
         elif op == 0xed:
             op2 = self.m1()
             if op2 == 0x45:                # retn

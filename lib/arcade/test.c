@@ -53,6 +53,7 @@ typedef struct {
     uint32_t psg;                       // sound bytes
     uint32_t at[ARC_PCM_N + 8];         // each sound command's start, by the header's
     int nat;
+    bool now;                           // it ends with 3: the next list at once
 } cost_t;
 // a list's bytes into vram, and its costs; false if it's malformed
 static bool run_list(const uint8_t *s, size_t n, cost_t *c) {
@@ -83,7 +84,7 @@ static bool run_list(const uint8_t *s, size_t n, cost_t *c) {
             c->kit += 114;
             c->real += 114;
             i += 3;
-        } else if (op == 0) {
+        } else if (op == 0 || op == 3) {    // (3 in the second part: the end, the next at once)
             if (vblank) {
                 vblank = false;
                 c->kit += 54;
@@ -93,6 +94,7 @@ static bool run_list(const uint8_t *s, size_t n, cost_t *c) {
             } else {
                 c->kit += 52;
                 c->real += 52;
+                c->now = op == 3;
                 return i + 1 == n;
             }
         } else {
@@ -129,6 +131,7 @@ static void test_lists(void) {
     CHECK(c.kit + ARC_START_T == l.t, "a plain list's cost %u, the kernel's %u", (unsigned)l.t, (unsigned)(c.kit + ARC_START_T));
     CHECK(vram[0x2003] == 4 && vram[0x0010] == 1, "a run's bytes");
     CHECK(l.psg == 2 && c.psg == 2, "its sound bytes");
+    CHECK(!c.now, "a plain list ends with 3: it must wait for the blank");
     arc_list_plain(&l, list);
     CHECK(arc_list_room(&l) == 255, "a list's room at the start");
 
@@ -139,6 +142,7 @@ static void test_lists(void) {
     for (int k = 0; k < ARC_PCM_N; k++) pcm.s[k][0] = 0x9F, pcm.s[k][1] = 0xBF, pcm.s[k][2] = 0xDF;
     const size_t m = arc_pcm_list(list, &pcm, fill_quiet, NULL);
     CHECK(run_list(list, m, &c), "a back-to-back list isn't one");
+    CHECK(c.now, "a back-to-back list ends with 0: a gap in the sound on a PAL console");
     CHECK(c.vb == ARC_END_VB_T && !c.vb_vram, "a back-to-back list's blank part isn't empty");
     CHECK(c.kit + 40 >= ARC_PCM_LIST_T && c.kit <= ARC_PCM_LIST_T + 160, "a back-to-back list's %u cycles", (unsigned)c.kit);
     CHECK(c.real + ARC_KERNEL_T > ARC_FRAME_T, "MAME: %u", (unsigned)(c.real + ARC_KERNEL_T));
@@ -192,6 +196,7 @@ static int lists_until_settled(bool pcm, const arc_pcm_t *p, int most) {
             CHECK(c.vb == ARC_END_VB_T && !c.vb_vram, "a back-to-back list writes its blank part");
             CHECK(c.real + ARC_KERNEL_T > ARC_FRAME_T, "a back-to-back list short in MAME: %u", (unsigned)(c.real + ARC_KERNEL_T));
             CHECK(c.psg <= ARC_PCM_BYTES_MAX, "%u sound bytes", (unsigned)c.psg);
+            CHECK(c.now, "a back-to-back list ends with 0");
         } else {
             CHECK(c.kit + ARC_START_T <= ARC_LIST_LIMIT, "a plain list of %u", (unsigned)(c.kit + ARC_START_T));
             CHECK(c.vb + ARC_START_T <= ARC_VB_LIMIT, "a plain list's blank part of %u", (unsigned)(c.vb + ARC_START_T));

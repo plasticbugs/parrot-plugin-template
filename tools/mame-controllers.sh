@@ -34,7 +34,7 @@ case $2 in
     *) define=-DCONTROLLER2 ctrl2=1 ;;
 esac
 (cd "$out/mame" && sjasmplus --nologo $define "$kit/sdk/gbcv/kernel/gbkernel.asm" >/dev/null 2>&1)
-PC_CTRL2=$ctrl2 SDL_VIDEODRIVER=dummy mame coleco ${MAME_ROMPATH:+-rompath "$MAME_ROMPATH"} -cart "$out/mame/gbkernel.bin" \
+PC_CTRL2=$ctrl2 SDL_VIDEODRIVER=dummy mame $mame_system ${MAME_ROMPATH:+-rompath "$MAME_ROMPATH"} -cart "$out/mame/gbkernel.bin" \
     -video none -videodriver dummy -window -nomaximize -sound none \
     -nothrottle -skip_gameinfo -seconds_to_run 60 \
     -cfg_directory "$out/mame/cfg" -nvram_directory "$out/mame/nvram" \

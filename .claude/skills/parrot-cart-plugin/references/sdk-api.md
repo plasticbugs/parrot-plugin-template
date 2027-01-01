@@ -134,6 +134,8 @@ to date.
 | `cvf_publish(list, n)` | the console runs it at the next frame's start |
 | `cvf_input(&joy, &fire, &key)` | controller 1 as the kernel read it, low means pressed (or use `cvinput.h`) |
 | `cvf_input2(&joy, &fire, &key)` | controller 2, the same way. Only with `parrotcart_frames(myplugin CONTROLLER2)`, which makes the kernel's start cost 660 cycles instead of 480 |
+| `cvf_tv_t()` | the TV's frame in Z80 cycles, `CVF_NTSC_T` or `CVF_PAL_T`. The first call measures it, about 60 ms: call it once before the game's loop (`docs/pal.md`) |
+| `cvpace_start(&p, cvf_tv_t())`, `cvpace_frames(&p, n)` | `cvpace.h`: the game's frames to run for this list, always 1 on NTSC, 1 or 2 on PAL |
 | `cvf_on_exit(fn)` | runs once on the way back to the menu, with the console parked: write saves here. It has `CVF_EXIT_MS` (3 s), then the watchdog reboots into the menu |
 | `cvf_note(text)` | the note for the menu |
 | `cvf_bus_counts(&unsel, &early, &unhdr)` | what the bus loop refused since the start: addresses that looked like a select, selects taken as their read ended, addresses that looked like the header. For the note |
@@ -147,6 +149,7 @@ picture is drawn (a byte every 31). Commands:
 2, n, n bytes                      write n bytes to the sound chip
 3, value, 0x80 | r                 set video register r (first part only)
 0                                  the end of a part
+3 (alone, the second part's end)   the end, and the next list at once
 ```
 
 A frame is 59,736 Z80 cycles, about 1,800 bytes of writes. The kernel
